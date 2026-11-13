@@ -24,4 +24,5 @@ export type Lage = 'ruhig' | 'wartet' | 'dringend';
 export const lageVon = (k: Kern): Lage => (ueberfaellig(k).length ? 'dringend' : wartet(k).length ? 'wartet' : 'ruhig');
 
 export function ersterSatz(t: string) { const m = /^(.+?[.!?])(\s|$)/.exec(t.trim()); return m ? m[1] : t.trim(); }
+export const ZUSTAND_TEXT: Record<AgentZustand, string> = { arbeitet: 'arbeitet', wartet: 'wartet auf dich', bereit: 'bereit', still: 'still', fehler: 'Fehler' };
 export const ZUSTAND_KURZ: Record<AgentZustand, string> = { arbeitet: 'arbeitet', wartet: 'wartet', bereit: 'bereit', still: 'still', fehler: 'Fehler' };
