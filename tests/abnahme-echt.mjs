@@ -18,7 +18,8 @@ if (!mandant) { console.error('Aufruf: node tests/abnahme-echt.mjs <mandant>'); 
 const echt = ladeConfig(configPfad(mandant));
 fs.mkdirSync(path.join(REPO, '.tmp'), { recursive: true });
 const tmp = fs.mkdtempSync(path.join(REPO, '.tmp', 'abnahme-'));
-const config = { ...echt, zustand: path.join(tmp, 'zustand') };
+// Diese Abnahme spielt den Proxy selbst (Kopfzeile von diesem Prozess): Herkunftsprüfung auf das eigene Konto stellen (Befund M1).
+const config = { ...echt, zustand: path.join(tmp, 'zustand'), auth: { ...echt.auth, tailscale_proxy_uid: process.getuid() } };
 const zeilen = [];
 const log = { info: (e, f) => zeilen.push({ e, ...f }), warn: (e, f) => zeilen.push({ e, ...f }), fehler: (e, f) => zeilen.push({ e, ...f }) };
 const app = erstelleApp(config, { log });

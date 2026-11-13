@@ -25,7 +25,7 @@ before(async () => {
   fs.writeFileSync(datei, JSON.stringify({
     mandant: 'cli', anzeige_name: 'CLI-Test', home: f.heim, register: '~/hq/cockpit/projekte.json', inbox: '~/hq/inbox', projekte_ordner: '~/projects',
     skills: ['~/.claude/skills', '~/.claude/agents'], hindsight: { url: hs.url, bank: 'testbank' }, sperren: ['~/finanzen', '~/.claude/projects', '~/.claude/.credentials.json', '~/.config'],
-    sperrworte: ['finanzen', 'trading', 'ledger'], agenten: [{ id: 'hq', name: 'HQ' }], auth: { rp_id: 'cockpit.test.example', origin: ORIGIN, tailscale_logins: [LOGIN] }, port, web: '~/webdist',
+    sperrworte: ['finanzen', 'trading', 'ledger'], agenten: [{ id: 'hq', name: 'HQ' }], auth: { rp_id: 'cockpit.test.example', origin: ORIGIN, tailscale_logins: [LOGIN], tailscale_proxy_uid: process.getuid() }, port, web: '~/webdist',
   }), { mode: 0o600 });
 });
 after(async () => { await hs.stopp(); aufraeumen(f.heim); });

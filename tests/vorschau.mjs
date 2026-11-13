@@ -36,7 +36,7 @@ schreibe(f.p('projects/alpha/design/angebot.pdf'), kleinesPdf('Angebot (Testseit
 const hs = await starteHindsight();
 const config = testConfig(f.heim, hs.url, {
   port, web: path.join(REPO, 'web/dist'),
-  auth: { rp_id: 'localhost', origin: `http://localhost:${port}`, tailscale_pruefen: !process.argv.includes('--ohne-tailscale'), tailscale_logins: [LOGIN] },
+  auth: { rp_id: 'localhost', origin: `http://localhost:${port}`, tailscale_pruefen: !process.argv.includes('--ohne-tailscale'), tailscale_logins: [LOGIN], tailscale_proxy_uid: 'aus' },
 });
 const app = erstelleApp(config, { still: true });
 await app.lausche(port);

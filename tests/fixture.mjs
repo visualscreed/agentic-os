@@ -179,7 +179,8 @@ export function testConfig(heim, hindsightUrl, extra = {}) {
     sperrworte: ['finanzen', 'trading', 'ledger'],
     agenten: [{ id: 'hq', name: 'HQ', rolle: 'Hauptagent', kuerzel: 'H' }, { id: 'designer', name: 'Designer', rolle: 'Entwurf', kuerzel: 'D' }, { id: 'coder', name: 'Coder', rolle: 'Umsetzung', kuerzel: 'C' }, { id: 'researcher', name: 'Researcher', rolle: 'Recherche', kuerzel: 'R' }, { id: 'librarian', name: 'Librarian', rolle: 'Gedächtnis', kuerzel: 'L' }],
     agent_regeln: { autoren: [{ enthaelt: 'coder', agent: 'coder' }, { enthaelt: 'designer', agent: 'designer' }], ordner: [{ enthaelt: '/design', agent: 'designer' }], research: 'researcher' },
-    auth: { rp_id: 'cockpit.test.example', origin: ORIGIN, tailscale_pruefen: true, tailscale_logins: [LOGIN] },
+    // tailscale_proxy_uid: Die Tests spielen selbst den Proxy (Kopfzeile von diesem Prozess), siehe Befund M1.
+    auth: { rp_id: 'cockpit.test.example', origin: ORIGIN, tailscale_pruefen: true, tailscale_logins: [LOGIN], tailscale_proxy_uid: process.getuid() },
     port: 7999, scan_sekunden: 30, zustand: path.join(heim, '.local/share/agentic-os/test'), web: path.join(heim, 'webdist'),
     ...extra,
   });
