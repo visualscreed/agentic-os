@@ -64,7 +64,12 @@ export function pruefeConfig(roh, datei = '') {
   }
   const h = c.hindsight && typeof c.hindsight === 'object' ? c.hindsight : null;
   if (h) {
-    try { const u = new URL(h.url); if (!['http:', 'https:'].includes(u.protocol) || u.username || u.search) f.push('hindsight.url ist ungültig'); } catch { f.push('hindsight.url fehlt'); }
+    try {
+      const u = new URL(h.url);
+      if (!['http:', 'https:'].includes(u.protocol) || u.username || u.search) f.push('hindsight.url ist ungültig');
+      // Nur dieser Rechner: Ein Tippfehler darf Suchanfragen und Stände nicht an fremde Adressen schicken (Befund G6).
+      else if (!['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) f.push('hindsight.url muss auf diesen Rechner zeigen (127.0.0.1, localhost oder [::1])');
+    } catch { f.push('hindsight.url fehlt'); }
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(h.bank || '')) f.push('hindsight.bank fehlt oder ist ungültig');
   }
   if (f.length) throw new ConfigFehler(`Konfiguration ungültig${datei ? ` (${datei})` : ''}:\n  - ${f.join('\n  - ')}`);
@@ -104,12 +109,12 @@ export function pruefeConfig(roh, datei = '') {
       quelle,
       tailscale_pruefen: quelle === 'tailscale',
       tailscale_logins: quelle === 'tailscale' ? liste(a.tailscale_logins).map((l) => l.toLowerCase()) : [],
+      tailscale_proxy_uid: quelle === 'tailscale' ? proxyUid : null,
       cloudflare: quelle === 'cloudflare-access' ? Object.freeze({ team_domain: cf.team_domain, aud: Object.freeze(cf.aud), emails: Object.freeze(cf.emails) }) : null,
     },
     port,
     scan_sekunden: Math.max(5, Number(c.scan_sekunden) || 30),
     zustand: istText(c.zustand) ? expandiere(c.zustand) : path.join(home, '.local', 'share', 'agentic-os', c.mandant),
-      tailscale_proxy_uid: quelle === 'tailscale' ? proxyUid : null,
     web: istText(c.web) ? expandiere(c.web) : null,
   });
 }
