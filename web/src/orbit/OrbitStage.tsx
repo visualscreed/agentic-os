@@ -23,7 +23,7 @@ class Fang3D extends Component<{ onError: (g: string) => void; children: ReactNo
 
 export function OrbitStage({ daten, zustand, aktionen }: OrbitProps) {
   const k = useKern();
-  const { orbitModus, setOrbitModus, setOrbit3d, agentSheet, setAgentSheet } = useApp();
+  const { orbitModus, setOrbitModus, setOrbit3d, agentSheet, setAgentSheet, buehneVerdeckt } = useApp();
   const [dec, setDec] = useState<Entscheidung | null>(null);
   const [laden, setLaden] = useState(false);
   const [bereit, setBereit] = useState(false);
@@ -80,7 +80,7 @@ export function OrbitStage({ daten, zustand, aktionen }: OrbitProps) {
       {zeige3d && (
         <Fang3D onError={rueckfall}><Suspense fallback={null}>
           <div className={`o3slot${bereit ? ' is-ready' : ''}`}>
-            <Orbit3D key={orbitModus} daten={daten} zustand={zustand} aktionen={aktionen} objs={objs} ueberAgenten={ueberAgenten} tier={dec!.tier} onReady={() => setBereit(true)} onFallback={rueckfall} onZuLangsam={zuLangsam} />
+            <Orbit3D key={orbitModus} daten={daten} zustand={zustand} aktionen={aktionen} objs={objs} ueberAgenten={ueberAgenten} verdeckt={buehneVerdeckt} tier={dec!.tier} onReady={() => setBereit(true)} onFallback={rueckfall} onZuLangsam={zuLangsam} />
           </div>
         </Suspense></Fang3D>
       )}

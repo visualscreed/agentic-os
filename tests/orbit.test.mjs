@@ -256,7 +256,9 @@ test('Rückfall im Quelltext: three.js nur im nachgeladenen Teil, kein Prüfscha
   const vite = lies(path.join(WEB, 'vite.config.ts'));
   assert.match(vite, /const pruef = process\.env\.ORBIT_PRUEF === '1';/); assert.match(vite, /outDir: pruef \? '\.\.\/\.tmp\/dist-pruef' : 'dist'/, 'der Belege-Build landet nie in web/dist');
   assert.match(huelle, /<canvas [^>]*aria-hidden="true"/);
-  assert.match(huelle, /document\.hidden \|\| !inView\.current\) scene\.stop\(\)/, 'pausiert im Hintergrund und außerhalb des Bildes');
+  assert.match(huelle, /document\.hidden \|\| !inView\.current \|\| verdecktRef\.current\) scene\.stop\(\)/, 'pausiert im Hintergrund, außerhalb des Bildes und unter dem Blatt');
+  assert.match(lies(path.join(WEB, 'src/views/Heute.tsx')), /setBuehneVerdeckt\(es\[es\.length - 1\]\.isIntersecting\), \{ rootMargin: '0px 0px -100% 0px' \}/, 'Heute meldet, wenn das Blatt die Bühne ganz verdeckt');
+  assert.match(lies(path.join(WEB, 'src/styles/orbit-einbau.css')), /\.heute\[data-verdeckt='1'\] \.stage \* \{ animation-play-state: paused; \}/, '2D-Animationen pausieren unter dem Blatt');
   assert.match(lies(path.join(WEB, 'src/orbit/orbit3d/scene.ts')), /this\.calm = matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches/, 'Ruhefassung in der Szene');
 });
 

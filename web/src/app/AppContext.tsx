@@ -18,6 +18,8 @@ interface Ctx {
   orbitModus: OrbitModus; setOrbitModus: (m: OrbitModus) => void;
   /** Die 3D-Szene steht gerade (nur dann gibt es Kamerafahrt, Fokus-Ebene und Mini-Karte) */
   orbit3d: boolean; setOrbit3d: (b: boolean) => void;
+  /** Die Bühne auf „Heute“ ist ganz verdeckt (am Handy liegt das Blatt darüber): der Orbit ruht so lange */
+  buehneVerdeckt: boolean; setBuehneVerdeckt: (b: boolean) => void;
   /** Details-Blatt eines Agenten (in der 2D-Fassung die Antwort auf das Antippen) */
   agentSheet: string | null; setAgentSheet: (id: string | null) => void;
   /** Orbit: Agent im Fokus und gewähltes Objekt */
@@ -43,6 +45,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [orbitModus, setOrbitModusState] = useState<OrbitModus>('auto');
   const setOrbitModus = useCallback((m: OrbitModus) => { vergissZuLangsam(); setOrbitModusState(m); }, []);
   const [orbit3d, setOrbit3d] = useState(false);
+  const [buehneVerdeckt, setBuehneVerdeckt] = useState(false);
   const [agentSheet, setAgentSheet] = useState<string | null>(null);
   const [fokusAgent, setFokusAgentState] = useState<string | null>(null);
   const [fokusSel, setFokusSel] = useState<string | null>(null);
@@ -69,7 +72,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void t.finished.finally(() => { delete el.dataset.vt; });
   }, [setTheme]);
 
-  const value = useMemo(() => ({ theme, setTheme, toggleMood, palette, setPalette, orbitKinds, toggleKind, clearKinds, orbitHits, setOrbitHits, orbitZeige, zeigeImOrbit, orbitHover, setOrbitHover, orbitModus, setOrbitModus, orbit3d, setOrbit3d, agentSheet, setAgentSheet, fokusAgent, setFokusAgent, fokusSel, setFokusSel, openObj }),
-    [theme, setTheme, toggleMood, palette, orbitKinds, toggleKind, clearKinds, orbitHits, orbitZeige, zeigeImOrbit, orbitHover, orbitModus, setOrbitModus, orbit3d, agentSheet, fokusAgent, setFokusAgent, fokusSel, openObj]);
+  const value = useMemo(() => ({ theme, setTheme, toggleMood, palette, setPalette, orbitKinds, toggleKind, clearKinds, orbitHits, setOrbitHits, orbitZeige, zeigeImOrbit, orbitHover, setOrbitHover, orbitModus, setOrbitModus, orbit3d, setOrbit3d, buehneVerdeckt, setBuehneVerdeckt, agentSheet, setAgentSheet, fokusAgent, setFokusAgent, fokusSel, setFokusSel, openObj }),
+    [theme, setTheme, toggleMood, palette, orbitKinds, toggleKind, clearKinds, orbitHits, orbitZeige, zeigeImOrbit, orbitHover, orbitModus, setOrbitModus, orbit3d, buehneVerdeckt, agentSheet, fokusAgent, setFokusAgent, fokusSel, openObj]);
   return <C.Provider value={value}>{children}</C.Provider>;
 }

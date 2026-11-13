@@ -36,10 +36,12 @@ interface Props extends OrbitProps {
   objs: OrbitObj[];
   /** Agenten mit überfälliger Frage (aus der Inbox) */
   ueberAgenten: ReadonlySet<string>;
+  /** Die Bühne ist ganz verdeckt (am Handy liegt das Blatt darüber): die Schleife steht so lange */
+  verdeckt: boolean;
   tier: Tier; onReady: () => void; onFallback: (g: string) => void; onZuLangsam: (g: string) => void;
 }
 
-export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, tier, onReady, onFallback, onZuLangsam }: Props) {
+export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, verdeckt, tier, onReady, onFallback, onZuLangsam }: Props) {
   const { palette, setAgentSheet } = useApp();
   const lage = daten.agenten; const wartet = daten.wartet; const ueber = daten.ueberfaellig;
   const { fokusAgent, auswahl: fokusSel, artFilter, treffer, hover, stimmung } = zustand;
@@ -56,6 +58,8 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   const selRef = useRef(fokusSel); selRef.current = fokusSel;
   const oeffneRef = useRef(aktionen.oeffne); oeffneRef.current = aktionen.oeffne;
   const stimmungRef = useRef(stimmung); stimmungRef.current = stimmung;
+  const verdecktRef = useRef(verdeckt); verdecktRef.current = verdeckt;
+  const sichtRef = useRef<() => void>(() => {});
   const cb = useRef({ onReady, onFallback, onZuLangsam }); cb.current = { onReady, onFallback, onZuLangsam };
 
   const sceneAgents = useMemo<SceneAgent[]>(() => {
@@ -80,8 +84,9 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
     const h = host.current, c = canvas.current; if (!h || !c) return;
     let dead = false; let io: IntersectionObserver | null = null; let scene: OrbitScene | null = null; let hintT = 0;
     const inView = { current: true };
-    // Pausieren: Tab im Hintergrund oder Bühne nicht im Bild → die Schleife steht
-    const vis = () => { if (!scene) return; if (document.hidden || !inView.current) scene.stop(); else scene.start(); };
+    // Pausieren: Tab im Hintergrund, Bühne nicht im Bild oder ganz verdeckt (Blatt darüber) → die Schleife steht
+    const vis = () => { if (!scene) return; if (document.hidden || !inView.current || verdecktRef.current) scene.stop(); else scene.start(); };
+    sichtRef.current = vis;
     const lbl = (l: LabelPos[]) => {
       const core = l.find((q) => q.id === 'core');
       for (const p of l) {
@@ -111,10 +116,11 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
         });
       } catch { cb.current.onFallback('Szene nicht startbar'); return; }
       sc.current = scene;
+      if (pruef.tier) setTierNow(pruef.tier);
       scene.setData(sceneAgents, objsRef.current, { wartet, ueber });
       applyInsets();
       if (fokusRef.current) scene.setFocus(fokusRef.current, fanRef.current);
-      scene.start();
+      vis();
       if (PRUEF) (window as unknown as { __orbit: unknown }).__orbit = scene; // Prüfzugang: nie im ausgelieferten Paket
       io = new IntersectionObserver(([en]) => { inView.current = en.isIntersecting; vis(); }, { threshold: 0 });
       io.observe(h);
@@ -133,6 +139,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   useEffect(() => { sc.current?.hoverSet(hover); }, [hover]);
   useEffect(() => { sc.current?.setFocus(fokusAgent, fan.map((o) => o.id)); }, [fokusAgent, fan]);
   useEffect(() => { sc.current?.select(fokusSel); }, [fokusSel]);
+  useEffect(() => { sichtRef.current(); }, [verdeckt]);
   useEffect(() => { // Tastatur: Esc zurück, Pfeile wechseln den Agenten. Ruht, solange die Suche offen ist.
     const on = (e: KeyboardEvent) => {
       if (!fokusRef.current || palette || e.defaultPrevented) return;

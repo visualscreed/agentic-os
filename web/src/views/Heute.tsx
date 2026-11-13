@@ -25,7 +25,7 @@ const ruhig = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 export default function Heute() {
   const k = useKern();
   const { takt, veraltet } = useDaten();
-  const { fokusAgent, setFokusAgent, orbit3d, setAgentSheet, palette } = useApp();
+  const { fokusAgent, setFokusAgent, orbit3d, setAgentSheet, palette, buehneVerdeckt, setBuehneVerdeckt } = useApp();
   void takt;
   const w = wartet(k);
   const over = ueberfaellig(k).length;
@@ -47,6 +47,16 @@ export default function Heute() {
     window.addEventListener('scroll', on, { passive: true }); return () => { cancelAnimationFrame(erst); window.removeEventListener('scroll', on); };
   }, []);
   useEffect(() => () => setAgentSheet(null), [setAgentSheet]);
+  // Am Handy haftet die Bühne oben und das Blatt schiebt sich darüber. Reicht das Blatt bis an den oberen Bildrand, liegt es ganz über
+  // der Bühne: der Orbit ruht dann (3D-Schleife steht, 2D-Animationen pausieren). Beobachtet wird der Zustand „Blatt schneidet die Linie
+  // am oberen Bildrand“ (nicht ein Durchgang), damit auch Sprünge (Anker, Tastatur, „nach oben“) sicher gemeldet werden.
+  // Am Desktop hat das Blatt keinen eigenen Kasten (display: contents): dort ist die Bühne nie verdeckt.
+  useEffect(() => {
+    const el = blatt.current; if (!el) return;
+    const io = new IntersectionObserver((es) => setBuehneVerdeckt(es[es.length - 1].isIntersecting), { rootMargin: '0px 0px -100% 0px' });
+    io.observe(el);
+    return () => { io.disconnect(); setBuehneVerdeckt(false); };
+  }, [setBuehneVerdeckt]);
 
   // ---- Schwebende Ebenen (Desktop): erscheinen beim Überfahren der Kapsel (kurz), per Klick oder Taste (bleiben) und verschwinden wieder ----
   const [ebene, setEbene] = useState<Ebene | null>(null);
@@ -78,7 +88,7 @@ export default function Heute() {
   const agentWahl = (id: string) => { if (orbit3d) setFokusAgent(fokusAgent === id ? null : id); else setAgentSheet(id); };
 
   return (
-    <div className="view heute" data-fokus={fokus ? '1' : '0'} data-layer={ebene ?? ''}>
+    <div className="view heute" data-fokus={fokus ? '1' : '0'} data-layer={ebene ?? ''} data-verdeckt={buehneVerdeckt ? '1' : '0'}>
       <section className="buehne" aria-label="Orbit: dein Agenten-Team" onPointerDownCapture={() => { if (ebene && art.current === 'pin') schliessen(); }}>
         <OrbitSlot />
         <header className="kopf">

@@ -15,4 +15,7 @@ button.core:focus-visible, button.o3core:focus-visible { outline: 2px solid var(
 .sheet__meta { display: block; margin-top: 1px; font-size: 12px; font-weight: 400; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sheet__list .artglyph { flex: none; }
 
+/* ---- Bühne ganz verdeckt (am Handy liegt das Blatt darüber): die Animationen der 2D-Fassung pausieren ---- */
+.heute[data-verdeckt='1'] .stage, .heute[data-verdeckt='1'] .stage * { animation-play-state: paused; }
+
 @media (prefers-reduced-motion: reduce) { .orbslot .orb { animation: none; } }
