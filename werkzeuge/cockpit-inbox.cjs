@@ -51,6 +51,58 @@ function ausschlussGrund(segmente, name) {
   return null;
 }
 
+// Zuweisungen an Namen, an denen ein Geheimnis hängt (Befund M5): KEY=wert, key: wert, "key": "wert", 'key' => 'wert'.
+// Der Wert wird unabhängig von seiner Länge ersetzt, Name und Anführungszeichen bleiben stehen (JSON und Code bleiben gültig).
+// Zwei Klassen von Namen:
+//   stark     Passwort-, Secret- und Credential-Namen (DB_PASSWORD, client_secret, dbPassword, db_pass, Kennwort)
+//   schluessel zusammengesetzte Key-/Token-Namen (API_KEY, access_token, apiKey, X-Api-Key, TOKEN_GITHUB)
+// Nackte Namen „key“ und „token“ bleiben beim Muster „schluesselwort-wert“ (erst ab 16 zufälligen Zeichen): In Entwürfen ist
+// { key: "home" } gewöhnlicher Code. Ein Muster-Filter bleibt lückenhaft; die eigentliche Schranke sind die Datei-Regeln.
+const NAME_STARK = '(?:[A-Za-z0-9]+[_.-])*(?:[A-Za-z0-9]*(?:[Pp][Aa][Ss][Ss](?:[Ww][Oo][Rr][DdTt]|[Ww][Dd]|[Pp][Hh][Rr][Aa][Ss][Ee])|[Kk][Ee][Nn][Nn][Ww][Oo][Rr][Tt]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll])[A-Za-z0-9]*|[Pp][Aa][Ss][Ss]|[Pp][Ww][Dd])(?:[_-][A-Za-z0-9]+)*';
+const ENV_HARMLOS = '(?:ID|IDS|FILE|PATH|URL|URI|NAME|TTL|SIZE|LEN|LENGTH|TYPE|HEADER|PREFIX|ALGO|ALGORITHM|EXPIRY|EXPIRES|LIFETIME|LIMIT|COUNT)';
+const NAME_SCHLUESSEL = '(?:'
+  + '(?:[A-Za-z0-9]+[_.-])+(?:[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn])'                 // api_key, access-token, X-Api-Key
+  + '|[Aa][Pp][Ii][_-]?[Kk][Ee][Yy]'                                               // apikey, api-key
+  + '|[a-z][A-Za-z0-9]*(?:Key|Token)'                                              // apiKey, accessToken
+  + `|(?:[A-Z0-9]+_)*(?:KEY|TOKEN)(?:_(?!${ENV_HARMLOS}(?![A-Z0-9]))[A-Z0-9]+)+`   // API_KEY_PROD, TOKEN_GITHUB
+  + '|TOKEN'                                                                        // TOKEN=… in Umgebungsdateien
+  + ')';
+const TRENNER = '[ \\t]*(?::|=>|=(?![=~]))[ \\t]*'; // nie über Zeilen hinweg
+const WERT = '(?:\\\\"((?:(?!\\\\").)*)\\\\"|"((?:[^"\\\\\\n]|\\\\.)*)"|\'((?:[^\'\\\\\\n]|\\\\.)*)\'|([^\\s"\'`,;&<>]+))';
+const zuweisungsRe = (name) => new RegExp(`(?<![A-Za-z0-9_.-])(${name})((?:\\\\?["'])?${TRENNER})${WERT}`, 'g');
+/** Werte, die kein Geheimnis sind: Typen, Wahrheitswerte, Platzhalter, Verweise auf die Umgebung, bloße Beschriftungen. */
+const WERT_HARMLOS = /^(?:null|none|nil|undefined|true|false|yes|no|ja|nein|string|str|number|int|integer|boolean|bool|any|unknown|bytes|text|varchar|object|required|optional|[x*.…•_-]+|\d{1,3})$/i; // auch kurze Zahlen (Längen, Zähler)
+const WERT_VERWEIS = /^(?:\$|\{\{|%\(|process\.env\b|os\.environ\b|env\.|ENV\[|getenv\b|secrets\.|vault:)/;
+const WERT_WIE_NAME = /^(?:pass(?:wor[dt])?|kennwort|geheim(?:nis)?|secret|token|key|schl(?:ü|ue)ssel|api[- ]?key)$/i;
+const WERT_AUSDRUCK = /[([{]|^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/; // Aufruf, Index oder Pfad wie form.feld.value
+
+function zuweisungsErsatz(klasse) {
+  return (m, name, trenner, vEsc, vDq, vSq, vRoh, offset, ganz) => {
+    const zitiert = vRoh === undefined;
+    const wert = vEsc !== undefined ? vEsc : vDq !== undefined ? vDq : vSq !== undefined ? vSq : vRoh;
+    if (!wert || wert.includes(MASKE.slice(1, -1))) return m;
+    if (WERT_HARMLOS.test(wert) || WERT_WIE_NAME.test(wert) || (!zitiert && WERT_VERWEIS.test(wert))) return m;
+    const mitGleich = trenner.includes('=');
+    const eng = !/\s/.test(trenner);
+    const zufall = /[0-9]/.test(wert) && /[A-Za-z]/.test(wert);
+    let ersetzen;
+    if (klasse === 'stark') {
+      if (zitiert) ersetzen = true;
+      else if (mitGleich) ersetzen = eng || !WERT_AUSDRUCK.test(wert);
+      else if (WERT_AUSDRUCK.test(wert)) ersetzen = false;
+      // „Passwort: bitte selbst setzen“ ist ein Satz, „password: hunter2“ und „Passwort: geheim“ am Zeilenende sind Werte.
+      else ersetzen = /[^A-Za-zÄÖÜäöüß]/.test(wert.replace(/[.!?:)\]]+$/, '')) || /^[ \t]*(?:\r?\n|$)/.test(ganz.slice(offset + m.length));
+    } else {
+      if (wert.startsWith('#')) return m; // Farbwert
+      if (!zitiert && mitGleich && eng) ersetzen = true; // Umgebungsdatei, Adress-Parameter
+      else ersetzen = wert.length >= 6 && zufall && (zitiert || !WERT_AUSDRUCK.test(wert));
+    }
+    if (!ersetzen) return m;
+    const q = vEsc !== undefined ? '\\"' : vDq !== undefined ? '"' : vSq !== undefined ? "'" : '';
+    return name + trenner + q + MASKE + q;
+  };
+}
+
 /**
  * Geheimnis-Muster (PLAN 3.6). Jedes Muster ersetzt den ganzen Treffer; bei Zuweisungen bleibt das Schlüsselwort stehen.
  * Bewusst auch die nackten Präfixe (z. B. in einem Bericht über Token-Formate), damit die Muster-Suche über
@@ -69,8 +121,27 @@ const GEHEIMNIS_MUSTER = [
   { name: 'tailscale', re: /\btskey-[a-z]+-[A-Za-z0-9-]{8,}/g },
   { name: 'stripe', re: /\b(?:sk|rk|whsec)_(?:live|test)?_?[A-Za-z0-9]{16,}/g },
   { name: 'jwt', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}/g },
-  { name: 'url-zugang', re: /\b([a-z][a-z0-9+.-]*:\/\/)[^\s:/@]+:[^\s@/]+@/gi, ersatz: (m, p1) => p1 + MASKE + '@' },
-  { name: 'passwort-zuweisung', re: /\b(?:pass(?:wor[dt])?|passwd|pwd)\s*=\s*\S*/gi },
+  // Verbindungs-Adressen mit Zugang: nutzer:passwort@, auch ohne Nutzer (redis://:passwort@) und mit „@“ oder „:“ im Passwort.
+  // Der Blick zurück verankert den Anfang am Wortanfang: so bleibt die Suche auch bei langen Zeichenketten linear.
+  { name: 'url-zugang', re: /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^\s:/@?#]*:[^\s/?#]+@/gi, ersatz: (m, p1) => p1 + MASKE + '@' },
+  // Authorization-Kopfzeile und Bearer-Tokens, unabhängig von der Länge.
+  {
+    name: 'authorization',
+    re: /\b((?:Proxy-)?Authorization[ \t]*[:=][ \t]*["']?)(?:(Bearer|Basic|Token|Digest|Negotiate|ApiKey)([ \t]+))?([^\s"',;<>]{4,})/gi,
+    ersatz: (m, kopf, art, luecke, wert) => ((art || /[0-9]/.test(wert)) && !wert.includes(MASKE.slice(1, -1)) ? kopf + (art ? art + luecke : '') + MASKE : m),
+  },
+  { name: 'bearer', re: /\b(Bearer[ \t]+)([A-Za-z0-9._~+/=-]{8,})/gi, ersatz: (m, kopf, wert) => (/[0-9]/.test(wert) && /[A-Za-z]/.test(wert) ? kopf + MASKE : m) },
+  // Kommandozeile: --password wert, --token "wert"
+  {
+    name: 'schalter',
+    re: /(?<![A-Za-z0-9-])(--(?:pass(?:wor[dt]|wd)?|pwd|kennwort|secret|token|api[-_]?key|(?:auth|access)[-_]token)(?:[ \t]+|=))("[^"\n]*"|'[^'\n]*'|[^\s"'<>-][^\s"'<>]*)/gi,
+    // Mit Leerzeichen nur, wenn es nach einem Wert aussieht („--token steht vor …“ ist ein Satz).
+    ersatz: (m, kopf, wert) => (WERT_VERWEIS.test(wert) || wert.includes(MASKE.slice(1, -1)) || (!kopf.endsWith('=') && !/^["']|[^A-Za-zÄÖÜäöüß]/.test(wert)) ? m : kopf + MASKE),
+  },
+  { name: 'zuweisung-stark', re: zuweisungsRe(NAME_STARK), ersatz: zuweisungsErsatz('stark') },
+  { name: 'zuweisung-schluessel', re: zuweisungsRe(NAME_SCHLUESSEL), ersatz: zuweisungsErsatz('schluessel') },
+  // Was nach „password=“ aussieht, verschwindet ganz – auch das nackte Präfix und zusammengesetzte Namen wie DB_PASSWORD= (Kriterium E5).
+  { name: 'passwort-zuweisung', re: /(?<![A-Za-z0-9_.-])(?:[A-Za-z0-9_.-]*(?:password|passwort|passwd)|(?:[A-Za-z0-9_.-]*[_.-])?(?:pass|pwd))\s*=\s*(?:\\?"[^"\n]*"|'[^'\n]*'|\S*)/gi },
   {
     name: 'schluesselwort-wert',
     re: /\b((?:[a-z0-9]+[_-])*(?:token|secret|passwort|password|passwd|apikey|api[_-]key|key|credential|bearer|authorization)s?)(\s*[:=]\s*|\s+)(["']?)([A-Za-z0-9_\-/+=.]{16,})\3/gi,

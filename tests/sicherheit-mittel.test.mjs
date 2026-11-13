@@ -197,7 +197,7 @@ test('M5 Geheimnis-Filter: Zuweisungen, Bearer, Verbindungs-URLs, JSON-Schlüsse
     ['"pass' + 'word": "' + W + '"', W], ['{"db_pass":"' + W + '","user":"app"}', W], ['"apiKey": "abc123def"', 'abc123def'],
     ['{"auth":{"clientSecret":"s3cr3t"}}', 's3cr3t'], ['"private_key_passphrase":"' + W + '"', W], ['{\\"pass' + 'word\\": \\"' + W + '\\"}', W],
     ["client_secret: 'geheim-wert'", 'geheim-wert'], ['dbPassword: "' + W + '"', W], ['$db_pass = "kurz1";', 'kurz1'], ["'pass" + "word' => 'kurz1',", 'kurz1'],
-    ['kennwort = Sommer2026', 'Sommer2026'], ['secrets:\n  jwt_secret: ' + W + 'zwei\n  name: x', W + 'zwei'], ['Passwort: geheimwort', 'geheimwort'],
+    ['kennwort = Sommer2026', 'Sommer2026'], ['secrets:\n  jwt_secret: ' + W + 'zwei\n  name: x', W + 'zwei'], ['Passwort: geheimwort\nund', 'geheimwort'],
     ['Authorization: Bearer abc123def456', 'abc123def456'], ['Authorization: Basic dXNlcjpwYXNz', 'dXNlcjpwYXNz'], ['Bearer kurz1234abcd', 'kurz1234abcd'],
     ['curl -H "X-Api-Key: 9f8e7d6c" https://api.example/v1', '9f8e7d6c'],
     ['postgres://app:' + W + '@db.example:5432/app', W], ['redis://:' + W + '@127.0.0.1:6379/0', W], ['mysql://root:p@ss:wort9@db/x', 'ss:wort9'],
@@ -226,6 +226,10 @@ test('M5 Geheimnis-Filter: Zuweisungen, Bearer, Verbindungs-URLs, JSON-Schlüsse
     'Authorization: nur für angemeldete Nutzer', 'tool --token <wert> --verbose', 'Der Parameter --token steht vor --datei',
   ];
   for (const h of bleibt) assert.deepEqual(maskiere(h), { text: h, treffer: 0 }, h);
+  // Lange Zeichenketten ohne Treffer bleiben schnell (kein quadratisches Suchen; vorher brauchten 20.000 Zeichen „a.b-a.b-…“ 2 Sekunden)
+  const t0 = Date.now();
+  for (const lang of ['a.b-'.repeat(50000), 'ab_'.repeat(70000), 'pass'.repeat(50000), 'x'.repeat(200000), 'https://' + 'a:'.repeat(100000)]) assert.equal(maskiere(lang).treffer, 0);
+  assert.ok(Date.now() - t0 < 5000, `Filter zu langsam: ${Date.now() - t0} ms`);
 });
 
 // ───────────────────────── M6 ─────────────────────────
