@@ -1,0 +1,22 @@
+# Cockpit „Agentic OS“ – systemd-User-Vorlage. %i = Mandant, Konfiguration: ~/.config/agentic-os/%i.json
+# Einrichten:  systemctl --user daemon-reload && systemctl --user enable --now agentic-os@<mandant>
+# Der Dienst hört nur auf 127.0.0.1. Nach außen (Tailnet) geht es ausschließlich über „tailscale serve“.
+[Unit]
+Description=Agentic OS Cockpit (%i)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/projects/agentic-os
+ExecStart=/usr/bin/env node %h/projects/agentic-os/server/cli.mjs start %i
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+StandardOutput=append:%h/.local/state/agentic-os/%i.log
+StandardError=append:%h/.local/state/agentic-os/%i.log
+# Der Ordner ~/.local/state/agentic-os muss vor dem ersten Start da sein (systemd öffnet die Protokolldatei vor ExecStart).
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

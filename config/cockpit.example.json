@@ -1,0 +1,39 @@
+{
+  "mandant": "beispiel",
+  "anzeige_name": "HQ",
+  "home": "/home/beispiel",
+  "register": "~/hq/cockpit/projekte.json",
+  "inbox": "~/hq/inbox",
+  "projekte_ordner": "~/projects",
+  "skills": ["~/.claude/skills", "~/.claude/agents"],
+  "hindsight": { "url": "http://127.0.0.1:9177", "bank": "beispiel", "zeitlimit_ms": 3000 },
+  "gedaechtnis": {
+    "aktiv": false,
+    "sperrworte": ["steuer", "konto", "iban", "depot", "gehalt", "passwort", "password"],
+    "sperr_tags": [],
+    "zeitlimit_ms": 4000
+  },
+  "sperren": ["~/.claude/projects", "~/.claude/.credentials.json", "~/.config", "~/.hindsight", "~/.ssh", "~/.gnupg", "~/backups"],
+  "sperrworte": [],
+  "agenten": [
+    { "id": "hq", "name": "HQ", "rolle": "Hauptagent", "kuerzel": "H" },
+    { "id": "designer", "name": "Designer", "rolle": "Entwurf und Gestaltung", "kuerzel": "D" },
+    { "id": "coder", "name": "Coder", "rolle": "Umsetzung", "kuerzel": "C" },
+    { "id": "researcher", "name": "Researcher", "rolle": "Recherche und Pläne", "kuerzel": "R" },
+    { "id": "librarian", "name": "Librarian", "rolle": "Gedächtnis und Stände", "kuerzel": "L" }
+  ],
+  "agent_regeln": {
+    "autoren": [{ "enthaelt": "coder", "agent": "coder" }, { "enthaelt": "designer", "agent": "designer" }],
+    "ordner": [{ "enthaelt": "/design", "agent": "designer" }],
+    "research": "researcher"
+  },
+  "auth": {
+    "rp_id": "hq.beispiel.ts.net",
+    "rp_name": "HQ",
+    "origin": "https://hq.beispiel.ts.net",
+    "tailscale_pruefen": true,
+    "tailscale_logins": ["name@example.com"]
+  },
+  "port": 7310,
+  "scan_sekunden": 30
+}

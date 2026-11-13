@@ -1,0 +1,90 @@
+// Konfiguration eines Mandanten. Alles, was vom Mandanten abhängt (Pfade, Namen, Adressen), steht in dieser Datei –
+// im Code steht kein fester Pfad und kein Name (Kriterium E10).
+import fs from 'node:fs';
+import path from 'node:path';
+
+export class ConfigFehler extends Error {}
+
+const istText = (v) => typeof v === 'string' && v.length > 0;
+const liste = (v) => (Array.isArray(v) ? v.filter(istText) : []);
+
+/** Standardort der Konfigurationsdatei: $XDG_CONFIG_HOME/agentic-os/<mandant>.json bzw. ~/.config/… */
+export function configPfad(mandant, env = process.env) {
+  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(mandant || '')) throw new ConfigFehler('Mandant: nur Kleinbuchstaben, Ziffern und Bindestrich (höchstens 32 Zeichen).');
+  const basis = env.XDG_CONFIG_HOME || path.join(env.HOME || '', '.config');
+  return path.join(basis, 'agentic-os', `${mandant}.json`);
+}
+
+export function ladeConfig(datei) {
+  let roh;
+  try { roh = JSON.parse(fs.readFileSync(datei, 'utf8')); } catch (err) { throw new ConfigFehler(`Konfiguration nicht lesbar (${datei}): ${err.code || 'kein gültiges JSON'}`); }
+  return pruefeConfig(roh, datei);
+}
+
+export function pruefeConfig(roh, datei = '') {
+  const f = [];
+  const c = roh && typeof roh === 'object' ? roh : {};
+  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(c.mandant || '')) f.push('mandant fehlt oder ist ungültig');
+  if (!istText(c.home) || !path.isAbsolute(c.home)) f.push('home muss ein absoluter Pfad sein');
+  const home = istText(c.home) ? path.resolve(c.home) : '';
+  const expandiere = (p) => (p === '~' ? home : p.startsWith('~/') ? path.join(home, p.slice(2)) : path.resolve(p));
+  for (const k of ['register', 'inbox']) if (!istText(c[k])) f.push(`${k} fehlt`);
+  const port = Number(c.port);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) f.push('port muss zwischen 1024 und 65535 liegen');
+  const a = c.auth && typeof c.auth === 'object' ? c.auth : {};
+  if (!istText(a.rp_id)) f.push('auth.rp_id fehlt');
+  let origin = null;
+  try { origin = new URL(a.origin); } catch { f.push('auth.origin fehlt oder ist keine Adresse'); }
+  if (origin && origin.origin !== String(a.origin).replace(/\/$/, '')) f.push('auth.origin darf nur aus Schema, Rechnername und Port bestehen');
+  if (origin && istText(a.rp_id) && origin.hostname !== a.rp_id && !origin.hostname.endsWith('.' + a.rp_id)) f.push('auth.rp_id passt nicht zum Rechnernamen in auth.origin');
+  if (origin && origin.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(origin.hostname)) f.push('auth.origin muss https sein (außer localhost)');
+  const tsPruefen = a.tailscale_pruefen !== false;
+  if (tsPruefen && liste(a.tailscale_logins).length === 0) f.push('auth.tailscale_logins ist leer (oder auth.tailscale_pruefen auf false setzen, nur für lokale Tests)');
+  const h = c.hindsight && typeof c.hindsight === 'object' ? c.hindsight : null;
+  if (h) {
+    try { const u = new URL(h.url); if (!['http:', 'https:'].includes(u.protocol) || u.username || u.search) f.push('hindsight.url ist ungültig'); } catch { f.push('hindsight.url fehlt'); }
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(h.bank || '')) f.push('hindsight.bank fehlt oder ist ungültig');
+  }
+  if (f.length) throw new ConfigFehler(`Konfiguration ungültig${datei ? ` (${datei})` : ''}:\n  - ${f.join('\n  - ')}`);
+
+  const g = c.gedaechtnis && typeof c.gedaechtnis === 'object' ? c.gedaechtnis : {};
+  const regeln = c.agent_regeln && typeof c.agent_regeln === 'object' ? c.agent_regeln : {};
+  return Object.freeze({
+    mandant: c.mandant,
+    anzeige_name: istText(c.anzeige_name) ? c.anzeige_name.slice(0, 40) : c.mandant,
+    home,
+    expandiere,
+    register: expandiere(c.register),
+    inbox: expandiere(c.inbox),
+    projekte_ordner: istText(c.projekte_ordner) ? expandiere(c.projekte_ordner) : null,
+    skills: liste(c.skills).map(expandiere),
+    hindsight: h ? { url: String(h.url).replace(/\/+$/, ''), bank: h.bank, zeitlimit_ms: Number(h.zeitlimit_ms) || 3000 } : null,
+    gedaechtnis: {
+      aktiv: Boolean(h) && g.aktiv === true,
+      sperrworte: liste(g.sperrworte).map((w) => w.toLowerCase()),
+      sperr_tags: liste(g.sperr_tags).map((w) => w.toLowerCase()),
+      zeitlimit_ms: Number(g.zeitlimit_ms) || 4000,
+    },
+    sperren: liste(c.sperren).map(expandiere),
+    sperrworte: liste(c.sperrworte).map((w) => w.toLowerCase()),
+    agenten: (Array.isArray(c.agenten) ? c.agenten : []).filter((x) => x && /^[a-z0-9][a-z0-9_-]{0,39}$/.test(x.id || '')).map((x) => ({
+      id: x.id, name: istText(x.name) ? x.name.slice(0, 40) : x.id, rolle: istText(x.rolle) ? x.rolle.slice(0, 60) : '', kuerzel: (istText(x.kuerzel) ? x.kuerzel : x.id).slice(0, 2).toUpperCase(),
+    })),
+    agent_regeln: {
+      autoren: (Array.isArray(regeln.autoren) ? regeln.autoren : []).filter((r) => r && istText(r.enthaelt) && istText(r.agent)).map((r) => ({ enthaelt: r.enthaelt.toLowerCase(), agent: r.agent })),
+      ordner: (Array.isArray(regeln.ordner) ? regeln.ordner : []).filter((r) => r && istText(r.enthaelt) && istText(r.agent)).map((r) => ({ enthaelt: r.enthaelt.toLowerCase(), agent: r.agent })),
+      research: istText(regeln.research) ? regeln.research : null,
+    },
+    auth: {
+      rp_id: a.rp_id,
+      rp_name: istText(a.rp_name) ? a.rp_name : (istText(c.anzeige_name) ? c.anzeige_name : c.mandant),
+      origin: origin.origin,
+      tailscale_pruefen: tsPruefen,
+      tailscale_logins: liste(a.tailscale_logins).map((l) => l.toLowerCase()),
+    },
+    port,
+    scan_sekunden: Math.max(5, Number(c.scan_sekunden) || 30),
+    zustand: istText(c.zustand) ? expandiere(c.zustand) : path.join(home, '.local', 'share', 'agentic-os', c.mandant),
+    web: istText(c.web) ? expandiere(c.web) : null,
+  });
+}

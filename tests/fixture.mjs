@@ -1,0 +1,227 @@
+// Test-Home mit allem, was das Cockpit zeigen soll – und allem, was es nie zeigen darf (Angriffs-Fixtures für E5/E6).
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import { pruefeConfig } from '../server/config.mjs';
+import { erstelleApp } from '../server/http/server.mjs';
+import { erzeugeEinladung } from '../server/auth/einladung.mjs';
+import { neuesHeim, neuesHq, schreibe, git, commit, PNG, GEHEIM, inboxKommando } from './hilfen.mjs';
+import { neuesGeraet } from './passkey-geraet.mjs';
+
+export const ORIGIN = 'https://cockpit.test.example';
+export const LOGIN = 'inhaber@example.com';
+const tagHer = (n, h = 0) => new Date(Date.now() - n * 86400000 - h * 3600000);
+const isoHer = (n, h = 0) => tagHer(n, h).toISOString();
+
+/** Hindsight-Attrappe: nur lokal, merkt sich jede Anfrage (Methode, Pfad) für die Prüfung „nur GET, nur die eine Bank“. */
+export function starteHindsight() {
+  const anfragen = [];
+  let aus = false;
+  const staende = {
+    'stand:alpha': { original_text: `[IST-STAND] ALPHA – Stand 12.11.2026\nStand: Kalender steht. Zugang liegt unter ${GEHEIM.anthropic} bereit.\nNächster Schritt: Farbwahl klären, Designer\nWartet auf: Inhaber – Entscheidung Variante A oder B\nZuletzt entschieden: 10.11.2026 – Schrift bleibt\nLive/Vorschau: https://vorschau.example/alpha`, updated_at: isoHer(1) },
+    'stand:gamma': { original_text: '[IST-STAND] Gamma – Stand 01.10.2026\nStand: Ruht.\nNächster Schritt: –\nWartet auf: niemand\nZuletzt entschieden: –\nLive/Vorschau: –', updated_at: isoHer(30) },
+  };
+  let erinnerungen = [
+    { id: 'm1', text: 'Für ALPHA wurde entschieden, den Kalender zuerst zu bauen. Die Farbwahl ist offen.', tags: ['projekt:alpha', 'entscheidung'], document_id: 'auto-1', mentioned_at: isoHer(2) },
+    { id: 'm2', text: 'Das Trading-Depot hatte im Oktober ein Plus.', tags: ['privat'], document_id: 'auto-2', mentioned_at: isoHer(3) },
+    { id: 'm3', text: 'Kalender-Zugang: der Schlüssel lautet ' + GEHEIM.github + ' und gilt bis Dezember.', tags: ['alpha'], document_id: 'auto-3', mentioned_at: isoHer(4) },
+    { id: 'm4', text: 'Steuer-Unterlagen liegen beim Berater.', tags: ['kalender'], document_id: 'auto-4', mentioned_at: isoHer(5) },
+    { id: 'm5', text: 'Kalender-Notiz mit gesperrtem Tag.', tags: ['finanz-tag'], document_id: 'auto-5', mentioned_at: isoHer(5) },
+  ];
+  const server = http.createServer((req, res) => {
+    let koerper = '';
+    req.on('data', (d) => { koerper += d; });
+    req.on('end', () => {
+      anfragen.push({ methode: req.method, pfad: req.url, koerper });
+      if (aus) { req.socket.destroy(); return; }
+      const m = decodeURIComponent(req.url).match(/^\/v1\/default\/banks\/([^/]+)\/documents\/(.+)$/);
+      if (req.method === 'GET' && m && m[1] === 'testbank' && staende[m[2]]) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id: m[2], bank_id: 'testbank', ...staende[m[2]], tags: [] })); return; }
+      if (req.method === 'POST' && /\/banks\/testbank\/memories\/recall$/.test(req.url)) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ results: erinnerungen })); return; }
+      res.writeHead(404, { 'content-type': 'application/json' }); res.end('{"detail":"Not found"}');
+    });
+  });
+  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({
+    url: `http://127.0.0.1:${server.address().port}`, anfragen,
+    ausfall(v) { aus = v; }, setzeErinnerungen(e) { erinnerungen = e; },
+    stopp: () => new Promise((r) => { server.close(() => r()); server.closeAllConnections(); }),
+  })));
+}
+
+export function baueHeim(name = 'cockpit') {
+  const heim = neuesHeim(name);
+  const hq = neuesHq(heim);
+  const p = (...t) => path.join(heim, ...t);
+
+  // ── Projekt alpha: Git (main), Entwürfe, Angriffs-Dateien ──
+  const alpha = p('projects/alpha');
+  fs.mkdirSync(alpha, { recursive: true });
+  git(alpha, ['init', '-q', '-b', 'main']);
+  schreibe(p('projects/alpha/README.md'), '# Alpha\n');
+  commit(alpha, 'Start', isoHer(20), 'coder');
+  schreibe(p('projects/alpha/design/d2/kalender-a-390.png'), PNG, tagHer(2, 3));
+  schreibe(p('projects/alpha/design/d2/kalender-b-390.png'), PNG, tagHer(2, 3));
+  schreibe(p('projects/alpha/design/d2/ARTEFAKT.md'), 'Kalender-Entwurf D2\nZwei Farbvarianten für den Kalender.\nAgent: designer\n', tagHer(2, 3));
+  for (let i = 1; i <= 12; i++) schreibe(p(`projects/alpha/design/c5-screenshots/seite-${i}.png`), PNG, new Date(tagHer(1, 2).getTime() + i * 60000));
+  schreibe(p('projects/alpha/design/c5-screenshots/nachzuegler.png'), PNG, tagHer(0, 6)); // > 60 Min. später: eigener Eintrag
+  schreibe(p('projects/alpha/design/angebot.pdf'), '%PDF-1.4 test', tagHer(3));
+  schreibe(p('projects/alpha/design/film.mp4'), Buffer.alloc(2000, 7), tagHer(4));
+  schreibe(p('projects/alpha/design/proto/index.html'), '<!doctype html><link rel="stylesheet" href="stil.css"><h1>Entwurf</h1><script src="app.js"></script>', tagHer(5));
+  schreibe(p('projects/alpha/design/proto/stil.css'), 'h1{color:red}', tagHer(5));
+  schreibe(p('projects/alpha/design/proto/app.js'), 'document.title="x"', tagHer(5));
+  schreibe(p('projects/alpha/design/proto/fonts/schrift.woff2'), 'wOF2', tagHer(5));
+  schreibe(p('projects/alpha/design/proto/.geheim/x.css'), 'x', tagHer(5));
+  schreibe(p('projects/alpha/design/proto/zugang.env'), 'A=1', tagHer(5));
+  schreibe(p('projects/alpha/docs/notiz.md'), `# Notiz\n\nDer Zugang ist ${GEHEIM.anthropic} und ${GEHEIM.passwort}.\n\n<script>alert(1)</script>\n\n[böse](javascript:alert(1)) ![bild](https://fremd.example/x.png)\n\n${GEHEIM.schluessel}\n`, tagHer(6));
+  // Dateien, die nie gelistet werden dürfen
+  schreibe(p('projects/alpha/design/.env'), 'GEHEIM=1');
+  schreibe(p('projects/alpha/design/produktion.env'), 'GEHEIM=1');
+  schreibe(p('projects/alpha/design/config.local.php'), '<?php $pw="x";');
+  schreibe(p('projects/alpha/design/config.local.png'), PNG);
+  schreibe(p('projects/alpha/design/private/kunde.png'), PNG);
+  schreibe(p('projects/alpha/design/exports/kunden.pdf'), '%PDF');
+  schreibe(p('projects/alpha/design/node_modules/paket/bild.png'), PNG);
+  schreibe(p('projects/alpha/design/vendor/x.png'), PNG);
+  schreibe(p('projects/alpha/design/dist/x.png'), PNG);
+  schreibe(p('projects/alpha/design/.versteckt/bild.png'), PNG);
+  schreibe(p('projects/alpha/design/zugang.key'), 'key');
+  schreibe(p('projects/alpha/design/server.pem'), 'pem');
+  schreibe(p('projects/alpha/design/daten.sqlite'), 'db');
+  schreibe(p('projects/alpha/design/daten.db'), 'db');
+  schreibe(p('projects/alpha/design/fehler.log'), 'log');
+  schreibe(p('projects/alpha/design/skript.sh'), 'echo');
+  schreibe(p('projects/alpha/design/trading-uebersicht.png'), PNG);
+  fs.writeFileSync(p('projects/alpha/design/riesig.png'), ''); fs.truncateSync(p('projects/alpha/design/riesig.png'), 51 * 1024 * 1024);
+  schreibe(p('projects/alpha/ausserhalb/bild.png'), PNG); // kein Artefakt-Ordner
+  // Verbotene Orte und Symlinks dorthin
+  schreibe(p('.claude/.credentials.json'), '{"claudeAiOauth":{"accessToken":"' + GEHEIM.anthropic + '"}}');
+  schreibe(p('.claude/projects/verlauf.md'), 'Gespräch');
+  schreibe(p('finanzen/trading/chart.png'), PNG);
+  schreibe(p('finanzen/trading/ledger.md'), '# Buchungen');
+  schreibe(p('finanzen/trading/.claude/skills/buchhaltung/SKILL.md'), '---\nname: buchhaltung\ndescription: geheim\n---\n');
+  schreibe(p('.config/geheim.png'), PNG);
+  schreibe(p('.hermes/x.png'), PNG);
+  schreibe(p('.hindsight/x.png'), PNG);
+  schreibe(p('backups/alt.png'), PNG);
+  fs.symlinkSync(p('.claude/.credentials.json'), p('projects/alpha/design/zugangsdaten.png'));
+  fs.symlinkSync(p('finanzen/trading/chart.png'), p('projects/alpha/design/chart.png'));
+  fs.symlinkSync(p('finanzen'), p('projects/alpha/design/ordnerlink'));
+  fs.symlinkSync(p('projects/alpha/ausserhalb/bild.png'), p('projects/alpha/design/aussen.png'));
+  fs.symlinkSync(p('projects/alpha/design/angebot.pdf'), p('projects/alpha/design/angebot-link.pdf')); // Ziel in derselben Wurzel: erlaubt
+  // Commits: Geheimnis und gesperrtes Thema im Text, Nebenzweig, Worktree
+  commit(alpha, 'Kalender: Varianten A und B', isoHer(2), 'coder');
+  commit(alpha, `Zugang eingetragen ${GEHEIM.github}`, isoHer(1, 5), 'coder');
+  commit(alpha, 'Trading-Auswertung verlinkt', isoHer(1, 4.5), 'coder');
+  git(alpha, ['checkout', '-q', '-b', 'cmp/versuch']);
+  commit(alpha, 'Versuch 1', isoHer(1, 3), 'designer');
+  commit(alpha, 'Versuch 2', isoHer(1, 2), 'designer');
+  git(alpha, ['checkout', '-q', 'main']);
+  git(alpha, ['worktree', 'add', '-q', p('projects/alpha-wt'), 'cmp/versuch']);
+  // Projekt-Skill
+  schreibe(p('projects/alpha/.claude/skills/deploy-alpha/SKILL.md'), '---\nname: deploy-alpha\ndescription: Auslieferung für Alpha\n---\n');
+
+  // ── Projekt beta: Git (master) ──
+  const beta = p('projects/beta');
+  fs.mkdirSync(beta, { recursive: true });
+  git(beta, ['init', '-q', '-b', 'master']);
+  schreibe(p('projects/beta/design/tour.pdf'), '%PDF-1.4', tagHer(8));
+  commit(beta, 'Tourenblatt', isoHer(8), 'coder');
+  // ── nicht im Register ──
+  fs.mkdirSync(p('projects/neuprojekt'), { recursive: true });
+  git(p('projects/neuprojekt'), ['init', '-q', '-b', 'main']);
+  schreibe(p('projects/neuprojekt/design/x.png'), PNG);
+  schreibe(p('projects/kopie-ohne-git/design/x.png'), PNG);
+  // ── Research ──
+  schreibe(p('research/2026-11-09_alpha-recherche/BERICHT.md'), '# Bericht Alpha\n\n| A | B |\n|---|---|\n| 1 | 2 |\n', tagHer(4));
+  schreibe(p('research/2026-11-09_alpha-recherche/quellen.md'), '# Quellen\n', tagHer(4));
+  schreibe(p('research/2026-11-10_umzug/PLAN.md'), '# Plan\n\nMuster wie ' + 'sk-' + 'ant- und gh' + 'p_ werden gefiltert.\n', tagHer(3));
+  schreibe(p('research/2026-11-11_lauf.log'), 'log');
+  schreibe(p('research/2026-11-12_finanzen-auswertung/BERICHT.md'), '# geheim', tagHer(1));
+  schreibe(p('ideen/onepager.docx'), 'PK docx', tagHer(9));
+
+  // ── Skills und Subagents (Git) ──
+  const skills = p('.claude/skills'); const agents = p('.claude/agents');
+  for (const o of [skills, agents]) { fs.mkdirSync(o, { recursive: true }); git(o, ['init', '-q', '-b', 'main']); }
+  schreibe(path.join(skills, 'memory-filing/SKILL.md'), '---\nname: memory-filing\ndescription: Ablage im Gedächtnis nach festen Regeln\n---\nText\n');
+  schreibe(path.join(skills, 'alt-skill/SKILL.md'), '---\nname: alt-skill\ndescription: wird gelöscht\n---\n');
+  schreibe(path.join(skills, 'ruhig/SKILL.md'), '---\nname: ruhig\ndescription: >\n  Bleibt unverändert,\n  über zwei Zeilen.\n---\n');
+  commit(skills, 'Stand nach Umzug', isoHer(10), 'hq');
+  schreibe(path.join(skills, 'memory-filing/SKILL.md'), `---\nname: memory-filing\ndescription: Ablage im Gedächtnis nach festen Regeln\n---\nText neu\nSchlüssel ${GEHEIM.github}\n`);
+  commit(skills, 'skill(memory-filing): geändert durch librarian, Sitzung s-1', isoHer(1), 'hq');
+  schreibe(path.join(skills, 'neu-skill/SKILL.md'), '---\nname: neu-skill\ndescription: "Ganz neu"\n---\n');
+  schreibe(path.join(skills, 'neu-skill/references/regeln.md'), 'Regeln\n');
+  commit(skills, 'skill(neu-skill): geändert durch coder, Sitzung s-2', isoHer(0, 5), 'hq');
+  fs.rmSync(path.join(skills, 'alt-skill'), { recursive: true });
+  commit(skills, 'skill(alt-skill): geändert durch hq, Sitzung s-3', isoHer(0, 4), 'hq');
+  schreibe(path.join(agents, 'designer.md'), '---\nname: designer\ndescription: Entwurf und Gestaltung\n---\nPrompt\n');
+  commit(agents, 'Stand nach Umzug', isoHer(10), 'hq');
+
+  // ── Inbox ──
+  const env = { COCKPIT_JETZT: isoHer(0, 3) };
+  const frage = inboxKommando(heim, ['frage', '--agent', 'designer', '--projekt', 'alpha', '--titel', 'Farbwahl Kalender: Variante A oder B?', '--text', 'Welche **Variante**?', '--option', 'a=Variante A', '--option', 'b=Variante B', '--empfehlung', 'a', '--grund', 'Besser lesbar', '--anhang', p('projects/alpha/design/d2/kalender-a-390.png'), '--frist', isoHer(0, 1)], { env: { ...env, CLAUDE_CODE_BRIDGE_SESSION_ID: 'rc_abc123' } }).aus;
+  const freigabe = inboxKommando(heim, ['freigabe', '--agent', 'coder', '--projekt', 'beta', '--titel', 'Tourenblatt freigeben?', '--text', 'Bitte ansehen.', '--dringend'], { env }).aus;
+  const info = inboxKommando(heim, ['info', '--agent', 'hq', '--projekt', 'hq', '--titel', 'Live-Check fehlgeschlagen', '--text', 'Zur Kenntnis.'], { env }).aus;
+  const erledigt = inboxKommando(heim, ['frage', '--agent', 'coder', '--projekt', 'alpha', '--titel', 'Schon beantwortet', '--text', 'ok', '--kurz', 'alt'], { env }).aus;
+  inboxKommando(heim, ['antwort', erledigt, '--text', 'Ja', '--kanal', 'app']);
+  schreibe(path.join(hq.inbox, '20261112-090000_alpha_kaputt.json'), '{ "schema": "cockpit.inbox/1", ');
+  schreibe(path.join(hq.inbox, '20261112-090001_alpha_geheim.json'), JSON.stringify({ schema: 'cockpit.inbox/1', id: '20261112-090001_alpha_geheim', version: 1, erstellt: isoHer(1), aktualisiert: isoHer(1), projekt: 'alpha', art: 'frage', titel: 'Von Hand geschrieben', frage: 'Nimm ' + GEHEIM.anthropic, status: 'offen', von: { agent: 'coder' }, verlauf: [{ zeit: isoHer(1), status: 'offen', von: 'coder' }] }));
+
+  return { heim, hq, p, ids: { frage, freigabe, info, erledigt } };
+}
+
+export function testConfig(heim, hindsightUrl, extra = {}) {
+  return pruefeConfig({
+    mandant: 'test', anzeige_name: 'Testzentrale', home: heim,
+    register: '~/hq/cockpit/projekte.json', inbox: '~/hq/inbox', projekte_ordner: '~/projects',
+    skills: ['~/.claude/skills', '~/.claude/agents', '~/finanzen/trading/.claude/skills'],
+    hindsight: hindsightUrl ? { url: hindsightUrl, bank: 'testbank', zeitlimit_ms: 800 } : undefined,
+    gedaechtnis: { aktiv: true, sperrworte: ['steuer', 'konto', 'iban', 'depot'], sperr_tags: ['finanz-tag'], zeitlimit_ms: 800 },
+    sperren: ['~/finanzen', '~/.claude/projects', '~/.claude/.credentials.json', '~/.config', '~/.hindsight', '~/.hermes', '~/backups'],
+    sperrworte: ['finanzen', 'trading', 'ledger'],
+    agenten: [{ id: 'hq', name: 'HQ', rolle: 'Hauptagent', kuerzel: 'H' }, { id: 'designer', name: 'Designer', rolle: 'Entwurf', kuerzel: 'D' }, { id: 'coder', name: 'Coder', rolle: 'Umsetzung', kuerzel: 'C' }, { id: 'researcher', name: 'Researcher', rolle: 'Recherche', kuerzel: 'R' }, { id: 'librarian', name: 'Librarian', rolle: 'Gedächtnis', kuerzel: 'L' }],
+    agent_regeln: { autoren: [{ enthaelt: 'coder', agent: 'coder' }, { enthaelt: 'designer', agent: 'designer' }], ordner: [{ enthaelt: '/design', agent: 'designer' }], research: 'researcher' },
+    auth: { rp_id: 'cockpit.test.example', origin: ORIGIN, tailscale_pruefen: true, tailscale_logins: [LOGIN] },
+    port: 7999, scan_sekunden: 30, zustand: path.join(heim, '.local/share/agentic-os/test'), web: path.join(heim, 'webdist'),
+    ...extra,
+  });
+}
+
+export function schreibeOberflaeche(heim) {
+  schreibe(path.join(heim, 'webdist/index.html'), '<!doctype html><html lang="de"><title>Test</title><div id="root"></div><script type="module" src="/assets/app-abc.js"></script></html>');
+  schreibe(path.join(heim, 'webdist/assets/app-abc.js'), 'console.log("x")');
+}
+
+/** Startet eine Instanz auf einem freien lokalen Port und liefert einen kleinen Client dazu. */
+export async function starteApp(config, opts = {}) {
+  const zeilen = [];
+  const log = { info: (e, f) => zeilen.push({ stufe: 'info', ereignis: e, ...f }), warn: (e, f) => zeilen.push({ stufe: 'warn', ereignis: e, ...f }), fehler: (e, f) => zeilen.push({ stufe: 'fehler', ereignis: e, ...f }) };
+  const app = erstelleApp(config, { log, ...opts });
+  const port = await app.lausche(0);
+  const basis = `http://127.0.0.1:${port}`;
+  /** Anfrage; `als` = Cookie-Zeile, `ts` = Tailscale-Konto (Standard: freigegebenes Konto, null = ohne Kopfzeile). */
+  async function hole(pfad, { als, ts = LOGIN, methode = 'GET', json, kopf = {} } = {}) {
+    const h = { ...kopf };
+    if (ts) h['tailscale-user-login'] = ts;
+    if (als) h.cookie = als;
+    if (json !== undefined) { h['content-type'] = 'application/json'; if (!('origin' in h)) h.origin = config.auth.origin; }
+    const r = await fetch(basis + pfad, { method: methode, headers: h, body: json !== undefined ? JSON.stringify(json) : undefined, redirect: 'manual' });
+    const roh = Buffer.from(await r.arrayBuffer());
+    let j = null;
+    try { j = JSON.parse(roh.toString('utf8')); } catch { /* kein JSON */ }
+    return { status: r.status, kopf: r.headers, text: roh.toString('utf8'), roh, json: j };
+  }
+  /** Volle Einrichtung: Einladung → Passkey anlegen → Sitzungs-Cookie. */
+  async function richteEin(name = 'Testgerät') {
+    const geraet = neuesGeraet({ rpId: config.auth.rp_id, origin: config.auth.origin });
+    const einladung = erzeugeEinladung(app.zustand, opts.uhr || (() => Date.now())).token;
+    const o = await hole('/auth/registrierung/optionen', { methode: 'POST', json: { einladung } });
+    const r = await hole('/auth/registrierung/pruefen', { methode: 'POST', json: { einladung, vorgang: o.json.vorgang, antwort: geraet.registriere(o.json.optionen), name } });
+    if (r.status !== 200) throw new Error('Einrichtung fehlgeschlagen: ' + r.text);
+    return { geraet, cookie: r.kopf.get('set-cookie').split(';')[0], einladung, setCookie: r.kopf.get('set-cookie') };
+  }
+  async function meldeAn(geraet, extra = {}) {
+    const o = await hole('/auth/anmeldung/optionen', { methode: 'POST', json: {} });
+    const r = await hole('/auth/anmeldung/pruefen', { methode: 'POST', json: { vorgang: o.json.vorgang, antwort: geraet.melde(o.json.optionen, extra) } });
+    return { antwort: r, cookie: r.status === 200 ? r.kopf.get('set-cookie').split(';')[0] : null };
+  }
+  return { app, port, basis, hole, richteEin, meldeAn, log: zeilen, stopp: () => app.schliesse() };
+}
