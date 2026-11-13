@@ -1,0 +1,35 @@
+/* stimmung-hell.css – Token-Schicht der hellen Fassung für alles, was mit dem Orbit dazukam (D1e bis D1g).
+   PLATZHALTER: Die Werte stammen aus D1g („Porzellan“). Die helle Fassung wird überarbeitet; für die neue Fassung werden
+   nur die Werte in diesem Block getauscht (und im Gegenstück der 3D-Szene: src/orbit/orbit3d/stimmung.ts, Abschnitt HELL,
+   sowie die hellen Agentenfarben in src/config/identitaeten.json). Regeln und Bausteine bleiben, wie sie sind.
+   Die Umschaltung selbst ist da: data-theme am <html> (app/theme.ts), Schalter in der Kopfzeile und unter „System“.
+   Ältere helle Tokens des Fundaments stehen weiter in tokens.css und v4.css; was hier steht, gilt (lädt später). */
+:root[data-theme='hell'] {
+  --stage-bg: url('../assets/himmel-hell.webp') center / cover no-repeat, radial-gradient(90% 70% at 30% 20%, #efeeea 0%, #e2e0db 100%);
+  --bg: #e6e5e1; --panel-solid: #f6f5f2; --glass: rgba(246, 245, 242, .82); --sheet: #f1f0ec; --pill: rgba(246, 245, 242, .74);
+  --panel: rgba(255, 255, 255, .55); --panel-2: rgba(255, 255, 255, .9);
+  --ink: #17161a; --ink-2: #38363c; --ink-3: #55535a; --line: rgba(24, 22, 28, .10); --line-strong: #6b6870;
+  --k-entwurf: #3b3a40; --k-pdf: #3b3a40; --k-bild: #3b3a40; --k-bericht: #3b3a40; --k-commit: #3b3a40; --k-skill: #3b3a40;
+  --k-entwurf-ink: #3b3a40; --k-pdf-ink: #3b3a40; --k-bild-ink: #3b3a40; --k-bericht-ink: #3b3a40; --k-commit-ink: #3b3a40; --k-skill-ink: #3b3a40;
+  --scrim: rgba(236, 235, 231, .72); --glas-rand: rgba(24, 22, 28, .08);
+  --panel-glanz: linear-gradient(135deg, rgba(255, 255, 255, .8), transparent 40%);
+  --o3core-ink: #17161a;
+  --fokus-schatten: inset 0 1px 0 #fff, 0 30px 70px -30px rgba(40, 36, 30, .35);
+  --fokus-schatten-blatt: inset 0 1px 0 #fff, 0 30px 70px -30px rgba(40, 36, 30, .35);
+}
+/* Ohne JavaScript und vor dem ersten Skript folgt „Wie das Gerät“ der Vorgabe des Geräts: dieselben Werte wie oben. */
+@media (prefers-color-scheme: light) {
+  :root[data-theme='system'] {
+    --stage-bg: url('../assets/himmel-hell.webp') center / cover no-repeat, radial-gradient(90% 70% at 30% 20%, #efeeea 0%, #e2e0db 100%);
+    --bg: #e6e5e1; --panel-solid: #f6f5f2; --glass: rgba(246, 245, 242, .82); --sheet: #f1f0ec; --pill: rgba(246, 245, 242, .74);
+    --panel: rgba(255, 255, 255, .55); --panel-2: rgba(255, 255, 255, .9);
+    --ink: #17161a; --ink-2: #38363c; --ink-3: #55535a; --line: rgba(24, 22, 28, .10); --line-strong: #6b6870;
+    --k-entwurf: #3b3a40; --k-pdf: #3b3a40; --k-bild: #3b3a40; --k-bericht: #3b3a40; --k-commit: #3b3a40; --k-skill: #3b3a40;
+    --k-entwurf-ink: #3b3a40; --k-pdf-ink: #3b3a40; --k-bild-ink: #3b3a40; --k-bericht-ink: #3b3a40; --k-commit-ink: #3b3a40; --k-skill-ink: #3b3a40;
+    --scrim: rgba(236, 235, 231, .72); --glas-rand: rgba(24, 22, 28, .08);
+    --panel-glanz: linear-gradient(135deg, rgba(255, 255, 255, .8), transparent 40%);
+    --o3core-ink: #17161a;
+    --fokus-schatten: inset 0 1px 0 #fff, 0 30px 70px -30px rgba(40, 36, 30, .35);
+    --fokus-schatten-blatt: inset 0 1px 0 #fff, 0 30px 70px -30px rgba(40, 36, 30, .35);
+  }
+}

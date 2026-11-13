@@ -1,0 +1,5 @@
+/* v7.css – D1g „Feinschliff“: Grund des 2D-Rückfalls = Standbild des Himmels (gebacken aus sky.ts, ≈ 10 KB WebP), Ruhefassung ohne Bewegung.
+   Die 3D-Szene deckt den Grund vollständig ab, sobald sie bereit ist. Helle Werte: stimmung-hell.css (Token-Schicht). */
+:root {
+  --stage-bg: url('../assets/himmel-dunkel.webp') center / cover no-repeat, radial-gradient(90% 70% at 50% 40%, #0a1020 0%, #05080f 70%);
+}

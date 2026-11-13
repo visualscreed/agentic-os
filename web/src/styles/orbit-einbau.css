@@ -1,0 +1,18 @@
+/* orbit-einbau.css – Ergänzungen beim Einbau des Orbits (D1g) in das Cockpit. Nur Tokens, keine neuen Farben. */
+
+/* ---- 2D-Fassung: Agenten erscheinen nacheinander (statt Feder aus einer Bibliothek). Ruhefassung: sofort da. ---- */
+@keyframes orbRein { from { opacity: 0; transform: scale(.5); } }
+.orbslot .orb { animation: orbRein .5s var(--spring, var(--ease)) backwards; animation-delay: calc(.1s + var(--i, 0) * .07s); }
+/* Suchtreffer leuchtet auf: Ring in der Zustandsfarbe, ohne Vergrößerung */
+.orb.is-treffer .orb__disc { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--marke-akzent), 0 0 28px -4px var(--marke-akzent); border-radius: 50%; }
+.orb[aria-pressed='true'] .orb__name { text-decoration: underline; text-underline-offset: 4px; }
+/* Kern ist eine Schaltfläche (Aktion „zur Inbox“ kommt über die Schnittstelle) */
+button.core, button.o3core { font: inherit; cursor: pointer; }
+button.core:focus-visible, button.o3core:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+
+/* ---- Blatt des Agenten: zweite Zeile unter dem Titel eines Objekts ---- */
+.sheet__list a > span { min-width: 0; }
+.sheet__meta { display: block; margin-top: 1px; font-size: 12px; font-weight: 400; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sheet__list .artglyph { flex: none; }
+
+@media (prefers-reduced-motion: reduce) { .orbslot .orb { animation: none; } }
