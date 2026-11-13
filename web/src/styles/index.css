@@ -1,0 +1,11 @@
+/* Reihenfolge wie im Entwurf D1d (design-v4/prototype). Die Dateien tokens bis v4 sind unverändert übernommen;
+   Ergänzungen des Fundaments stehen nur in fundament.css. */
+@import './tokens.css';
+@import './base.css';
+@import './orbit.css';
+@import './components.css';
+@import './overlays.css';
+@import './orbit3d.css';
+@import './suche.css';
+@import './v4.css';
+@import './fundament.css';

@@ -1,0 +1,45 @@
+/* fundament.css – Ergänzungen des Fundaments zum Entwurf D1d. Nur Tokens aus tokens.css, keine neuen Farben. */
+
+/* ---- Platzhalter in der Orbit-Bühne (bis der 2D-/3D-Orbit eingehängt wird, docs/orbit-schnittstelle.md) ---- */
+.oslot { position: absolute; inset: 0; display: grid; place-items: center; padding: 84px 16px calc(206px + var(--safe-b)); }
+.oslot__in { display: grid; justify-items: center; gap: 18px; width: min(100%, 420px); text-align: center; }
+.oslot__kern { display: grid; place-items: center; align-content: center; gap: 2px; width: 148px; height: 148px; border-radius: 50%; border: 2px solid var(--s-bereit); background: var(--pill); box-shadow: inset 0 1px 0 var(--edge), 0 0 60px -12px var(--s-bereit); color: var(--ink); transition: transform .1s; }
+.oslot[data-lage='wartet'] .oslot__kern { border-color: var(--s-wartet); box-shadow: inset 0 1px 0 var(--edge), 0 0 60px -12px var(--s-wartet); }
+.oslot[data-lage='dringend'] .oslot__kern { border-color: var(--s-fehler); box-shadow: inset 0 1px 0 var(--edge), 0 0 60px -12px var(--s-fehler); }
+.oslot__kern:active { transform: scale(.97); }
+.oslot__zahl { font-size: 52px; line-height: 1; font-weight: 640; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.oslot__label { font-size: 13px; color: var(--ink-2); max-width: 110px; line-height: 1.25; }
+.oslot__ueber { display: inline-flex; align-items: center; min-height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 640; background: var(--s-fehler-soft); color: var(--s-fehler-ink); }
+.oslot__team { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.oslot__agent { --c: var(--s-still); --c-ink: var(--s-still-ink); display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px 0 8px; border-radius: var(--r-pill); background: var(--pill); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--edge); font-size: 14px; font-weight: 560; -webkit-backdrop-filter: blur(12px) saturate(150%); backdrop-filter: blur(12px) saturate(150%); }
+.oslot__agent[data-z='wartet'] { --c: var(--s-wartet); --c-ink: var(--s-wartet-ink); }
+.oslot__agent[data-z='bereit'] { --c: var(--s-bereit); --c-ink: var(--s-bereit-ink); }
+.oslot__agent[data-z='arbeitet'] { --c: var(--s-arbeitet); --c-ink: var(--s-arbeitet-ink); }
+.oslot__agent[data-z='fehler'] { --c: var(--s-fehler); --c-ink: var(--s-fehler-ink); }
+.oslot__agent[aria-pressed='true'] { border-color: var(--c); }
+.oslot__agent[data-treffer='true'] { box-shadow: 0 0 0 2px var(--c), inset 0 1px 0 var(--edge); }
+.oslot__dot { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 640; color: var(--c-ink); border: 2px solid var(--c); }
+.oslot__z { font-size: 12px; color: var(--c-ink); }
+.oslot__n { min-width: 20px; height: 20px; border-radius: 10px; padding: 0 5px; background: var(--s-wartet-soft); color: var(--s-wartet-ink); font-size: 12px; font-weight: 700; line-height: 20px; }
+.oslot__hinweis { font-size: 12px; color: var(--ink-3); text-shadow: var(--halo-text); }
+@media (min-width: 900px) { .oslot { padding: 84px 384px 132px 352px; } }
+@media (min-width: 900px) and (max-width: 1199.98px) { .oslot { padding-left: 112px; padding-right: 348px; } }
+
+/* ---- Startzustand und Verbindungsfehler ---- */
+.start { min-height: 100dvh; display: grid; place-items: center; padding: 24px; color: var(--ink-3); font-size: 14px; }
+.start__in { display: grid; justify-items: center; gap: 14px; text-align: center; max-width: 320px; }
+
+/* ---- Gerenderter Bericht vom Server (markdown-it, ohne HTML-Durchlass) ---- */
+.md img { display: none; }
+.md a { color: var(--marke-akzent-ink); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+
+/* ---- Datei-Ansicht: PDF und Video in der Seite ---- */
+.viewer__pdfframe { width: 100%; height: min(78dvh, 900px); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel-solid); }
+.viewer__video { max-width: 100%; max-height: 78dvh; border-radius: var(--r-m); background: #000; }
+.thumb--leer { display: grid; place-items: center; }
+
+/* ---- Suche: Hinweis statt Mikrofon (Diktat läuft über die Tastatur) ---- */
+.pal__in .spinner { flex: none; }
+
+/* ---- Suchtreffer in der Orbit-Liste ---- */
+.orow[data-treffer='true'] { box-shadow: inset 2px 0 0 var(--marke-akzent); }

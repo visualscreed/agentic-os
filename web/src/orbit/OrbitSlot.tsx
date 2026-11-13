@@ -1,0 +1,34 @@
+// Slot der Orbit-Bühne auf „Heute“: baut die Props aus Daten und Oberflächen-Zustand und reicht sie an die eingehängte Bühne.
+import { Component, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useApp } from '../app/AppContext';
+import { useKern } from '../data/Daten';
+import { lageVon, ueberfaellig, wartet } from '../data/ableitungen';
+import { go, href } from '../lib/router';
+import { OrbitBuehne } from './buehne';
+import { OrbitPlatzhalter } from './OrbitPlatzhalter';
+import type { OrbitProps } from './schnittstelle';
+
+/** Wirft die eingehängte Bühne einen Fehler, bleibt der Platzhalter stehen (die Seite fällt nie aus). */
+class Fang extends Component<{ ersatz: ReactNode; children: ReactNode }, { err: boolean }> {
+  state = { err: false };
+  static getDerivedStateFromError() { return { err: true }; }
+  render() { return this.state.err ? this.props.ersatz : this.props.children; }
+}
+
+function useStimmung(): 'dunkel' | 'hell' {
+  const [s, setS] = useState<'dunkel' | 'hell'>(() => (document.documentElement.dataset.theme === 'hell' ? 'hell' : 'dunkel'));
+  useEffect(() => { const f = () => setS(document.documentElement.dataset.theme === 'hell' ? 'hell' : 'dunkel'); const mo = new MutationObserver(f); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); return () => mo.disconnect(); }, []);
+  return s;
+}
+
+export function OrbitSlot() {
+  const k = useKern();
+  const { orbitKinds, orbitHits, orbitZeige, orbitHover, fokusAgent, setFokusAgent, fokusSel, setFokusSel, openObj } = useApp();
+  const stimmung = useStimmung();
+  const props = useMemo<OrbitProps>(() => ({
+    daten: { agenten: k.agenten, objekte: k.orbit.objekte, tage: k.orbit.tage, wartet: wartet(k).length, ueberfaellig: ueberfaellig(k).length, lage: lageVon(k), live: k.system.agenten_live },
+    zustand: { artFilter: orbitKinds, treffer: orbitHits, fokusAgent, auswahl: fokusSel, hover: orbitHover, zeige: orbitZeige, stimmung },
+    aktionen: { setzeFokusAgent: setFokusAgent, setzeAuswahl: setFokusSel, oeffne: (o) => openObj(o.ziel), oeffneInbox: () => go(href('inbox')) },
+  }), [k, orbitKinds, orbitHits, fokusAgent, fokusSel, orbitHover, orbitZeige, stimmung, setFokusAgent, setFokusSel, openObj]);
+  return <div className="o3wrap"><Fang ersatz={<OrbitPlatzhalter {...props} />}><OrbitBuehne {...props} /></Fang></div>;
+}

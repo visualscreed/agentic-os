@@ -1,0 +1,82 @@
+// Formate der Server-API (server/http/server.mjs). Die Inbox folgt cockpit.inbox/1 (PLAN 3.3).
+export type Art = 'frage' | 'freigabe' | 'info';
+export type InboxStatus = 'offen' | 'beantwortet' | 'erledigt' | 'zurueckgezogen';
+
+export interface Anhang { name: string; datei: string | null; artefakt: string | null; art: string | null }
+export interface InboxEintrag {
+  schema: string; id: string; version: number; erstellt: string; aktualisiert: string;
+  projekt: string; art: Art; titel: string; frage: string;
+  optionen: { id: string; label: string; beschreibung?: string }[];
+  empfehlung: { option: string | null; grund: string } | null;
+  dringlichkeit: 'normal' | 'hoch'; frist: string | null; anhaenge: Anhang[];
+  von: { agent: string; sitzung_name?: string | null; session_id?: string | null; rc_session?: string | null };
+  status: InboxStatus;
+  antwort: { text: string; option: string | null; von: string; kanal: 'app' | 'cockpit'; zeit: string } | null;
+  verlauf: { zeit: string; status: InboxStatus; von: string }[];
+}
+export interface InboxFehler { datei: string; grund: string }
+
+export interface Projekt { slug: string; name: string; status: 'aktiv' | 'pausiert' | 'abgeschlossen'; repo?: string | null; worktrees?: boolean; artefakt_ordner?: string[] }
+export type Stand =
+  | { status: 'fehlt' } | { status: 'ausfall' }
+  | { status: 'ok'; updated_at: string; alter: number; veraltet: boolean; projekt: string; datum: string; stand: string; naechster: string; wartet: string; entschieden: string; live: string };
+
+export interface Datei { id: string; name: string; art: string; bytes: number; zeit: string; bild?: { w: number; h: number } }
+export interface Artefakt { id: string; buendel: boolean; art: string; projekt: string | null; titel: string; beschreibung?: string; ordner: string; zeit: string; von: string | null; anzahl: number; dateien: Datei[] }
+export interface ArtefaktListe { gesamt: number; artefakte: Artefakt[]; arten: string[]; projekte: (string | null)[] }
+export interface DateiText { id: string; name: string; html: string; gekuerzt: boolean }
+export interface EntwurfZugang { url: string; ablauf: string }
+
+export type SkillStatus = 'neu' | 'geändert' | 'gelöscht' | 'unverändert';
+export interface Skill {
+  name: string; art: 'skill' | 'agent'; status: SkillStatus; agent: string | null; zeit: string | null;
+  quelle: 'git' | 'pruefwert'; commit?: string; beschreibung: string; projekt: string | null; dateien: { name: string; status: string }[];
+}
+export interface DiffZeile { t: string; n?: number; text: string }
+export interface DiffDatei { datei: string; zeilen: DiffZeile[]; gekuerzt?: { gezeigt: number; gesamt: number } }
+export interface SkillDetail extends Skill { diff: DiffDatei[] }
+
+export interface Commit { hash: string; zeit: string; autor: string; agent: string | null; text: string }
+export interface CommitInfo { haupt?: string; main: Commit[]; branches: { name: string; neu: number; zeit: string; autor: string; agent: string | null; text: string }[]; gesamt_main?: number; ausfall?: boolean }
+
+export interface Quelle { id: string; label: string; ok: boolean; detail: string; hinweis?: string }
+export interface Agent { id: string; name: string; rolle: string; kuerzel: string }
+export type AgentZustand = 'arbeitet' | 'wartet' | 'bereit' | 'still' | 'fehler';
+export interface AgentLage { agent: Agent; zustand: AgentZustand; offen: number; detail: string; lebenszeichen: string | null }
+
+export type OrbitArt = 'entwurf' | 'pdf' | 'bild' | 'bericht' | 'commit' | 'skill';
+export interface OrbitObjekt {
+  id: string; art: OrbitArt; agent: string; zeit: string;
+  /** Alter in Tagen (Bruchteil) zum Zeitpunkt des Scans */
+  alter: number; titel: string;
+  /** Anzahl gebündelter Dateien oder Commits (1 = Einzelobjekt) */
+  n: number; projekt: string | null;
+  /** Adresse der Detailansicht, z. B. /artefakte/<id> */
+  ziel: string; status?: 'neu' | 'geändert';
+  /** Kennungen, unter denen die Suche dieses Objekt findet */
+  ids: string[];
+}
+
+export interface Kern {
+  system: { anzeige_name: string; version: string; index_zeit: string; generation: number; scan_sekunden: number; letzter_besuch: string; quellen: Quelle[]; gedaechtnis: boolean; agenten_live: boolean };
+  register: { projekte: Projekt[] };
+  inbox: InboxEintrag[]; fehler: InboxFehler[];
+  stand: Record<string, Stand>; commits: Record<string, CommitInfo>; skills: Skill[];
+  erkannt: { name: string; art: string; zeit: string }[];
+  agenten: AgentLage[]; orbit: { tage: number; objekte: OrbitObjekt[] };
+  neu: { seit: string; artefakte: number; commits: number; skills: number };
+  artefakte_anzahl: number; artefakte_letzte: Record<string, Artefakt[]>;
+}
+export interface SystemInfo {
+  anzeige_name: string; version: string; index_zeit: string; scan_ms: number; scan_sekunden: number; quellen: Quelle[];
+  ausgeblendet: { geheimnis: number; thema: number }; passkeys: number; gedaechtnis: boolean; sitzung_bis: string;
+}
+export interface AuthStatus {
+  name: string; angemeldet: boolean; tailscale: 'ok' | 'aus' | 'nicht_freigegeben'; eingerichtet: boolean;
+  sitzung_grund: string | null; darf_registrieren: boolean; gesperrt_s: number; passkeys?: number; sitzung_bis?: string;
+}
+
+export type Gruppe = 'inbox' | 'projekte' | 'artefakte' | 'skills' | 'commits' | 'gedaechtnis';
+export interface Treffer { id: string; gruppe: Gruppe; titel: string; meta: string; ziel: string; orbit_ids: string[]; zeit?: string; art?: string; snippet?: string; score: number }
+export interface SuchAntwort { q: string; dauer_ms: number; index_alter_s: number; gruppen: { gruppe: Gruppe; gesamt: number; treffer: Treffer[] }[] }
+export interface GedaechtnisAntwort { quelle: string; treffer: Treffer[]; dauer_ms: number }

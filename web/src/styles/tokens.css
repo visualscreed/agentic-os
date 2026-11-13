@@ -1,0 +1,123 @@
+/* tokens.css – Quelle der Wahrheit für Farben, Schrift, Abstände. Marke (Mandant) steht oben und ist die einzige Stelle, die ein Kunde ersetzt. */
+@font-face { font-family: 'Geist Variable'; src: url(/fonts/Geist-Variable.woff2) format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Geist Mono Variable'; src: url(/fonts/GeistMono-Variable.woff2) format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; }
+
+:root {
+  /* ---- Marke (austauschbar, siehe SPEC 4.6) ---- */
+  --marke-akzent: #ffb454;           /* Hauptaktion, „wartet auf dich“ */
+  --marke-akzent-ink: #ffd39a;       /* Akzent als Text auf dunklem Grund */
+  --marke-auf-akzent: #1b1000;       /* Text auf Akzentfläche (Kontrast 11:1) */
+  --logo: url(/brand/logo.svg);
+
+  /* ---- Schrift ---- */
+  --font: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* ---- Abstand (4-pt), Radien, Maße ---- */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px; --s12: 48px;
+  --r-s: 10px; --r-m: 14px; --r-l: 20px; --r-xl: 26px; --r-pill: 999px;
+  --tap: 44px;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --spring: cubic-bezier(.34, 1.4, .5, 1);
+  --pad: 16px;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+
+  color-scheme: dark;
+  /* ---- Dunkel (Standard) ---- */
+  --bg: #05070c;
+  --panel: rgba(255, 255, 255, .045);
+  --panel-2: rgba(255, 255, 255, .08);
+  --panel-solid: #0d121b;
+  --glass: rgba(13, 18, 28, .78);
+  --edge: rgba(255, 255, 255, .13);          /* Lichtkante oben */
+  --line: rgba(255, 255, 255, .09);
+  --line-strong: #7b8892;                    /* Rand von Bedienelementen, ≥ 3:1 */
+  --ink: #f2f5f3; --ink-2: #c6cfcb; --ink-3: #9ba7a2;
+  --shadow: 0 18px 40px -18px rgba(0, 0, 0, .7);
+  --focus: #8db0ff;
+
+  /* Zustände: Grafik · Text · Fläche */
+  --s-wartet: #ffb454;   --s-wartet-ink: #ffd39a;   --s-wartet-soft: rgba(255, 180, 84, .15);
+  --s-arbeitet: #4fd1e8; --s-arbeitet-ink: #9be9f6; --s-arbeitet-soft: rgba(79, 209, 232, .14);
+  --s-fehler: #ff7a6b;   --s-fehler-ink: #ffb3a9;   --s-fehler-soft: rgba(255, 122, 107, .16);
+  --s-bereit: #6fd39b;   --s-bereit-ink: #a7e8c3;   --s-bereit-soft: rgba(111, 211, 155, .14);
+  --s-still: #8b96a0;    --s-still-ink: #b9c3cb;    --s-still-soft: rgba(139, 150, 160, .17);
+  --s-warn: #e6d26a;     --s-warn-ink: #f0e08a;     --s-warn-soft: rgba(230, 210, 106, .14);
+  --s-info-ink: #c3d0e0; --s-info-soft: rgba(160, 185, 215, .13);
+  /* Orbit-Arten (Satelliten): Farbe + Form + Text, nie nur Farbe. Marke tauscht sie nicht. */
+  --k-entwurf: #a98bff; --k-pdf: #f4e6c4; --k-bild: #8fc4ff; --k-bericht: #c9e265; --k-commit: #e8eef2; --k-skill: #f27ae0;
+  --k-entwurf-ink: #cfc0ff; --k-pdf-ink: #f4e6c4; --k-bild-ink: #b9dbff; --k-bericht-ink: #dcef95; --k-commit-ink: #e8eef2; --k-skill-ink: #f8afee;
+
+  --diff-add-bg: rgba(111, 211, 155, .13); --diff-add-ink: #b6f0cf;
+  --diff-del-bg: rgba(255, 122, 107, .14); --diff-del-ink: #ffc1b9;
+
+  /* Atmosphäre (Lage-Licht) */
+  --atmo-ruhig: radial-gradient(60% 45% at 20% 0%, rgba(79, 209, 232, .16), transparent 70%), radial-gradient(50% 40% at 90% 8%, rgba(111, 211, 155, .10), transparent 70%);
+  --atmo-wartet: radial-gradient(65% 46% at 50% -4%, rgba(255, 168, 64, .22), transparent 70%), radial-gradient(45% 35% at 8% 14%, rgba(79, 209, 232, .08), transparent 70%);
+  --atmo-dringend: radial-gradient(62% 46% at 50% -4%, rgba(255, 112, 88, .26), transparent 70%), radial-gradient(45% 35% at 92% 10%, rgba(255, 180, 84, .14), transparent 70%);
+}
+
+:root[data-theme='hell'] {
+  color-scheme: light;
+  --marke-akzent: #f3a126; --marke-akzent-ink: #8a4a00; --marke-auf-akzent: #1b1000;
+  --bg: #ebe7e0;
+  --panel: rgba(255, 255, 255, .6);
+  --panel-2: rgba(255, 255, 255, .95);
+  --panel-solid: #fbf9f5;
+  --glass: rgba(251, 249, 245, .78);
+  --edge: rgba(255, 255, 255, .95);
+  --line: rgba(10, 25, 18, .10);
+  --line-strong: #6a6359;
+  --ink: #15120e; --ink-2: #3a352d; --ink-3: #575146;
+  --shadow: 0 14px 30px -16px rgba(20, 40, 30, .28);
+  --focus: #1f4fd8;
+  --s-wartet: #c26a00;   --s-wartet-ink: #8a4a00;   --s-wartet-soft: rgba(224, 140, 0, .14);
+  --s-arbeitet: #0a86a3; --s-arbeitet-ink: #075e73; --s-arbeitet-soft: rgba(10, 134, 163, .12);
+  --s-fehler: #c8342a;   --s-fehler-ink: #8c1b14;   --s-fehler-soft: rgba(200, 52, 42, .11);
+  --s-bereit: #1d8a55;   --s-bereit-ink: #14532f;   --s-bereit-soft: rgba(29, 138, 85, .12);
+  --s-still: #66727b;    --s-still-ink: #3f4a52;    --s-still-soft: rgba(102, 114, 123, .14);
+  --s-warn: #9a7400;     --s-warn-ink: #5e4400;     --s-warn-soft: rgba(154, 116, 0, .13);
+  --s-info-ink: #2f3a47; --s-info-soft: rgba(47, 58, 71, .09);
+  --k-entwurf: #6a48e0; --k-pdf: #a57a22; --k-bild: #2a78d0; --k-bericht: #5c8610; --k-commit: #4a5963; --k-skill: #bd2a9c;
+  --k-entwurf-ink: #4a2db8; --k-pdf-ink: #6e4d0c; --k-bild-ink: #14518f; --k-bericht-ink: #3b5a06; --k-commit-ink: #35424b; --k-skill-ink: #8a1672;
+  --diff-add-bg: #e1f3e8; --diff-add-ink: #10432a; --diff-del-bg: #fbe5e2; --diff-del-ink: #7a1913;
+  --atmo-ruhig: radial-gradient(60% 45% at 20% 0%, rgba(79, 209, 232, .28), transparent 70%), radial-gradient(50% 40% at 90% 8%, rgba(111, 211, 155, .22), transparent 70%);
+  --atmo-wartet: radial-gradient(65% 46% at 50% -4%, rgba(255, 170, 70, .38), transparent 70%), radial-gradient(45% 35% at 8% 14%, rgba(79, 209, 232, .16), transparent 70%);
+  --atmo-dringend: radial-gradient(62% 46% at 50% -4%, rgba(255, 112, 88, .36), transparent 70%), radial-gradient(45% 35% at 92% 10%, rgba(255, 180, 84, .24), transparent 70%);
+}
+
+/* Ohne JavaScript und vor dem ersten Skript: „Wie das Gerät“ (Standard) folgt prefers-color-scheme. Gleiche Werte wie oben. */
+@media (prefers-color-scheme: light) {
+  :root[data-theme='system'] {
+    color-scheme: light;
+    --marke-akzent: #f3a126; --marke-akzent-ink: #8a4a00; --marke-auf-akzent: #1b1000;
+    --bg: #ebe7e0;
+    --panel: rgba(255, 255, 255, .6);
+    --panel-2: rgba(255, 255, 255, .95);
+    --panel-solid: #fbf9f5;
+    --glass: rgba(251, 249, 245, .78);
+    --edge: rgba(255, 255, 255, .95);
+    --line: rgba(10, 25, 18, .10);
+    --line-strong: #6a6359;
+    --ink: #15120e; --ink-2: #3a352d; --ink-3: #575146;
+    --shadow: 0 14px 30px -16px rgba(20, 40, 30, .28);
+    --focus: #1f4fd8;
+    --s-wartet: #c26a00;   --s-wartet-ink: #8a4a00;   --s-wartet-soft: rgba(224, 140, 0, .14);
+    --s-arbeitet: #0a86a3; --s-arbeitet-ink: #075e73; --s-arbeitet-soft: rgba(10, 134, 163, .12);
+    --s-fehler: #c8342a;   --s-fehler-ink: #8c1b14;   --s-fehler-soft: rgba(200, 52, 42, .11);
+    --s-bereit: #1d8a55;   --s-bereit-ink: #14532f;   --s-bereit-soft: rgba(29, 138, 85, .12);
+    --s-still: #66727b;    --s-still-ink: #3f4a52;    --s-still-soft: rgba(102, 114, 123, .14);
+    --s-warn: #9a7400;     --s-warn-ink: #5e4400;     --s-warn-soft: rgba(154, 116, 0, .13);
+    --s-info-ink: #2f3a47; --s-info-soft: rgba(47, 58, 71, .09);
+    --k-entwurf: #6a48e0; --k-pdf: #a57a22; --k-bild: #2a78d0; --k-bericht: #5c8610; --k-commit: #4a5963; --k-skill: #bd2a9c;
+    --k-entwurf-ink: #4a2db8; --k-pdf-ink: #6e4d0c; --k-bild-ink: #14518f; --k-bericht-ink: #3b5a06; --k-commit-ink: #35424b; --k-skill-ink: #8a1672;
+    --diff-add-bg: #e1f3e8; --diff-add-ink: #10432a; --diff-del-bg: #fbe5e2; --diff-del-ink: #7a1913;
+    --atmo-ruhig: radial-gradient(60% 45% at 20% 0%, rgba(79, 209, 232, .28), transparent 70%), radial-gradient(50% 40% at 90% 8%, rgba(111, 211, 155, .22), transparent 70%);
+    --atmo-wartet: radial-gradient(65% 46% at 50% -4%, rgba(255, 170, 70, .38), transparent 70%), radial-gradient(45% 35% at 8% 14%, rgba(79, 209, 232, .16), transparent 70%);
+    --atmo-dringend: radial-gradient(62% 46% at 50% -4%, rgba(255, 112, 88, .36), transparent 70%), radial-gradient(45% 35% at 92% 10%, rgba(255, 180, 84, .24), transparent 70%);
+  }
+}
+
+@media (min-width: 768px) { :root { --pad: 24px; } }
+@media (min-width: 900px) { :root { --pad: 24px; } }
+@media (min-width: 1280px) { :root { --pad: 32px; } }
