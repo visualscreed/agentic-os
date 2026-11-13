@@ -8,7 +8,7 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { erstelleZustand } from '../zustand.mjs';
-import { erstellePfadWaechter, liegtIn } from '../sicherheit/pfade.mjs';
+import { erstellePfadWaechter, liegtIn, namenGesperrt } from '../sicherheit/pfade.mjs';
 import { erstelleTextFilter } from '../sicherheit/text.mjs';
 import { erstelleIndex } from '../index.mjs';
 import { erstelleProtokoll } from '../protokoll.mjs';
@@ -17,18 +17,21 @@ import { erstellePasskeys } from '../auth/passkey.mjs';
 import { pruefeEinladung, verbraucheEinladung } from '../auth/einladung.mjs';
 import { erstelleGedaechtnis, GedaechtnisFehler } from '../gedaechtnis.mjs';
 import { suche as sucheImIndex, GRUPPEN } from '../suche.mjs';
-import { bildMass } from '../quellen/dateien.mjs';
+import { bildMass, dateiRegel } from '../quellen/dateien.mjs';
 import { diffFuer } from '../quellen/skills.mjs';
 import { renderMarkdown } from '../markdown.mjs';
 import { ladeStatisch } from './statisch.mjs';
 import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, CSP_ENTWURF, MIME } from './kopfzeilen.mjs';
-import { ausschlussGrund, ENDUNGEN, SPERR_ORDNERNAMEN, SPERR_DATEIMUSTER, MAX_BYTES } from '../gemeinsam.mjs';
+import { ausschlussGrund, ENDUNGEN, MAX_BYTES } from '../gemeinsam.mjs';
 
 const REPO = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VERSION = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version;
 const ENTWURF_MS = 30 * 60 * 1000;
 // Nebendateien eines HTML-Entwurfs (Stile, Skripte, Schriften) – nur über die Entwurfs-Adresse, nie in Listen.
 const ENTWURF_NEBEN = new Set(['.css', '.js', '.mjs', '.json', '.woff', '.woff2', '.ttf', '.otf', '.ico', '.webmanifest']);
+// Text-Arten auf dem Entwurfs-Pfad laufen vor dem Ausliefern durch den Text-Filter (Geheimnis-Muster, Wortsperre).
+const ENTWURF_TEXT = new Set(['.html', '.css', '.js', '.mjs', '.json', '.webmanifest', '.svg']);
+const ENTWURF_TEXT_MAX = 5 * 1024 * 1024;
 const PFAD_TRICK = /\.\.|\\|%2e|%2f|%5c|%00|%25|\/\/|[\x00-\x1f\x7f]/i;
 
 export function erstelleApp(config, opts = {}) {
@@ -189,7 +192,7 @@ export function erstelleApp(config, opts = {}) {
   // ───────── Dateien und Entwürfe ─────────
   /** Prüft eine Datei aus dem Index unmittelbar vor dem Ausliefern noch einmal (Symlink könnte inzwischen getauscht sein). */
   function pruefeIndexDatei(d) {
-    const real = pfade.pruefeInWurzel(d.abs, d.wurzel);
+    const real = pfade.pruefeDateiZiel(d.abs, d.wurzel, dateiRegel(d.name, text));
     if (!real) return null;
     const rel = path.relative(d.wurzel, d.abs).split(path.sep);
     const name = rel.pop();
@@ -222,24 +225,46 @@ export function erstelleApp(config, opts = {}) {
     return { url: `/entwurf/${token}/${encodeURIComponent(d.name)}`, ablauf: new Date(t + ENTWURF_MS).toISOString() };
   }
 
-  function entwurf(req, res, pfad) {
+  /** Regel für Pfade unter einem Entwurf: Entwurfs- und Nebenarten, nichts Verstecktes oder Gesperrtes, kein gesperrtes Thema. */
+  function entwurfRegel(segmente, name) {
+    const endung = path.extname(name).toLowerCase();
+    const art = ENDUNGEN[endung];
+    const artOk = ENTWURF_NEBEN.has(endung) || (art && art !== 'text' && art !== 'dokument'); // Markdown nur gerendert, Office nur als Download
+    return artOk && !namenGesperrt(segmente, name, { ordnerAusnahmen: ['fonts'] }) && !text.hatSperrwort(name) && !segmente.some((x) => text.hatSperrwort(x));
+  }
+
+  async function entwurf(req, res, pfad) {
     const teile = pfad.split('/').slice(2); // ['', 'entwurf', token, …]
     const z = entwuerfe.get(teile.shift() || '');
-    if (!z || z.ablauf < uhr() || !teile.length) return sende(req, res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Nicht gefunden');
+    const fehlt = () => sende(req, res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Nicht gefunden');
+    if (!z || z.ablauf < uhr() || !teile.length) return fehlt();
     const name = teile[teile.length - 1];
     const segmente = teile.slice(0, -1);
-    const endung = path.extname(name).toLowerCase();
-    const gesperrt = segmente.some((x) => !x || x.startsWith('.') || (SPERR_ORDNERNAMEN.includes(x.toLowerCase()) && x.toLowerCase() !== 'fonts'))
-      || !name || name.startsWith('.') || SPERR_DATEIMUSTER.some((m) => m.test(name)) || !(ENDUNGEN[endung] || ENTWURF_NEBEN.has(endung));
+    if (!entwurfRegel(segmente, name)) return fehlt();
     const abs = path.join(z.ordner, ...segmente, name);
-    const real = gesperrt || !liegtIn(abs, z.ordner) ? null : pfade.pruefeInWurzel(abs, z.wurzel);
+    if (!liegtIn(abs, z.ordner)) return fehlt();
+    // Das echte Ziel muss im echten Entwurfs-Ordner liegen und selbst die Regel erfüllen (Symlink „neben.css → .env“).
+    const ordnerEcht = pfade.pruefeInWurzel(z.ordner, z.wurzel);
+    const real = ordnerEcht ? pfade.pruefeInWurzel(abs, z.wurzel) : null;
     let st = null;
-    try { if (real && liegtIn(real, fs.realpathSync(z.ordner))) st = fs.statSync(real); } catch { st = null; }
-    if (!st || !st.isFile() || st.size > MAX_BYTES) return sende(req, res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Nicht gefunden');
-    return sendeDatei(req, res, real, st, {
+    try {
+      if (real && liegtIn(real, ordnerEcht)) {
+        const rel = path.relative(ordnerEcht, real).split(path.sep);
+        const n = rel.pop();
+        if (entwurfRegel(rel, n)) st = fs.statSync(real);
+      }
+    } catch { st = null; }
+    if (!st || !st.isFile() || st.size > MAX_BYTES) return fehlt();
+    const endung = path.extname(name).toLowerCase();
+    const kopf = {
       'Content-Type': MIME[endung] || 'application/octet-stream', 'Content-Security-Policy': CSP_ENTWURF, 'Cache-Control': 'no-store',
       'Cross-Origin-Resource-Policy': null, 'Access-Control-Allow-Origin': '*', 'X-Frame-Options': null,
-    });
+    };
+    if (!ENTWURF_TEXT.has(endung)) return sendeDatei(req, res, real, st, kopf);
+    if (st.size > ENTWURF_TEXT_MAX) return fehlt();
+    let roh;
+    try { roh = await fs.promises.readFile(real, 'utf8'); } catch { return fehlt(); }
+    return sende(req, res, 200, kopf, text.rein(roh));
   }
 
   // ───────── API ─────────
@@ -372,7 +397,7 @@ export function erstelleApp(config, opts = {}) {
     if (pfad.startsWith('/entwurf/')) {
       if (req.method === 'POST') return ['entwurf', sende(req, res, 405, { Allow: 'GET', 'Content-Type': 'text/plain; charset=utf-8' }, 'Methode nicht erlaubt')];
       if (!tsOk) return ['entwurf', sende(req, res, 403, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Nicht freigegeben')];
-      return ['entwurf', entwurf(req, res, pfad)];
+      return ['entwurf', await entwurf(req, res, pfad)];
     }
     if (pfad.startsWith('/auth/')) return ['auth', await auth(req, res, pfad, ctx)];
 
