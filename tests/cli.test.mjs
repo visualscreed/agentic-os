@@ -99,7 +99,7 @@ test('start: Dienst hört ausschließlich auf 127.0.0.1 (Prüfung mit ss), antwo
 
 test('systemd-Vorlage: Mandant als %i, Neustart immer, Protokoll im Zustandsordner, kein fester Pfad', () => {
   const u = fs.readFileSync(path.join(REPO, 'systemd/agentic-os@.service'), 'utf8');
-  assert.match(u, /^ExecStart=\/usr\/bin\/env node %h\/projects\/agentic-os\/server\/cli\.mjs start %i$/m);
+  assert.match(u, /^ExecStart=\/usr\/bin\/node %h\/\.local\/lib\/agentic-os\/release\/server\/cli\.mjs start %i$/m); // Release-Ordner, siehe Befund M4
   assert.match(u, /^Restart=always$/m);
   assert.match(u, /^StandardOutput=append:%h\/\.local\/state\/agentic-os\/%i\.log$/m);
   assert.match(u, /^WantedBy=default\.target$/m);

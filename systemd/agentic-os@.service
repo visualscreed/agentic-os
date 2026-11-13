@@ -1,22 +1,50 @@
 # Cockpit „Agentic OS“ – systemd-User-Vorlage. %i = Mandant, Konfiguration: ~/.config/agentic-os/%i.json
 # Einrichten:  systemctl --user daemon-reload && systemctl --user enable --now agentic-os@<mandant>
 # Der Dienst hört nur auf 127.0.0.1. Nach außen (Tailnet) geht es ausschließlich über „tailscale serve“.
+#
+# Der Dienst läuft aus einem festen Release-Ordner, nicht aus dem Arbeitsbaum: Sonst liefe nach jedem Neustart, was dort
+# gerade ausgecheckt ist – auch der Arbeitszweig eines Agenten. Anlegen und Aktualisieren: docs/inbetriebnahme.md.
+# node steht mit festem Pfad da (kein „env node“, das das erste node im PATH nähme).
 [Unit]
 Description=Agentic OS Cockpit (%i)
 After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/projects/agentic-os
-ExecStart=/usr/bin/env node %h/projects/agentic-os/server/cli.mjs start %i
+WorkingDirectory=%h/.local/lib/agentic-os/release
+ExecStart=/usr/bin/node %h/.local/lib/agentic-os/release/server/cli.mjs start %i
 Restart=always
 RestartSec=3
 Environment=NODE_ENV=production
 StandardOutput=append:%h/.local/state/agentic-os/%i.log
 StandardError=append:%h/.local/state/agentic-os/%i.log
 # Der Ordner ~/.local/state/agentic-os muss vor dem ersten Start da sein (systemd öffnet die Protokolldatei vor ExecStart).
+
+# Härtung. Jeder Schalter ist als Benutzer-Dienst geprüft (systemd 255, Ubuntu 24.04,
+# kernel.apparmor_restrict_unprivileged_userns=1): Er wirkt, und der Dienst startet damit.
 NoNewPrivileges=yes
 UMask=0077
+# Nur IPv4 und Unix-Sockets (kein IPv6, kein Netlink, keine rohen Pakete). Der Dienst selbst bindet nur an 127.0.0.1.
+RestrictAddressFamilies=AF_INET AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @debug @obsolete @reboot @swap @raw-io @cpu-emulation @module @clock
+SystemCallErrorNumber=EPERM
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+MemoryMax=1G
+TasksMax=256
+LimitNOFILE=4096
+
+# Bewusst nicht gesetzt (auf diesem Stand geprüft, Einzelheiten in docs/sicherheitspruefung-opus.md, M4):
+# - Ordner-Sperren und Schreibschutz des Betriebssystems, eigenes /tmp, Paketfilter: Im Benutzer-Dienst startet der Dienst
+#   damit, die Schalter wirken aber nicht (kein Mount-Namensraum, kein Paketfilter ohne root). Als scheinbarer Schutz
+#   stehen sie nicht hier. Eine Ordner-Sperre auf Betriebssystem-Ebene braucht einen System-Dienst oder ein eigenes Linux-Konto.
+# - Eigene Geräte, Kern-Schutzschalter, Uhr-Schutz, leere Capability-Menge: verhindern im Benutzer-Dienst den Start (Status 218).
+# - Schreib- und Ausführverbot für Speicher: bricht node (JIT).
+# - /proc nur mit Prozessen: versteckt /proc/net/tcp, das die Herkunftsprüfung der Tailscale-Kopfzeile braucht.
 
 [Install]
 WantedBy=default.target
