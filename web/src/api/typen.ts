@@ -74,7 +74,8 @@ export interface SystemInfo {
 export interface AuthStatus {
   /** Identitätsquelle der Instanz; „tailscale“ (Feld unten) ist der Stand der Prüfung, gleich welcher Quelle. */
   quelle?: 'tailscale' | 'cloudflare-access' | 'keine';
-  name: string; angemeldet: boolean; tailscale: 'ok' | 'aus' | 'nicht_freigegeben'; eingerichtet: boolean;
+  /** Fehlt, solange die Identität (Tailscale bzw. Cloudflare Access) nicht geprüft ist. */
+  name?: string; angemeldet: boolean; tailscale: 'ok' | 'aus' | 'nicht_freigegeben'; eingerichtet: boolean;
   sitzung_grund: string | null; darf_registrieren: boolean; gesperrt_s: number; passkeys?: number; sitzung_bis?: string;
 }
 

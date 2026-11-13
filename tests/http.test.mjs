@@ -298,7 +298,7 @@ test('HTML-Entwurf: eigener Pfad, Sandbox-CSP ohne allow-same-origin, Nebendatei
   const seite = await a.hole(z.json.url); // ohne Cookie: der Entwurf bekommt das Cockpit-Cookie nie zu sehen
   assert.equal(seite.status, 200); assert.match(seite.text, /<h1>Entwurf<\/h1>/);
   const csp = seite.kopf.get('content-security-policy');
-  assert.equal(csp, "sandbox allow-scripts; frame-ancestors 'self'");
+  assert.match(csp, /^sandbox allow-scripts; default-src 'none'; /); assert.match(csp, /; frame-ancestors 'self'$/);
   assert.ok(!csp.includes('allow-same-origin'));
   assert.equal(seite.kopf.get('x-frame-options'), null); assert.equal(seite.kopf.get('referrer-policy'), 'no-referrer'); assert.equal(seite.kopf.get('cache-control'), 'no-store');
   assert.equal(seite.kopf.get('set-cookie'), null);

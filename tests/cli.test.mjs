@@ -25,7 +25,7 @@ before(async () => {
   fs.writeFileSync(datei, JSON.stringify({
     mandant: 'cli', anzeige_name: 'CLI-Test', home: f.heim, register: '~/hq/cockpit/projekte.json', inbox: '~/hq/inbox', projekte_ordner: '~/projects',
     skills: ['~/.claude/skills', '~/.claude/agents'], hindsight: { url: hs.url, bank: 'testbank' }, sperren: ['~/finanzen', '~/.claude/projects', '~/.claude/.credentials.json', '~/.config'],
-    sperrworte: ['finanzen', 'trading', 'ledger'], agenten: [{ id: 'hq', name: 'HQ' }], auth: { rp_id: 'cockpit.test.example', origin: ORIGIN, tailscale_logins: [LOGIN] }, port, web: '~/webdist',
+    sperrworte: ['finanzen', 'trading', 'ledger'], agenten: [{ id: 'hq', name: 'HQ' }], auth: { rp_id: 'cockpit.test.example', origin: ORIGIN, tailscale_logins: [LOGIN], tailscale_proxy_uid: process.getuid() }, port, web: '~/webdist',
   }), { mode: 0o600 });
 });
 after(async () => { await hs.stopp(); aufraeumen(f.heim); });
@@ -99,7 +99,7 @@ test('start: Dienst hört ausschließlich auf 127.0.0.1 (Prüfung mit ss), antwo
 
 test('systemd-Vorlage: Mandant als %i, Neustart immer, Protokoll im Zustandsordner, kein fester Pfad', () => {
   const u = fs.readFileSync(path.join(REPO, 'systemd/agentic-os@.service'), 'utf8');
-  assert.match(u, /^ExecStart=\/usr\/bin\/env node %h\/projects\/agentic-os\/server\/cli\.mjs start %i$/m);
+  assert.match(u, /^ExecStart=\/usr\/bin\/node %h\/\.local\/lib\/agentic-os\/release\/server\/cli\.mjs start %i$/m); // Release-Ordner, siehe Befund M4
   assert.match(u, /^Restart=always$/m);
   assert.match(u, /^StandardOutput=append:%h\/\.local\/state\/agentic-os\/%i\.log$/m);
   assert.match(u, /^WantedBy=default\.target$/m);

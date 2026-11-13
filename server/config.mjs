@@ -45,6 +45,11 @@ export function pruefeConfig(roh, datei = '') {
   if (a.quelle !== undefined && a.tailscale_pruefen === false && quelle !== 'keine') f.push('auth.tailscale_pruefen: false passt nicht zu auth.quelle');
   if (quelle === 'tailscale' && liste(a.tailscale_logins).length === 0) f.push('auth.tailscale_logins ist leer');
   if (quelle === 'keine' && origin && !['localhost', '127.0.0.1'].includes(origin.hostname)) f.push('auth.quelle „keine“ ist nur mit einer localhost-Adresse erlaubt (lokale Tests)');
+  // Die Tailscale-Kopfzeile zählt nur von einer Verbindung des Proxys (server/auth/herkunft.mjs). 0 = root (tailscaled), "aus" schaltet die Prüfung ab.
+  let proxyUid = 0;
+  if (a.tailscale_proxy_uid === 'aus') proxyUid = null;
+  else if (Number.isInteger(a.tailscale_proxy_uid) && a.tailscale_proxy_uid >= 0) proxyUid = a.tailscale_proxy_uid;
+  else if (a.tailscale_proxy_uid !== undefined) f.push('auth.tailscale_proxy_uid muss eine Benutzernummer (0 = root) oder "aus" sein');
   const cfRoh = a.cloudflare && typeof a.cloudflare === 'object' ? a.cloudflare : {};
   const cf = {
     team_domain: istText(cfRoh.team_domain) ? cfRoh.team_domain.replace(/\/+$/, '').toLowerCase() : '',
@@ -59,7 +64,12 @@ export function pruefeConfig(roh, datei = '') {
   }
   const h = c.hindsight && typeof c.hindsight === 'object' ? c.hindsight : null;
   if (h) {
-    try { const u = new URL(h.url); if (!['http:', 'https:'].includes(u.protocol) || u.username || u.search) f.push('hindsight.url ist ungültig'); } catch { f.push('hindsight.url fehlt'); }
+    try {
+      const u = new URL(h.url);
+      if (!['http:', 'https:'].includes(u.protocol) || u.username || u.search) f.push('hindsight.url ist ungültig');
+      // Nur dieser Rechner: Ein Tippfehler darf Suchanfragen und Stände nicht an fremde Adressen schicken (Befund G6).
+      else if (!['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) f.push('hindsight.url muss auf diesen Rechner zeigen (127.0.0.1, localhost oder [::1])');
+    } catch { f.push('hindsight.url fehlt'); }
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(h.bank || '')) f.push('hindsight.bank fehlt oder ist ungültig');
   }
   if (f.length) throw new ConfigFehler(`Konfiguration ungültig${datei ? ` (${datei})` : ''}:\n  - ${f.join('\n  - ')}`);
@@ -99,6 +109,7 @@ export function pruefeConfig(roh, datei = '') {
       quelle,
       tailscale_pruefen: quelle === 'tailscale',
       tailscale_logins: quelle === 'tailscale' ? liste(a.tailscale_logins).map((l) => l.toLowerCase()) : [],
+      tailscale_proxy_uid: quelle === 'tailscale' ? proxyUid : null,
       cloudflare: quelle === 'cloudflare-access' ? Object.freeze({ team_domain: cf.team_domain, aud: Object.freeze(cf.aud), emails: Object.freeze(cf.emails) }) : null,
     },
     port,

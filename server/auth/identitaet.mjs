@@ -2,8 +2,10 @@
 // (auth.quelle) und gilt ausschließlich – eine Instanz glaubt nie zwei Quellen zugleich:
 //   tailscale          Kopfzeile Tailscale-User-Login von Tailscale Serve, Konto aus auth.tailscale_logins.
 //                      Serve entfernt eingehende Identitäts-Kopfzeilen und setzt sie neu; wer den Dienst direkt erreicht,
-//                      kann sie aber selbst setzen. Deshalb: nur 127.0.0.1, und Anfragen, die erkennbar über Cloudflare
-//                      oder Funnel kamen, gelten nicht (Befund H4).
+//                      kann sie aber selbst setzen. Deshalb: nur 127.0.0.1, Anfragen, die erkennbar über Cloudflare
+//                      oder Funnel kamen, gelten nicht (Befund H4), und die Kopfzeile zählt nur von einer Verbindung
+//                      des Proxys selbst: Der Client-Socket muss dem Konto auth.tailscale_proxy_uid gehören
+//                      (Standard 0 = root, so läuft tailscaled; Befund M1, siehe herkunft.mjs).
 //                      Quelle: https://tailscale.com/docs/features/tailscale-serve#identity-headers
 //   cloudflare-access  JWT aus Cf-Access-Jwt-Assertion (Cloudflare Access vor einem Cloudflare Tunnel). Geprüft werden
 //                      Signatur (RS256) gegen die Team-Schlüssel unter <team_domain>/cdn-cgi/access/certs, Aussteller (iss),
@@ -13,6 +15,7 @@
 //   keine              nur für lokale Tests (Adresse localhost), dann bleibt allein der Passkey.
 // Der Passkey bleibt in jedem Fall Pflicht; diese Schicht entscheidet nur, wer es überhaupt versuchen darf.
 import crypto from 'node:crypto';
+import { verbindungsUid } from './herkunft.mjs';
 
 /** Kopfzeilen, die Cloudflare (Tunnel, Access) bzw. Tailscale Funnel an weitergeleitete Anfragen hängt. */
 export const FREMDE_WEGE = ['cf-ray', 'cf-connecting-ip', 'cf-access-jwt-assertion', 'cf-visitor', 'cf-ipcountry', 'tailscale-funnel-request'];
@@ -101,12 +104,22 @@ export async function pruefeAccessJwt(token, { teamDomain, aud, emails, schluess
 export function erstelleIdentitaet({ config, abruf = fetch, uhr = () => Date.now(), log }) {
   const a = config.auth;
   if (a.quelle === 'tailscale') {
+    const proxyUid = a.tailscale_proxy_uid; // Benutzernummer des Proxys oder null (Prüfung ausgeschaltet)
+    let gemeldet = -Infinity;
     return {
       quelle: 'tailscale', fehlerCode: 'tailscale_konto_nicht_freigegeben',
       async pruefe(req) {
         if (kamUeberFremdenWeg(req)) return { ok: false, login: '', grund: 'fremder_weg' };
         const login = String(req.headers['tailscale-user-login'] || '').trim().toLowerCase();
         if (!login) return { ok: false, login: '', grund: 'fehlt' };
+        if (proxyUid !== null && proxyUid !== undefined) {
+          const uid = verbindungsUid(req.socket);
+          if (uid !== proxyUid) {
+            // Höchstens eine Zeile je Minute, ohne Konto und ohne Inhalt: Ein lokaler Prozess hat die Kopfzeile selbst gesetzt.
+            if (uhr() - gemeldet > 60000) { gemeldet = uhr(); log?.warn('kopfzeile_fremde_herkunft', { uid: uid === null ? 'unbekannt' : uid, erwartet: proxyUid }); }
+            return { ok: false, login: '', grund: 'herkunft' };
+          }
+        }
         return a.tailscale_logins.includes(login) ? { ok: true, login } : { ok: false, login, grund: 'nicht_freigegeben' };
       },
     };

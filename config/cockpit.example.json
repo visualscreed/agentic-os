@@ -32,7 +32,8 @@
     "rp_id": "hq.beispiel.ts.net",
     "rp_name": "HQ",
     "origin": "https://hq.beispiel.ts.net",
-    "tailscale_logins": ["name@example.com"]
+    "tailscale_logins": ["name@example.com"],
+    "tailscale_proxy_uid": 0
   },
   "port": 7310,
   "scan_sekunden": 30

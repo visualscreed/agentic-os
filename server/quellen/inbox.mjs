@@ -8,7 +8,7 @@ const MAX = 256 * 1024;
 
 export async function scan(ctx) {
   const { config, text, register, pfade } = ctx;
-  const ordner = pfade.pruefeWurzel(config.inbox);
+  const ordner = pfade.pruefeWurzel(config.inbox, { versteckt: true });
   if (!ordner) return { ok: false, detail: 'Inbox-Ordner fehlt', daten: { eintraege: [], fehler: [] } };
   const slugs = register.projekte.map((p) => p.slug);
   const eintraege = []; const fehler = [];

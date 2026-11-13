@@ -51,7 +51,7 @@ async function haupt(argv) {
       if (ziel.length !== 1) { process.stderr.write('Kennung nicht gefunden.\n'); return 1; }
       const voll = erstelleZustand(config.zustand).lies('passkeys', { schluessel: [] }).schluessel.find((s) => s.id.slice(0, 8) === entfernen);
       p.entferne(voll.id);
-      process.stdout.write(`Entfernt: ${ziel[0].name}\n`);
+      process.stdout.write(`Entfernt: ${ziel[0].name}. Sitzungen, die mit diesem Passkey entstanden sind, enden mit der nächsten Anfrage.\n`);
       return 0;
     }
     const l = p.liste();

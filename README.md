@@ -21,7 +21,7 @@ Stand: Fundament (13.11.2026). Der Orbit ist noch ein Platzhalter. Nichts ist ve
 ## Befehle
 
 ```sh
-npm ci && npm --prefix web ci     # Abhängigkeiten (Server: 2, Oberfläche: 3 plus Bauwerkzeug)
+npm ci --ignore-scripts && npm --prefix web ci --ignore-scripts     # Abhängigkeiten (Server: 2, Oberfläche: 3 plus Bauwerkzeug)
 npm run build                     # Oberfläche prüfen (TypeScript) und nach web/dist bauen
 npm test                          # alle Tests
 node server/cli.mjs pruefe <mandant>      # Konfiguration prüfen, alle Quellen einmal lesen, nur Zahlen ausgeben
