@@ -1,0 +1,9 @@
+node_modules/
+web/dist/
+.tmp/
+*.env
+.env*
+*.log
+# Entwurfs-Prototypen: erzeugte und schwere Teile nie einchecken
+design*/prototype/node_modules/
+design*/prototype/dist/

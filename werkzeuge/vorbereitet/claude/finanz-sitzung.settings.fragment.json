@@ -1,0 +1,5 @@
+{
+  "permissions": {
+    "deny": ["Bash(~/hq/tools/cockpit-inbox *)", "Bash(*cockpit-inbox*)"]
+  }
+}

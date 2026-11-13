@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": ["Bash(~/hq/tools/cockpit-inbox *)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "AskUserQuestion", "hooks": [{ "type": "command", "command": "\"$HOME/hq/tools/hooks/inbox-frage.cjs\"", "timeout": 10 }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "AskUserQuestion", "hooks": [{ "type": "command", "command": "\"$HOME/hq/tools/hooks/inbox-frage.cjs\"", "timeout": 10 }] },
+      { "matcher": "Write|Edit", "hooks": [{ "type": "command", "command": "\"$HOME/hq/tools/hooks/skill-autocommit.cjs\"", "timeout": 10 }] }
+    ]
+  }
+}

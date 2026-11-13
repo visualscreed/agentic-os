@@ -1,0 +1,51 @@
+# Inbox: offene Fragen, Freigaben und Infos
+
+Hier liegt je offener Frage eine JSON-Datei. Das Cockpit liest diesen Ordner und zeigt, was auf eine Antwort wartet.
+Agenten schreiben die Dateien nie von Hand, sondern über das Kommando `~/hq/tools/cockpit-inbox`.
+
+## Anlegen
+
+```
+cockpit-inbox frage    --agent designer --projekt beispielshop --titel "Farbwahl Kalender: A oder B?" \
+    --text "Kurzer Text, Markdown ohne HTML." --option a="Variante A (dunkel)" --option b="Variante B (hell)" \
+    --empfehlung a --grund "Passt besser zur Marke." --anhang ~/projects/Beispielshop/design/d2/kalender-a-390.png
+cockpit-inbox freigabe --agent coder --projekt beispieltouren --titel "Startseite freigeben?" --text "…" --dringend --frist 2026-11-14T18:00
+cockpit-inbox info     --agent hq --projekt hq --titel "Live-Check fehlgeschlagen" --text "…"
+```
+
+Das Kommando gibt die Kennung aus, z. B. `20261112-160503_beispielshop_farbwahl-kalender-a-oder-b`. So heißt auch die Datei.
+
+- `frage`: inhaltliche Rückfrage. `freigabe`: ein Ergebnis soll abgenommen werden. `info`: nur zur Kenntnis.
+- Titel höchstens 80 Zeichen, Text höchstens 2.000. Bis zu 8 Optionen, bis zu 10 Anhänge.
+- `--projekt` ist ein Slug aus `~/hq/cockpit/projekte.json` oder `hq`.
+- Anhänge nur aus den freigegebenen Ordnern (Artefakt-Ordner der Projekte, Research-Ordner, weitere Ordner im Register).
+
+## Weiterführen
+
+```
+cockpit-inbox antwort  <id> --text "Variante A" --option a --kanal app    # was Tristan im Chat geantwortet hat
+cockpit-inbox erledigt <id> --notiz "umgesetzt in Commit abc123"          # Sache ist umgesetzt
+cockpit-inbox zurueck  <id> --grund "hat sich erledigt"                   # Frage ist hinfällig
+cockpit-inbox offen --projekt beispielshop                                   # vor der Arbeit an einem Projekt
+cockpit-inbox pruefen                                                     # alle Dateien gegen das Schema
+cockpit-inbox archivieren                                                 # Erledigtes älter als 30 Tage → archiv/JJJJ-MM/
+```
+
+Status: `offen` → `beantwortet` (Antwort liegt vor, noch nicht umgesetzt) → `erledigt`. Außerdem `zurueckgezogen`.
+Es wird nichts gelöscht.
+
+## Was nie hineingehört
+
+Passwörter, Tokens, Keys, Finanzdaten, Personendaten von Endkunden. Das Kommando erkennt typische Muster
+und bricht mit Rückgabewert 3 ab. Sitzungen aus einem gesperrten Ordner (Feld `sperr_ordner` im Register)
+können weder Einträge anlegen noch lesen.
+
+## Technik
+
+- Format: `SCHEMA.json` in diesem Ordner (Version `cockpit.inbox/1`). `cockpit-inbox schema` gibt dasselbe aus.
+- Geschrieben wird atomar (temporäre Datei, dann umbenennen). `version` zählt bei jeder Änderung um 1 hoch.
+  Wer schreibt, prüft vorher die Version. Bei einem Konflikt endet das Kommando mit Rückgabewert 4.
+- `von.session_id` und `von.rc_session` kommen aus `CLAUDE_CODE_SESSION_ID` und `CLAUDE_CODE_BRIDGE_SESSION_ID`.
+- Ungültige Dateien zeigt das Cockpit als „fehlerhafter Eintrag“. Sie werden nie stillschweigend weggelassen.
+- Rückgabewerte: 0 ok · 1 Prüfung fehlgeschlagen · 2 falscher Aufruf · 3 abgelehnt · 4 Versionskonflikt.
+- Quelle und Tests: `~/projects/agentic-os/werkzeuge/` und `tests/`.

@@ -1,0 +1,19 @@
+{
+  "name": "agentic-os",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cockpit: Weboberfläche über ein Agenten-Setup. Phase 1 zeigt nur an.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "bin": { "agentic-os": "server/cli.mjs" },
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.mjs\"",
+    "build": "npm --prefix web run build",
+    "typecheck": "npm --prefix web run typecheck",
+    "start": "node server/cli.mjs start"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "14.1.0",
+    "markdown-it": "15.0.3"
+  }
+}
