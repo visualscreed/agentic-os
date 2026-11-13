@@ -9,7 +9,7 @@ import { FAECHER_MAX, fokusObjekte, uebersicht, type OrbitObj } from '../../data
 import { identitaetenVon } from '../../config/identitaeten';
 import { notfallIdentitaet } from '../../data/identitaet';
 import { AgentMark } from '../../components/AgentGlyph';
-import { useCountUp } from '../Stage';
+import { Zaehler } from '../Stage';
 import type { OrbitProps } from '../schnittstelle';
 import { OrbitScene, type LabelPos, type SceneAgent, type Tier, type Tokens } from './scene';
 import { OrbitMini } from './OrbitMini';
@@ -50,7 +50,6 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   const tags = useRef(new Map<string, HTMLElement>());
   const [tierNow, setTierNow] = useState<Tier>(tier);
   const [hint, setHint] = useState(false);
-  const n = useCountUp(wartet);
   const ruhig = wartet === 0;
   const objsRef = useRef(objs); objsRef.current = objs;
   const fokusRef = useRef(fokusAgent); fokusRef.current = fokusAgent;
@@ -179,7 +178,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
       <canvas ref={canvas} className="o3__canvas" aria-hidden="true" />
       <div className="o3__layer" role="group" aria-label="Agenten-Team, Zustand auf einen Blick">
         <button type="button" ref={setTag('core')} className={`o3core${ruhig ? ' o3core--ruhig' : ''}`} onClick={aktionen.oeffneInbox} tabIndex={fokusAgent ? -1 : 0}>
-          <span className="o3core__num">{ruhig ? <svg viewBox="0 0 24 24" width="40" height="40" className="ic" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg> : n}</span>
+          <span className="o3core__num">{ruhig ? <svg viewBox="0 0 24 24" width="40" height="40" className="ic" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg> : <Zaehler ziel={wartet} />}</span>
           <span className="o3core__label">{ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}</span>
           {ueber > 0 && <span className="o3core__over" aria-hidden="true">{ueber === 1 ? '1 überfällig' : `${ueber} überfällig`}</span>}
           <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}. Zur Inbox</span>

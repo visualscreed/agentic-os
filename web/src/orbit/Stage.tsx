@@ -1,22 +1,28 @@
 // 2D-Fassung der Orbit-Bühne: sofort da, ohne Canvas. Sie ist der Stand beim Laden und der Rückfall (Bewegung reduziert, Datensparen,
 // kein WebGL, Software-Grafik, Akku, zu langsam). Agenten und Kern sind echte Schaltflächen; Antippen öffnet das Blatt des Agenten.
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties } from 'react';
 import type { AgentLage } from '../api/typen';
 import { ZUSTAND_KURZ } from '../data/ableitungen';
 import { Icon } from '../components/Icon';
 import { AgentMark } from '../components/AgentGlyph';
 
-/** Zählt beim ersten Erscheinen hoch (700 ms). Ruhefassung: sofort der Endwert. */
-export function useCountUp(target: number, ms = 700) {
-  const [v, setV] = useState(target);
-  useEffect(() => {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches || target === 0) { setV(target); return; }
-    let raf = 0; const t0 = performance.now(); setV(0);
-    const step = (t: number) => { const p = Math.min(1, (t - t0) / ms); setV(Math.round(target * (1 - Math.pow(1 - p, 3)))); if (p < 1) raf = requestAnimationFrame(step); };
+/** Zahl am Kern: zählt beim ersten Erscheinen hoch (700 ms). Schreibt nur den Text dieses einen Elements, die Bühne wird dabei
+ *  nicht neu aufgebaut (sonst kostet jedes Bild der Animation einen Durchlauf über alle Agenten). Ruhefassung: sofort der Endwert. */
+export function Zaehler({ ziel, ms = 700 }: { ziel: number; ms?: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current; if (!el) return;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || ziel === 0) { el.textContent = String(ziel); return; }
+    let raf = 0; let alt = 0; const t0 = performance.now(); el.textContent = '0';
+    const step = (t: number) => {
+      const p = Math.min(1, (t - t0) / ms); const v = Math.round(ziel * (1 - Math.pow(1 - p, 3)));
+      if (v !== alt) { alt = v; el.textContent = String(v); }
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
     raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [target, ms]);
-  return v;
+    return () => { cancelAnimationFrame(raf); el.textContent = String(ziel); };
+  }, [ziel, ms]);
+  return <span ref={ref} />;
 }
 
 // Plätze auf der Bahn (Prozent der Bühne): fünf im Fünfeck, oben beginnend; bei anderer Anzahl gleichmäßig verteilt
@@ -30,7 +36,6 @@ export const orbPos = (i: number, n: number) => {
 interface Props { lage: readonly AgentLage[]; wartet: number; ueber: number; treffer: ReadonlySet<string>; aktiv: string | null; onAgent: (id: string) => void; onKern: () => void }
 
 export function Stage({ lage, wartet, ueber, treffer, aktiv, onAgent, onKern }: Props) {
-  const n = useCountUp(wartet);
   const ruhig = wartet === 0;
   return (
     <div className={`stage${ruhig ? ' stage--ruhig' : ''}${ueber ? ' stage--dringend' : ''}`} role="group" aria-label="Agenten-Team, Zustand auf einen Blick">
@@ -46,7 +51,7 @@ export function Stage({ lage, wartet, ueber, treffer, aktiv, onAgent, onKern }: 
       </svg>
       <button type="button" className={`core${ruhig ? ' core--ruhig' : ''}`} onClick={onKern}>
         <span className="core__glow" aria-hidden="true" />
-        <span className="core__num">{ruhig ? <Icon name="check" size={40} /> : n}</span>
+        <span className="core__num">{ruhig ? <Icon name="check" size={40} /> : <Zaehler ziel={wartet} />}</span>
         <span className="core__label">{ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}</span>
         <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}. Zur Inbox</span>
       </button>

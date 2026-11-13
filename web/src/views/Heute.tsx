@@ -42,7 +42,9 @@ export default function Heute() {
   const [gescrollt, setGescrollt] = useState(false);
   useEffect(() => { // Hinweis am Rand der Bühne blendet aus, sobald das Blatt in Sicht kommt
     const on = () => setGescrollt(window.scrollY > 24);
-    on(); window.addEventListener('scroll', on, { passive: true }); return () => window.removeEventListener('scroll', on);
+    // Erste Abfrage erst im nächsten Bild: gleich nach dem Aufbau würde das Lesen der Lage ein vorgezogenes Layout der ganzen Seite erzwingen
+    const erst = requestAnimationFrame(on);
+    window.addEventListener('scroll', on, { passive: true }); return () => { cancelAnimationFrame(erst); window.removeEventListener('scroll', on); };
   }, []);
   useEffect(() => () => setAgentSheet(null), [setAgentSheet]);
 
