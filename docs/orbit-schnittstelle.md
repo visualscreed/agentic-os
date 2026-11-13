@@ -99,9 +99,9 @@ Die Bühne hält diesen Zustand nicht selbst. Sie zeigt ihn an und meldet Wünsc
 1. **Kein Live-Status (Annahme A1 aus D1c):** `daten.live` ist `false`. Der Server leitet je Agent nur `wartet` (offene Frage dieses Agenten) oder `bereit` ab. `arbeitet`, `still` und `fehler` gibt es erst, wenn Sitzungs-Dateien aus Hooks als Quelle dazukommen (Phase 1b). Die Typen und Farben dafür sind schon da; die Bühne muss alle fünf Zustände zeichnen können.
 2. **Aktualisierung:** Neue Daten kommen als neue Props, höchstens alle 30 Sekunden (Scan des Servers) und nur, wenn sich etwas geändert hat (sonst behalten die Props ihre Identität). Neue Objekte erkennt die Bühne an einer neuen `id`.
 3. **Kein eigener Netzzugriff:** Die Bühne ruft keine Adressen auf. Texturen und Schriften kommen aus dem Bündel (CSP: `default-src 'none'`, `img-src 'self' data:`, `connect-src 'self'`, keine Inline-Stile im HTML; Stile per CSSOM sind erlaubt).
-4. **Ruhefassung:** Bei `prefers-reduced-motion` keine Bewegung. D1d lädt 3D dann gar nicht. Der Platzhalter bewegt sich nie und bleibt der Rückfall.
+4. **Ruhefassung:** Bei `prefers-reduced-motion` keine Bewegung. Die eingebaute Bühne lädt 3D dann gar nicht und zeigt die 2D-Fassung ohne Animation (Abschnitt 5.3). Der Platzhalter bewegt sich nie und bleibt der Rückfall bei einem Fehler der Bühne.
 5. **Zugänglichkeit:** Agenten, Kern und Objekte sind echte `<button>`. Die Liste „Im Orbit“ bleibt immer im DOM und zeigt dieselben Objekte.
-6. **Nicht entschieden (Design nicht final):** ob 2D oder 3D Standard ist, die Zahl der Objekte im Fächer (A7), Standardstimmung. Nichts davon ändert die Schnittstelle.
+6. **Mit D1g entschieden (dunkle Fassung freigegeben):** Standard ist die Automatik (2D sofort, 3D nur, wenn das Gerät es trägt), im Fächer stehen höchstens zwölf Objekte, in der Übersicht höchstens vier neue je Agent. **Noch offen:** die helle Fassung (Abschnitt 5.5). Nichts davon ändert die Schnittstelle.
 
 ## 5. Eingebaute Bühne (D1g)
 
