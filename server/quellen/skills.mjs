@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { git, agentAusRegeln } from './hilfen.mjs';
+import { namenGesperrt } from '../sicherheit/pfade.mjs';
 
 const TAGE = 14;
 const US = '\x1f'; const RS = '\x1e';
@@ -206,13 +207,18 @@ export async function scan(ctx) {
   };
 }
 
+/** Darf der Inhalt dieser Skill-Datei im Diff erscheinen? Dieselben Namensregeln wie für Dateien (ohne Dateiart: Skills enthalten Skripte). */
+const diffErlaubt = (p, text) => { const teile = p.split('/'); const name = teile.pop(); return !namenGesperrt(teile, name) && !text.hatSperrwort(p); };
+
 /** Diff eines Skill-Commits (nur Text, höchstens 400 Zeilen), durch den Text-Filter. */
 export async function diffFuer(eintrag, text) {
   if (!eintrag || !eintrag.commitVoll || !/^[0-9a-f]{40,64}$/.test(eintrag.commitVoll)) return [];
-  const pfade = eintrag.pfade.filter((p) => !p.startsWith('-') && !p.includes('\0')).slice(0, 20);
+  const pfade = eintrag.pfade.filter((p) => !p.startsWith('-') && !p.includes('\0') && diffErlaubt(p, text)).slice(0, 20);
   if (!pfade.length) return [];
   let roh;
   try { roh = await git(eintrag.wurzel, ['show', eintrag.commitVoll, '--format=', '--unified=3', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--', ...pfade], 4000); } catch { return []; }
+  // Erst über den ganzen Diff filtern: mehrzeilige Muster (private Schlüssel) erkennt der Filter nur am Stück.
+  roh = text.rein(roh);
   const out = []; let aktuell = null; let gesamt = 0; let gezeigt = 0; let alt = 0; let neu = 0;
   for (const z of roh.split('\n')) {
     if (z.startsWith('diff --git ')) { aktuell = null; continue; }
