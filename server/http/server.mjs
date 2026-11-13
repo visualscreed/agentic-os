@@ -28,6 +28,7 @@ import { ausschlussGrund, ENDUNGEN, MAX_BYTES } from '../gemeinsam.mjs';
 const REPO = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VERSION = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version;
 const ENTWURF_MS = 30 * 60 * 1000;
+const SPERR_SEKUNDEN = [30, 60, 120, 300];
 // Nebendateien eines HTML-Entwurfs (Stile, Skripte, Schriften) – nur über die Entwurfs-Adresse, nie in Listen.
 const ENTWURF_NEBEN = new Set(['.css', '.js', '.mjs', '.json', '.woff', '.woff2', '.ttf', '.otf', '.ico', '.webmanifest']);
 // Text-Arten auf dem Entwurfs-Pfad laufen vor dem Ausliefern durch den Text-Filter (Geheimnis-Muster, Wortsperre).
@@ -52,7 +53,7 @@ export function erstelleApp(config, opts = {}) {
   const ursprung = new URL(config.auth.origin);
   const erlaubteHosts = new Set([ursprung.host.toLowerCase(), `127.0.0.1:${config.port}`, `localhost:${config.port}`]);
   const entwuerfe = new Map(); // Token → { ordner, wurzel, ablauf, sitzung }
-  const fehlversuche = []; let gesperrtBis = 0;
+  const fehlversuche = []; let gesperrtBis = 0; let sperrStufe = 0; let letzteSperre = -Infinity;
   const raten = new Map(); // Sitzung → Zähler für die Suche
   let letzteAnfrage = 0;
 
@@ -129,8 +130,16 @@ export function erstelleApp(config, opts = {}) {
     const t = uhr();
     fehlversuche.push(t);
     while (fehlversuche.length && t - fehlversuche[0] > 10 * 60 * 1000) fehlversuche.shift();
-    if (fehlversuche.length >= 5) { gesperrtBis = t + 5 * 60 * 1000; fehlversuche.length = 0; log.warn('anmeldung_gesperrt', { minuten: 5 }); }
+    if (fehlversuche.length >= 5) {
+      // Wachsende Wartezeit statt fester 5 Minuten (Befund M1): 30 s, 1 min, 2 min, höchstens 5 min.
+      // Nach einer guten Anmeldung oder 30 ruhigen Minuten beginnt es wieder bei 30 s.
+      if (t - letzteSperre > 30 * 60 * 1000) sperrStufe = 0;
+      const sekunden = SPERR_SEKUNDEN[Math.min(sperrStufe, SPERR_SEKUNDEN.length - 1)];
+      sperrStufe++; letzteSperre = t; gesperrtBis = t + sekunden * 1000; fehlversuche.length = 0;
+      log.warn('anmeldung_gesperrt', { sekunden });
+    }
   }
+  function merkeErfolg() { sperrStufe = 0; }
   function merkeBesuch() {
     const b = zustand.lies('besuch', { aktuell: null, davor: null });
     zustand.schreibe('besuch', { aktuell: new Date(uhr()).toISOString(), davor: b.aktuell });
@@ -169,7 +178,7 @@ export function erstelleApp(config, opts = {}) {
       if (gesperrtSek()) return sendeJson(req, res, 429, { fehler: 'gesperrt', warten_s: gesperrtSek() }, { 'Retry-After': String(gesperrtSek()) });
       const r = await passkeys.anmeldungPruefen(String(k.vorgang || ''), k.antwort);
       if (!r.ok) { merkeFehlversuch(); log.warn('anmeldung_abgelehnt', { grund: r.grund }); return sendeJson(req, res, 401, { fehler: r.grund, gesperrt_s: gesperrtSek() }); }
-      merkeBesuch();
+      merkeErfolg(); merkeBesuch();
       log.info('anmeldung_ok', {});
       return sendeJson(req, res, 200, { ok: true }, { 'Set-Cookie': cookie(sitzungen.neu(ctx.login, { passkey: r.id }), MAX_MS / 1000) });
     }

@@ -45,6 +45,11 @@ export function pruefeConfig(roh, datei = '') {
   if (a.quelle !== undefined && a.tailscale_pruefen === false && quelle !== 'keine') f.push('auth.tailscale_pruefen: false passt nicht zu auth.quelle');
   if (quelle === 'tailscale' && liste(a.tailscale_logins).length === 0) f.push('auth.tailscale_logins ist leer');
   if (quelle === 'keine' && origin && !['localhost', '127.0.0.1'].includes(origin.hostname)) f.push('auth.quelle „keine“ ist nur mit einer localhost-Adresse erlaubt (lokale Tests)');
+  // Die Tailscale-Kopfzeile zählt nur von einer Verbindung des Proxys (server/auth/herkunft.mjs). 0 = root (tailscaled), "aus" schaltet die Prüfung ab.
+  let proxyUid = 0;
+  if (a.tailscale_proxy_uid === 'aus') proxyUid = null;
+  else if (Number.isInteger(a.tailscale_proxy_uid) && a.tailscale_proxy_uid >= 0) proxyUid = a.tailscale_proxy_uid;
+  else if (a.tailscale_proxy_uid !== undefined) f.push('auth.tailscale_proxy_uid muss eine Benutzernummer (0 = root) oder "aus" sein');
   const cfRoh = a.cloudflare && typeof a.cloudflare === 'object' ? a.cloudflare : {};
   const cf = {
     team_domain: istText(cfRoh.team_domain) ? cfRoh.team_domain.replace(/\/+$/, '').toLowerCase() : '',
@@ -104,6 +109,7 @@ export function pruefeConfig(roh, datei = '') {
     port,
     scan_sekunden: Math.max(5, Number(c.scan_sekunden) || 30),
     zustand: istText(c.zustand) ? expandiere(c.zustand) : path.join(home, '.local', 'share', 'agentic-os', c.mandant),
+      tailscale_proxy_uid: quelle === 'tailscale' ? proxyUid : null,
     web: istText(c.web) ? expandiere(c.web) : null,
   });
 }
