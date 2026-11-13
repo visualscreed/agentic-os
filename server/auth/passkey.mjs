@@ -13,7 +13,8 @@ export function erstellePasskeys({ config, zustand, uhr = () => Date.now() }) {
   function merke(challenge, art) {
     const t = uhr();
     for (const [k, v] of vorgaenge) if (v.ablauf < t) vorgaenge.delete(k);
-    if (vorgaenge.size > 200) vorgaenge.clear();
+    // Bei sehr vielen offenen Vorgängen fällt nur der älteste weg, nie alle auf einmal (Befund G3).
+    while (vorgaenge.size >= 200) vorgaenge.delete(vorgaenge.keys().next().value);
     const id = crypto.randomBytes(16).toString('base64url');
     vorgaenge.set(id, { challenge, art, ablauf: t + VORGANG_MS });
     return id;
