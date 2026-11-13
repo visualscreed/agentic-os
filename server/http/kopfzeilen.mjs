@@ -3,7 +3,19 @@ export const CSP_APP = "default-src 'none'; script-src 'self'; style-src 'self';
 export const CSP_DATEI = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 export const CSP_PDF = "default-src 'none'; style-src 'unsafe-inline'; object-src 'self'; frame-ancestors 'self'";
 // HTML-Entwürfe: Sandbox ohne allow-same-origin. Der Entwurf läuft wie auf einer fremden Seite und kommt nicht an das Cockpit-Cookie.
-export const CSP_ENTWURF = "sandbox allow-scripts; frame-ancestors 'self'";
+// Dazu eine Netzgrenze (Befund M3): Laden und Anfunken darf der Entwurf nur seinen eigenen Ordner unter /entwurf/<token>/.
+// Die Quelle steht als volle Adresse da und nicht als 'self': In der Sandbox ist der Ursprung des Dokuments „opak“, und ob
+// 'self' dann noch die eigene Adresse meint, hängt vom Browser ab. Eine ausgeschriebene Adresse gilt überall gleich.
+// Kein eval, keine Formulare, keine Rahmen, keine Plugins, kein <base>. Inline-Skripte und -Stile bleiben erlaubt (Prototypen).
+export function cspEntwurf(eigen) {
+  return [
+    'sandbox allow-scripts', "default-src 'none'",
+    `script-src ${eigen} 'unsafe-inline'`, `style-src ${eigen} 'unsafe-inline'`,
+    `img-src ${eigen} data: blob:`, `font-src ${eigen} data:`, `media-src ${eigen} data: blob:`,
+    `connect-src ${eigen}`, `manifest-src ${eigen}`,
+    "frame-src 'none'", "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'self'",
+  ].join('; ');
+}
 
 export function grundKopfzeilen(config) {
   const k = {

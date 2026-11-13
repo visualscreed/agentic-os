@@ -22,7 +22,7 @@ import { bildMass, dateiRegel } from '../quellen/dateien.mjs';
 import { diffFuer } from '../quellen/skills.mjs';
 import { renderMarkdown } from '../markdown.mjs';
 import { ladeStatisch } from './statisch.mjs';
-import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, CSP_ENTWURF, MIME } from './kopfzeilen.mjs';
+import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, cspEntwurf, MIME } from './kopfzeilen.mjs';
 import { ausschlussGrund, ENDUNGEN, MAX_BYTES } from '../gemeinsam.mjs';
 
 const REPO = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
@@ -208,7 +208,7 @@ export function erstelleApp(config, opts = {}) {
     return { real, st };
   }
 
-  function datei(req, res, id, s) {
+  async function datei(req, res, id, s) {
     const d = s.dateien.get(id);
     if (!d || d.art === 'entwurf' || d.art === 'text' || d.art === 'bericht' || d.art === 'plan') return nichtGefunden(req, res); // HTML nur als Entwurf, Markdown nur gerendert
     const p = pruefeIndexDatei(d);
@@ -216,7 +216,12 @@ export function erstelleApp(config, opts = {}) {
     const endung = path.extname(d.name).toLowerCase();
     const kopf = { 'Content-Type': MIME[endung] || 'application/octet-stream', 'Content-Security-Policy': endung === '.pdf' ? CSP_PDF : CSP_DATEI, 'X-Frame-Options': endung === '.pdf' ? 'SAMEORIGIN' : 'DENY' };
     if (d.art === 'dokument') kopf['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(d.name)}`;
-    return sendeDatei(req, res, p.real, p.st, kopf);
+    if (endung !== '.svg') return sendeDatei(req, res, p.real, p.st, kopf);
+    // SVG ist Text: wie alles Angezeigte durch den Text-Filter (Befund G4). PDF und Rasterbilder sind binär und bleiben, wie sie sind.
+    if (p.st.size > ENTWURF_TEXT_MAX) return nichtGefunden(req, res);
+    let roh;
+    try { roh = await fs.promises.readFile(p.real, 'utf8'); } catch { return nichtGefunden(req, res); }
+    return sende(req, res, 200, { ...kopf, 'Cache-Control': 'private, max-age=300' }, text.rein(roh));
   }
 
   /** Eine Sitzung gilt nur, solange ihr Passkey hinterlegt ist (Befund G2). */
@@ -269,7 +274,7 @@ export function erstelleApp(config, opts = {}) {
     if (!st || !st.isFile() || st.size > MAX_BYTES) return fehlt();
     const endung = path.extname(name).toLowerCase();
     const kopf = {
-      'Content-Type': MIME[endung] || 'application/octet-stream', 'Content-Security-Policy': CSP_ENTWURF, 'Cache-Control': 'no-store',
+      'Content-Type': MIME[endung] || 'application/octet-stream', 'Content-Security-Policy': cspEntwurf(`${config.auth.origin}/entwurf/${token}/`), 'Cache-Control': 'no-store',
       'Cross-Origin-Resource-Policy': null, 'Access-Control-Allow-Origin': '*', 'X-Frame-Options': null,
     };
     if (!ENTWURF_TEXT.has(endung)) return sendeDatei(req, res, real, st, kopf);
@@ -428,7 +433,7 @@ export function erstelleApp(config, opts = {}) {
         if (req.method === 'POST') return ['datei', sendeJson(req, res, 405, { fehler: 'methode' }, { Allow: 'GET' })];
         const id = pfad.slice(3);
         if (!/^f[0-9a-f]{20}$/.test(id)) return ['datei', nichtGefunden(req, res)];
-        return ['datei', datei(req, res, id, await index.hole())];
+        return ['datei', await datei(req, res, id, await index.hole())];
       }
       return ['api', await api(req, res, pfad, url, ctx)];
     }
