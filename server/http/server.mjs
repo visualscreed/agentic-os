@@ -15,6 +15,7 @@ import { erstelleProtokoll } from '../protokoll.mjs';
 import { erstelleSitzungen, MAX_MS } from '../auth/sitzungen.mjs';
 import { erstellePasskeys } from '../auth/passkey.mjs';
 import { pruefeEinladung, verbraucheEinladung } from '../auth/einladung.mjs';
+import { erstelleIdentitaet } from '../auth/identitaet.mjs';
 import { erstelleGedaechtnis, GedaechtnisFehler } from '../gedaechtnis.mjs';
 import { suche as sucheImIndex, GRUPPEN } from '../suche.mjs';
 import { bildMass, dateiRegel } from '../quellen/dateien.mjs';
@@ -32,8 +33,6 @@ const ENTWURF_NEBEN = new Set(['.css', '.js', '.mjs', '.json', '.woff', '.woff2'
 // Text-Arten auf dem Entwurfs-Pfad laufen vor dem Ausliefern durch den Text-Filter (Geheimnis-Muster, Wortsperre).
 const ENTWURF_TEXT = new Set(['.html', '.css', '.js', '.mjs', '.json', '.webmanifest', '.svg']);
 const ENTWURF_TEXT_MAX = 5 * 1024 * 1024;
-// Kopfzeilen, die Cloudflare (Tunnel, Access) bzw. Tailscale Funnel an jede weitergeleitete Anfrage hängt.
-const FREMDE_WEGE = ['cf-ray', 'cf-connecting-ip', 'cf-access-jwt-assertion', 'cf-visitor', 'cf-ipcountry', 'tailscale-funnel-request'];
 const PFAD_TRICK = /\.\.|\\|%2e|%2f|%5c|%00|%25|\/\/|[\x00-\x1f\x7f]/i;
 
 export function erstelleApp(config, opts = {}) {
@@ -45,6 +44,7 @@ export function erstelleApp(config, opts = {}) {
   const index = erstelleIndex({ config, pfade, text, zustand, log, abruf: opts.abruf, uhr });
   const sitzungen = erstelleSitzungen({ zustand, uhr });
   const passkeys = erstellePasskeys({ config, zustand, uhr });
+  const identitaet = erstelleIdentitaet({ config, abruf: opts.abruf, uhr, log });
   const gedaechtnis = erstelleGedaechtnis({ config, text, log, abruf: opts.abruf, uhr, projekte: () => ((index.aktuell() || {}).register || { projekte: [] }).projekte.map((p) => p.slug) });
   const statisch = ladeStatisch(config.web || path.join(REPO, 'web', 'dist'));
   const cookieName = `__Host-aos-${config.mandant}`;
@@ -140,15 +140,16 @@ export function erstelleApp(config, opts = {}) {
     if (pfad === '/auth/status' && req.method === 'GET') {
       const s = ctx.sitzung;
       return sendeJson(req, res, 200, {
-        name: config.anzeige_name, angemeldet: Boolean(s) && ctx.tsOk,
-        tailscale: !config.auth.tailscale_pruefen ? 'aus' : ctx.tsOk ? 'ok' : 'nicht_freigegeben',
+        name: config.anzeige_name, angemeldet: Boolean(s) && ctx.tsOk, quelle: identitaet.quelle,
+        // „tailscale“ heißt aus Verträglichkeit mit der Oberfläche so; es ist der Stand der Identitätsprüfung, gleich welcher Quelle.
+        tailscale: identitaet.quelle === 'keine' && ctx.tsOk ? 'aus' : ctx.tsOk ? 'ok' : 'nicht_freigegeben',
         eingerichtet: passkeys.anzahl() > 0, sitzung_grund: s ? null : ctx.sitzungGrund,
         darf_registrieren: Boolean(s) && s.registrieren_bis > uhr(), gesperrt_s: gesperrtSek(),
         ...(s && ctx.tsOk ? { passkeys: passkeys.anzahl(), sitzung_bis: new Date(s.erstellt + MAX_MS).toISOString() } : {}),
       });
     }
     if (req.method !== 'POST') return sendeJson(req, res, 405, { fehler: 'methode' }, { Allow: 'POST' });
-    if (!ctx.tsOk) return sendeJson(req, res, 403, { fehler: 'tailscale_konto_nicht_freigegeben' });
+    if (!ctx.tsOk) return sendeJson(req, res, 403, { fehler: identitaet.fehlerCode });
     if (req.headers.origin !== config.auth.origin) return sendeJson(req, res, 403, { fehler: 'herkunft' });
     let k;
     try { k = await leseJson(req); } catch (err) { return sendeJson(req, res, err.status || 400, { fehler: 'eingabe' }); }
@@ -389,14 +390,13 @@ export function erstelleApp(config, opts = {}) {
       if (PFAD_TRICK.test(pfad)) throw new Error('trick');
     } catch { return ['pfadtrick', pfadAntwort(req, res, ohneFrage)]; }
 
-    // Kam die Anfrage erkennbar über einen anderen Weg als Tailscale Serve (Cloudflare, Funnel), gilt die Kopfzeile nicht:
-    // sie könnte dort vom Aufrufer selbst gesetzt sein (Befund H4).
-    const fremderWeg = FREMDE_WEGE.some((h) => req.headers[h] !== undefined) || /cloudflare/i.test(String(req.headers['cdn-loop'] || ''));
-    const login = fremderWeg ? '' : String(req.headers['tailscale-user-login'] || '').trim().toLowerCase();
-    const tsOk = !fremderWeg && (!config.auth.tailscale_pruefen || (login !== '' && config.auth.tailscale_logins.includes(login)));
+    // Erste Schicht: Identität aus genau einer Quelle (Tailscale oder Cloudflare Access, siehe auth/identitaet.mjs).
+    const id = await identitaet.pruefe(req);
+    const login = id.ok ? id.login : '';
+    const tsOk = id.ok;
     const { sitzung: roheSitzung, grund } = sitzungen.pruefe(leseCookie(req));
-    // Eine Sitzung gilt nur für das Tailscale-Konto, mit dem sie entstanden ist.
-    const sitzung = roheSitzung && (!config.auth.tailscale_pruefen || roheSitzung.login === login) ? roheSitzung : null;
+    // Eine Sitzung gilt nur für das Konto (Tailscale-Login bzw. Access-E-Mail), mit dem sie entstanden ist.
+    const sitzung = roheSitzung && tsOk && (identitaet.quelle === 'keine' || roheSitzung.login === login) ? roheSitzung : null;
     const ctx = { login, tsOk, sitzung, sitzungGrund: grund };
 
     if (pfad.startsWith('/entwurf/')) {
@@ -408,7 +408,7 @@ export function erstelleApp(config, opts = {}) {
 
     if (pfad.startsWith('/api/') || pfad === '/api' || pfad.startsWith('/f/')) {
       if (!sitzung) return ['geschuetzt', sendeJson(req, res, 401, { fehler: 'nicht_angemeldet', grund: grund === 'abgelaufen' ? 'abgelaufen' : 'keine' })];
-      if (!tsOk) return ['geschuetzt', sendeJson(req, res, 403, { fehler: 'tailscale_konto_nicht_freigegeben' })];
+      if (!tsOk) return ['geschuetzt', sendeJson(req, res, 403, { fehler: identitaet.fehlerCode })];
       const herkunft = req.headers['sec-fetch-site'];
       if (herkunft && herkunft !== 'same-origin' && !(herkunft === 'none' && pfad.startsWith('/f/'))) return ['geschuetzt', sendeJson(req, res, 403, { fehler: 'herkunft' })];
       const t = uhr();

@@ -38,7 +38,7 @@ async function haupt(argv) {
     process.stdout.write([
       `Einmal-Link für „${config.anzeige_name}“ (gültig ${GUELTIG_MS / 60000} Minuten, nur einmal verwendbar):`,
       '', `  ${config.auth.origin}/einladung#t=${e.token}`, '',
-      'Im Tailnet öffnen und den Passkey anlegen. Direkt danach einen zweiten Passkey als Ersatz anlegen.',
+      `${config.auth.quelle === 'cloudflare-access' ? 'Über Cloudflare Access' : 'Im Tailnet'} öffnen und den Passkey anlegen. Direkt danach einen zweiten Passkey als Ersatz anlegen.`,
       'Diesen Link nicht weitergeben und nicht in einen Chat kopieren.', '',
     ].join('\n'));
     return 0;
@@ -66,7 +66,7 @@ async function haupt(argv) {
     const text = erstelleTextFilter(config);
     const index = erstelleIndex({ config, pfade: erstellePfadWaechter(config), text, zustand: erstelleZustand(config.zustand), log: erstelleProtokoll(config.mandant, process.stdout, true) });
     const s = await index.scanne();
-    const z = [`Konfiguration ok: Mandant ${config.mandant}, Port ${config.port} (nur 127.0.0.1), Adresse ${config.auth.origin}`, `Scan in ${s.dauer_ms} ms:`];
+    const z = [`Konfiguration ok: Mandant ${config.mandant}, Port ${config.port} (nur 127.0.0.1), Adresse ${config.auth.origin}, Identität ${config.auth.quelle}`, `Scan in ${s.dauer_ms} ms:`];
     for (const q of s.quellen) z.push(`  ${q.ok ? 'ok     ' : 'AUSFALL'} ${q.label.padEnd(18)} ${q.detail}${q.hinweis ? ' · ' + q.hinweis : ''}`);
     z.push(`Projekte ${s.register.projekte.length} · Inbox ${s.inbox.length} (fehlerhaft ${s.fehler.length}) · Artefakte ${s.artefakte.length} · Dateien ${s.dateien.size} · Skills ${s.skills.length} · im Orbit ${s.orbit.objekte.length} · Suchindex ${s.suchIndex.length}`);
     z.push(`Ausgeblendet: ${text.zaehler.geheimnis} Geheimnis-Muster, ${text.zaehler.sperrwort} gesperrte Themen`);

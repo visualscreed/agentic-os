@@ -21,7 +21,7 @@ async function koerper(r: Response): Promise<Record<string, unknown>> {
 function fehlerAus(r: Response, j: Record<string, unknown>, geschuetzt: boolean): ApiFehler {
   const code = typeof j.fehler === 'string' ? j.fehler : 'http_' + r.status;
   if (geschuetzt && r.status === 401) beiAbmeldung(j.grund === 'abgelaufen' ? 'abgelaufen' : 'keine');
-  if (r.status === 403 && code === 'tailscale_konto_nicht_freigegeben') beiAbmeldung('konto');
+  if (r.status === 403 && (code === 'tailscale_konto_nicht_freigegeben' || code === 'zugang_nicht_freigegeben')) beiAbmeldung('konto');
   return new ApiFehler(r.status, code, j);
 }
 

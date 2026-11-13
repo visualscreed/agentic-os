@@ -38,8 +38,25 @@ export function pruefeConfig(roh, datei = '') {
   if (origin && origin.origin !== String(a.origin).replace(/\/$/, '')) f.push('auth.origin darf nur aus Schema, Rechnername und Port bestehen');
   if (origin && istText(a.rp_id) && origin.hostname !== a.rp_id && !origin.hostname.endsWith('.' + a.rp_id)) f.push('auth.rp_id passt nicht zum Rechnernamen in auth.origin');
   if (origin && origin.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(origin.hostname)) f.push('auth.origin muss https sein (außer localhost)');
-  const tsPruefen = a.tailscale_pruefen !== false;
-  if (tsPruefen && liste(a.tailscale_logins).length === 0) f.push('auth.tailscale_logins ist leer (oder auth.tailscale_pruefen auf false setzen, nur für lokale Tests)');
+  // Identitätsquelle (server/auth/identitaet.mjs): genau eine je Instanz. Alt: tailscale_pruefen: false = „keine“.
+  const QUELLEN = ['tailscale', 'cloudflare-access', 'keine'];
+  const quelle = a.quelle === undefined ? (a.tailscale_pruefen === false ? 'keine' : 'tailscale') : a.quelle;
+  if (!QUELLEN.includes(quelle)) f.push(`auth.quelle muss ${QUELLEN.join(', ')} sein`);
+  if (a.quelle !== undefined && a.tailscale_pruefen === false && quelle !== 'keine') f.push('auth.tailscale_pruefen: false passt nicht zu auth.quelle');
+  if (quelle === 'tailscale' && liste(a.tailscale_logins).length === 0) f.push('auth.tailscale_logins ist leer');
+  if (quelle === 'keine' && origin && !['localhost', '127.0.0.1'].includes(origin.hostname)) f.push('auth.quelle „keine“ ist nur mit einer localhost-Adresse erlaubt (lokale Tests)');
+  const cfRoh = a.cloudflare && typeof a.cloudflare === 'object' ? a.cloudflare : {};
+  const cf = {
+    team_domain: istText(cfRoh.team_domain) ? cfRoh.team_domain.replace(/\/+$/, '').toLowerCase() : '',
+    aud: (Array.isArray(cfRoh.aud) ? cfRoh.aud : [cfRoh.aud]).filter(istText),
+    emails: liste(cfRoh.emails).map((e) => e.trim().toLowerCase()),
+  };
+  if (quelle === 'cloudflare-access') {
+    if (!/^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.cloudflareaccess\.com$/.test(cf.team_domain)) f.push('auth.cloudflare.team_domain muss https://<team>.cloudflareaccess.com sein');
+    if (!cf.aud.length || !cf.aud.every((x) => /^[A-Za-z0-9_-]{16,128}$/.test(x))) f.push('auth.cloudflare.aud fehlt oder ist ungültig (Application Audience Tag)');
+    if (!cf.emails.length || !cf.emails.every((e) => /^[^\s@]+@[^\s@]+$/.test(e))) f.push('auth.cloudflare.emails ist leer oder ungültig');
+    if (origin && origin.protocol !== 'https:') f.push('auth.origin muss bei cloudflare-access https sein');
+  }
   const h = c.hindsight && typeof c.hindsight === 'object' ? c.hindsight : null;
   if (h) {
     try { const u = new URL(h.url); if (!['http:', 'https:'].includes(u.protocol) || u.username || u.search) f.push('hindsight.url ist ungültig'); } catch { f.push('hindsight.url fehlt'); }
@@ -79,8 +96,10 @@ export function pruefeConfig(roh, datei = '') {
       rp_id: a.rp_id,
       rp_name: istText(a.rp_name) ? a.rp_name : (istText(c.anzeige_name) ? c.anzeige_name : c.mandant),
       origin: origin.origin,
-      tailscale_pruefen: tsPruefen,
-      tailscale_logins: liste(a.tailscale_logins).map((l) => l.toLowerCase()),
+      quelle,
+      tailscale_pruefen: quelle === 'tailscale',
+      tailscale_logins: quelle === 'tailscale' ? liste(a.tailscale_logins).map((l) => l.toLowerCase()) : [],
+      cloudflare: quelle === 'cloudflare-access' ? Object.freeze({ team_domain: cf.team_domain, aud: Object.freeze(cf.aud), emails: Object.freeze(cf.emails) }) : null,
     },
     port,
     scan_sekunden: Math.max(5, Number(c.scan_sekunden) || 30),

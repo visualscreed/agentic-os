@@ -35,7 +35,7 @@ export type AuthFehler = 'abgebrochen' | 'fehlgeschlagen' | 'gesperrt' | 'nicht-
 export function deuteFehler(e: unknown): { art: AuthFehler; warten_s?: number } {
   if (e instanceof ApiFehler) {
     if (e.status === 429 || e.code === 'gesperrt') return { art: 'gesperrt', warten_s: Number(e.daten.warten_s) || 300 };
-    if (e.code === 'tailscale_konto_nicht_freigegeben') return { art: 'nicht-freigegeben' };
+    if (e.code === 'tailscale_konto_nicht_freigegeben' || e.code === 'zugang_nicht_freigegeben') return { art: 'nicht-freigegeben' };
     if (e.code === 'nicht_eingerichtet') return { art: 'nicht-eingerichtet' };
     if (e.code === 'einladung_abgelaufen') return { art: 'einladung-abgelaufen' };
     if (e.code === 'einladung_benutzt') return { art: 'einladung-benutzt' };

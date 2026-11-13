@@ -13,7 +13,7 @@
     "sperr_tags": [],
     "zeitlimit_ms": 4000
   },
-  "sperren": ["~/.claude/projects", "~/.claude/.credentials.json", "~/.config", "~/.hindsight", "~/.ssh", "~/.gnupg", "~/backups"],
+  "sperren": ["~/finanzen", "~/.hermes", "~/.hindsight", "~/.claude/projects", "~/.claude/.credentials.json", "~/.config", "~/.ssh", "~/.gnupg", "~/backups"],
   "sperrworte": [],
   "agenten": [
     { "id": "hq", "name": "HQ", "rolle": "Hauptagent", "kuerzel": "H" },
@@ -28,10 +28,10 @@
     "research": "researcher"
   },
   "auth": {
+    "quelle": "tailscale",
     "rp_id": "hq.beispiel.ts.net",
     "rp_name": "HQ",
     "origin": "https://hq.beispiel.ts.net",
-    "tailscale_pruefen": true,
     "tailscale_logins": ["name@example.com"]
   },
   "port": 7310,
