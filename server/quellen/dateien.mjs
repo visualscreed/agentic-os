@@ -27,9 +27,17 @@ async function leseArtefaktMd(datei) {
   } catch { return null; }
 }
 
-/** Geht einen freigegebenen Ordner durch. Symlinks auf Ordner werden nie verfolgt; Symlinks auf Dateien nur, wenn das Ziel in derselben Wurzel liegt. */
+/**
+ * Regel für das echte Ziel einer Datei (nach Symlinks): dieselben Datei-Regeln wie für den Namen, keine gesperrten
+ * Themen, und dieselbe Dateiart wie der Name, unter dem sie gelistet wird (sonst käme „bild.png → notiz.md“ roh hinaus).
+ */
+export const dateiRegel = (anzeigeName, text) => (segmente, name) => !ausschlussGrund(segmente, name)
+  && ENDUNGEN[path.extname(name).toLowerCase()] === ENDUNGEN[path.extname(anzeigeName).toLowerCase()]
+  && !text.hatSperrwort(name) && !segmente.some((s) => text.hatSperrwort(s));
+
+/** Geht einen freigegebenen Ordner durch. Symlinks auf Ordner werden nie verfolgt; Symlinks auf Dateien nur, wenn das Ziel in derselben Wurzel liegt und selbst alle Regeln erfüllt. */
 async function sammle(wurzel, ctx) {
-  const { pfade } = ctx;
+  const { pfade, text } = ctx;
   const gefunden = []; const artefaktMd = new Map();
   let zaehler = 0; let gekappt = false;
   const stapel = [{ ordner: wurzel.abs, segmente: [] }];
@@ -51,7 +59,7 @@ async function sammle(wurzel, ctx) {
       if (name === 'ARTEFAKT.md' && d.isFile()) { artefaktMd.set(segmente.join('/'), abs); continue; }
       if (ausschlussGrund(segmente, name)) continue;
       let ziel = abs;
-      if (d.isSymbolicLink()) { ziel = pfade.pruefeInWurzel(abs, wurzel.abs); if (!ziel) continue; }
+      if (d.isSymbolicLink()) { ziel = pfade.pruefeDateiZiel(abs, wurzel.abs, dateiRegel(name, text)); if (!ziel) continue; }
       else if (pfade.istGesperrt(abs)) continue;
       let st;
       try { st = await fs.promises.stat(ziel); } catch { continue; }

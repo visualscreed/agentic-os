@@ -75,9 +75,13 @@ test('Nur lesen: der Server schreibt ausschließlich in seinen eigenen Zustandso
   for (const p of dateien('server', ['.mjs'])) assert.ok(!/fs\.watch|watchFile/.test(lies(p).replace(/^\s*\/\/.*$/gm, '')), rel(p));
 });
 
-test('Netz: der Server ruft nur Hindsight aus der Konfiguration auf (GET Stand-Dokumente, POST recall), sonst nichts', () => {
+test('Netz: der Server ruft nur Hindsight aus der Konfiguration auf (GET Stand-Dokumente, POST recall) und bei Cloudflare Access die Team-Schlüssel, sonst nichts', () => {
   const mitAbruf = dateien('server', ['.mjs']).filter((p) => /(?<![-\w])fetch\b(?!-)|https?\.request|net\.connect|dgram/.test(lies(p))).map(rel).sort();
-  assert.deepEqual(mitAbruf, ['server/gedaechtnis.mjs', 'server/quellen/hindsight.mjs']);
+  assert.deepEqual(mitAbruf, ['server/auth/identitaet.mjs', 'server/gedaechtnis.mjs', 'server/quellen/hindsight.mjs']);
+  const id = lies(path.join(REPO, 'server/auth/identitaet.mjs')).replace(/^\s*\/\/.*$/gm, '');
+  assert.equal((id.match(/abruf\(/g) || []).length, 1, 'genau ein Abruf');
+  assert.match(id, /const url = `\$\{teamDomain\}\/cdn-cgi\/access\/certs`;/);
+  assert.equal((id.match(/method: '([A-Z]+)'/g) || []).join(), "method: 'GET'");
   const h = lies(path.join(REPO, 'server/quellen/hindsight.mjs'));
   assert.equal((h.match(/method: '([A-Z]+)'/g) || []).join(), "method: 'GET'");
   assert.ok(!/recall|\/mcp|reflect|retain|DELETE|PATCH/.test(h.replace(/^\/\/.*$/gm, '')), 'Stand-Adapter kennt nur das Dokument-Lesen');
