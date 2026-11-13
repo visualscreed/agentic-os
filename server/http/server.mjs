@@ -51,7 +51,7 @@ export function erstelleApp(config, opts = {}) {
   const basis = grundKopfzeilen(config);
   const ursprung = new URL(config.auth.origin);
   const erlaubteHosts = new Set([ursprung.host.toLowerCase(), `127.0.0.1:${config.port}`, `localhost:${config.port}`]);
-  const entwuerfe = new Map(); // Token → { datei, ordner, wurzel, ablauf }
+  const entwuerfe = new Map(); // Token → { ordner, wurzel, ablauf, sitzung }
   const fehlversuche = []; let gesperrtBis = 0;
   const raten = new Map(); // Sitzung → Zähler für die Suche
   let letzteAnfrage = 0;
@@ -155,7 +155,9 @@ export function erstelleApp(config, opts = {}) {
     try { k = await leseJson(req); } catch (err) { return sendeJson(req, res, err.status || 400, { fehler: 'eingabe' }); }
 
     if (pfad === '/auth/abmelden') {
-      sitzungen.ende(leseCookie(req));
+      const beendet = sitzungen.ende(leseCookie(req));
+      // Entwurfs-Links dieser Sitzung gelten ab sofort nicht mehr (Befund M6)
+      if (beendet) for (const [k, v] of entwuerfe) if (v.sitzung === beendet) entwuerfe.delete(k);
       return sendeJson(req, res, 200, { ok: true }, { 'Set-Cookie': cookie('', 0) });
     }
     if (pfad === '/auth/anmeldung/optionen') {
@@ -169,7 +171,7 @@ export function erstelleApp(config, opts = {}) {
       if (!r.ok) { merkeFehlversuch(); log.warn('anmeldung_abgelehnt', { grund: r.grund }); return sendeJson(req, res, 401, { fehler: r.grund, gesperrt_s: gesperrtSek() }); }
       merkeBesuch();
       log.info('anmeldung_ok', {});
-      return sendeJson(req, res, 200, { ok: true }, { 'Set-Cookie': cookie(sitzungen.neu(ctx.login), MAX_MS / 1000) });
+      return sendeJson(req, res, 200, { ok: true }, { 'Set-Cookie': cookie(sitzungen.neu(ctx.login, { passkey: r.id }), MAX_MS / 1000) });
     }
     if (pfad === '/auth/registrierung/optionen' || pfad === '/auth/registrierung/pruefen') {
       // Registrieren darf nur, wer eine gültige Einmal-Einladung hat – oder direkt danach für den Ersatz-Passkey.
@@ -186,7 +188,7 @@ export function erstelleApp(config, opts = {}) {
       log.info('passkey_angelegt', { anzahl: r.anzahl });
       if (mitSitzung) return sendeJson(req, res, 200, { ok: true, anzahl: r.anzahl });
       merkeBesuch();
-      const token = sitzungen.neu(ctx.login, { registrieren_bis: uhr() + 10 * 60 * 1000 });
+      const token = sitzungen.neu(ctx.login, { registrieren_bis: uhr() + 10 * 60 * 1000, passkey: r.id });
       return sendeJson(req, res, 200, { ok: true, anzahl: r.anzahl }, { 'Set-Cookie': cookie(token, MAX_MS / 1000) });
     }
     return nichtGefunden(req, res);
@@ -217,14 +219,17 @@ export function erstelleApp(config, opts = {}) {
     return sendeDatei(req, res, p.real, p.st, kopf);
   }
 
-  function entwurfZugang(id, s) {
+  /** Eine Sitzung gilt nur, solange ihr Passkey hinterlegt ist (Befund G2). */
+  const passkeyDa = (s) => Boolean(s) && passkeys.kennt(s.passkey);
+
+  function entwurfZugang(id, s, sitzung) {
     const d = s.dateien.get(id);
     if (!d || d.art !== 'entwurf' || !pruefeIndexDatei(d)) return null;
     const t = uhr();
     for (const [k, v] of entwuerfe) if (v.ablauf < t) entwuerfe.delete(k);
     if (entwuerfe.size > 300) entwuerfe.delete(entwuerfe.keys().next().value);
     const token = crypto.randomBytes(24).toString('base64url');
-    entwuerfe.set(token, { ordner: path.dirname(d.abs), wurzel: d.wurzel, ablauf: t + ENTWURF_MS });
+    entwuerfe.set(token, { ordner: path.dirname(d.abs), wurzel: d.wurzel, ablauf: t + ENTWURF_MS, sitzung: sitzung.id });
     return { url: `/entwurf/${token}/${encodeURIComponent(d.name)}`, ablauf: new Date(t + ENTWURF_MS).toISOString() };
   }
 
@@ -238,9 +243,13 @@ export function erstelleApp(config, opts = {}) {
 
   async function entwurf(req, res, pfad) {
     const teile = pfad.split('/').slice(2); // ['', 'entwurf', token, …]
-    const z = entwuerfe.get(teile.shift() || '');
+    const token = teile.shift() || '';
+    const z = entwuerfe.get(token);
     const fehlt = () => sende(req, res, 404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Nicht gefunden');
     if (!z || z.ablauf < uhr() || !teile.length) return fehlt();
+    // Der Entwurf selbst schickt kein Cookie (Sandbox, fremder Ursprung). Deshalb hängt der Link an der Sitzung, aus der er
+    // stammt: abgemeldet, abgelaufen oder Passkey entfernt → der Link ist sofort ungültig (Befund M6).
+    if (!passkeyDa(sitzungen.lebt(z.sitzung))) { entwuerfe.delete(token); return fehlt(); }
     const name = teile[teile.length - 1];
     const segmente = teile.slice(0, -1);
     if (!entwurfRegel(segmente, name)) return fehlt();
@@ -346,7 +355,7 @@ export function erstelleApp(config, opts = {}) {
       return sendeJson(req, res, 200, { id: d.id, name: text.rein(d.name), ...renderMarkdown(roh, text) });
     }
     if (a === 'entwurf' && b && !c) {
-      const z = entwurfZugang(b, s);
+      const z = entwurfZugang(b, s, ctx.sitzung);
       return z ? sendeJson(req, res, 200, z) : nichtGefunden(req, res);
     }
     if (a === 'skills' && b && !c) {
@@ -394,7 +403,8 @@ export function erstelleApp(config, opts = {}) {
     const id = await identitaet.pruefe(req);
     const login = id.ok ? id.login : '';
     const tsOk = id.ok;
-    const { sitzung: roheSitzung, grund } = sitzungen.pruefe(leseCookie(req));
+    let { sitzung: roheSitzung, grund } = sitzungen.pruefe(leseCookie(req));
+    if (roheSitzung && !passkeyDa(roheSitzung)) { sitzungen.endeId(roheSitzung.id); roheSitzung = null; grund = 'keine'; }
     // Eine Sitzung gilt nur für das Konto (Tailscale-Login bzw. Access-E-Mail), mit dem sie entstanden ist.
     const sitzung = roheSitzung && tsOk && (identitaet.quelle === 'keine' || roheSitzung.login === login) ? roheSitzung : null;
     const ctx = { login, tsOk, sitzung, sitzungGrund: grund };

@@ -25,6 +25,8 @@ export function erstellePasskeys({ config, zustand, uhr = () => Date.now() }) {
   }
 
   const anzahl = () => lies().schluessel.length;
+  /** Gibt es diesen Passkey noch? Liest den Zustand jedes Mal neu: Das Kommando „passkeys --entfernen“ läuft in einem anderen Prozess. */
+  const kennt = (id) => typeof id === 'string' && id.length > 0 && lies().schluessel.some((s) => s.id === id);
 
   async function registrierungOptionen() {
     const daten = lies();
@@ -91,8 +93,8 @@ export function erstellePasskeys({ config, zustand, uhr = () => Date.now() }) {
     s.zaehler = r.authenticationInfo.newCounter;
     s.zuletzt = new Date(uhr()).toISOString();
     zustand.schreibe('passkeys', daten);
-    return { ok: true };
+    return { ok: true, id: s.id };
   }
 
-  return { anzahl, liste, entferne, registrierungOptionen, registrierungPruefen, anmeldungOptionen, anmeldungPruefen };
+  return { anzahl, kennt, liste, entferne, registrierungOptionen, registrierungPruefen, anmeldungOptionen, anmeldungPruefen };
 }
