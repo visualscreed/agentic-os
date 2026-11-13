@@ -32,6 +32,8 @@ const ENTWURF_NEBEN = new Set(['.css', '.js', '.mjs', '.json', '.woff', '.woff2'
 // Text-Arten auf dem Entwurfs-Pfad laufen vor dem Ausliefern durch den Text-Filter (Geheimnis-Muster, Wortsperre).
 const ENTWURF_TEXT = new Set(['.html', '.css', '.js', '.mjs', '.json', '.webmanifest', '.svg']);
 const ENTWURF_TEXT_MAX = 5 * 1024 * 1024;
+// Kopfzeilen, die Cloudflare (Tunnel, Access) bzw. Tailscale Funnel an jede weitergeleitete Anfrage hängt.
+const FREMDE_WEGE = ['cf-ray', 'cf-connecting-ip', 'cf-access-jwt-assertion', 'cf-visitor', 'cf-ipcountry', 'tailscale-funnel-request'];
 const PFAD_TRICK = /\.\.|\\|%2e|%2f|%5c|%00|%25|\/\/|[\x00-\x1f\x7f]/i;
 
 export function erstelleApp(config, opts = {}) {
@@ -387,8 +389,11 @@ export function erstelleApp(config, opts = {}) {
       if (PFAD_TRICK.test(pfad)) throw new Error('trick');
     } catch { return ['pfadtrick', pfadAntwort(req, res, ohneFrage)]; }
 
-    const login = String(req.headers['tailscale-user-login'] || '').trim().toLowerCase();
-    const tsOk = !config.auth.tailscale_pruefen || (login !== '' && config.auth.tailscale_logins.includes(login));
+    // Kam die Anfrage erkennbar über einen anderen Weg als Tailscale Serve (Cloudflare, Funnel), gilt die Kopfzeile nicht:
+    // sie könnte dort vom Aufrufer selbst gesetzt sein (Befund H4).
+    const fremderWeg = FREMDE_WEGE.some((h) => req.headers[h] !== undefined) || /cloudflare/i.test(String(req.headers['cdn-loop'] || ''));
+    const login = fremderWeg ? '' : String(req.headers['tailscale-user-login'] || '').trim().toLowerCase();
+    const tsOk = !fremderWeg && (!config.auth.tailscale_pruefen || (login !== '' && config.auth.tailscale_logins.includes(login)));
     const { sitzung: roheSitzung, grund } = sitzungen.pruefe(leseCookie(req));
     // Eine Sitzung gilt nur für das Tailscale-Konto, mit dem sie entstanden ist.
     const sitzung = roheSitzung && (!config.auth.tailscale_pruefen || roheSitzung.login === login) ? roheSitzung : null;
