@@ -130,6 +130,8 @@ test('Anmeldung: Einladung (einmalig, 10 Minuten) → Passkey → Sitzung; Cooki
     assert.equal((await b.meldeAn(geraet, { herkunft: 'https://boese.example' })).antwort.status, 401);
     assert.equal((await b.meldeAn(neuesGeraet({ rpId: cfg.auth.rp_id, origin: ORIGIN }))).antwort.json.fehler, 'passkey_unbekannt');
     const opt = (await b.hole('/auth/anmeldung/optionen', { methode: 'POST', json: {} })).json;
+    assert.equal(opt.optionen.allowCredentials.length, 2, 'angeboten werden genau die hinterlegten Passkeys');
+    assert.equal(opt.optionen.userVerification, 'required');
     const antwort = geraet.melde(opt.optionen);
     assert.equal((await b.hole('/auth/anmeldung/pruefen', { methode: 'POST', json: { vorgang: opt.vorgang, antwort } })).status, 200);
     assert.equal((await b.hole('/auth/anmeldung/pruefen', { methode: 'POST', json: { vorgang: opt.vorgang, antwort } })).status, 401, 'Vorgang ist einmalig');

@@ -67,7 +67,10 @@ export function erstellePasskeys({ config, zustand, uhr = () => Date.now() }) {
   const liste = () => lies().schluessel.map((s) => ({ name: s.name, erstellt: s.erstellt, zuletzt: s.zuletzt, gesichert: s.gesichert, kennung: s.id.slice(0, 8) }));
 
   async function anmeldungOptionen() {
-    const optionen = await generateAuthenticationOptions({ rpID: config.auth.rp_id, userVerification: 'required', allowCredentials: [] });
+    // Nur die hier hinterlegten Passkeys anbieten: Liegt auf dem Gerät noch ein alter Passkey für dieselbe Adresse
+    // (z. B. nach neuer Einrichtung), wird er gar nicht erst zur Auswahl gestellt.
+    const allowCredentials = lies().schluessel.map((s) => ({ id: s.id, transports: s.transports }));
+    const optionen = await generateAuthenticationOptions({ rpID: config.auth.rp_id, userVerification: 'required', allowCredentials });
     return { vorgang: merke(optionen.challenge, 'anmeldung'), optionen };
   }
 
