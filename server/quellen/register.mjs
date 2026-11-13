@@ -9,6 +9,8 @@ export function ladeRegister({ config, pfade, text }) {
   try { roh = JSON.parse(fs.readFileSync(config.register, 'utf8')); } catch (err) {
     return { ok: false, detail: err.code === 'ENOENT' ? 'Register fehlt' : 'Register nicht lesbar', projekte: [], research: null, weitere: [], hinweise: [] };
   }
+  // Sperrliste des Registers gilt zusätzlich zur Konfiguration und zur Mindestliste im Code (Befund M2).
+  pfade.setzeRegisterSperren(roh.sperr_ordner);
   const hinweise = [];
   const projekte = [];
   const gesehen = new Set();
@@ -29,7 +31,7 @@ export function ladeRegister({ config, pfade, text }) {
       repo: typeof p.repo === 'string' && p.repo ? text.rein(p.repo) : null,
       repoAbs, repoFehlt,
       worktrees: p.worktrees === true,
-      artefakt_ordner: (Array.isArray(p.artefakt_ordner) ? p.artefakt_ordner : []).filter((o) => typeof o === 'string' && /^[A-Za-z0-9][A-Za-z0-9._\-/]*$/.test(o) && !o.split('/').includes('..')),
+      artefakt_ordner: (Array.isArray(p.artefakt_ordner) ? p.artefakt_ordner : []).filter((o) => typeof o === 'string' && /^[A-Za-z0-9][A-Za-z0-9._\-/]*$/.test(o) && !o.split('/').some((t) => t.startsWith('.'))), // nichts Verstecktes, kein „..“
       research_stichworte: (Array.isArray(p.research_stichworte) ? p.research_stichworte : []).filter((s) => typeof s === 'string' && s).map((s) => s.toLowerCase()),
       hindsight_stand: typeof p.hindsight_stand === 'string' && /^stand:[a-z0-9][a-z0-9-]{0,59}$/.test(p.hindsight_stand) ? p.hindsight_stand : null,
       angelegt: typeof p.angelegt === 'string' && !Number.isNaN(Date.parse(p.angelegt)) ? p.angelegt : null,
@@ -40,7 +42,7 @@ export function ladeRegister({ config, pfade, text }) {
   for (const w of Array.isArray(roh.weitere_ordner) ? roh.weitere_ordner : []) {
     if (!w || typeof w.pfad !== 'string') continue;
     const abs = pfade.pruefeWurzel(config.expandiere(w.pfad));
-    if (!abs) { hinweise.push('Ein weiterer Ordner fehlt oder ist gesperrt'); continue; }
+    if (!abs) { hinweise.push('Ein weiterer Ordner fehlt, ist gesperrt oder versteckt'); continue; }
     weitere.push({ abs, projekt: gesehen.has(w.projekt) ? w.projekt : null, name: path.basename(abs) });
   }
   return { ok: true, detail: `${projekte.length} Projekte`, projekte, research, weitere, hinweise };

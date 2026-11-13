@@ -121,7 +121,7 @@ export async function scan(ctx) {
   const { config, pfade, text, register, zustand } = ctx;
   const wurzeln = [];
   for (const o of config.skills) {
-    const abs = pfade.pruefeWurzel(o);
+    const abs = pfade.pruefeWurzel(o, { versteckt: true }); // aus der Konfigurationsdatei, z. B. ~/.claude/skills
     if (abs) wurzeln.push({ abs, schluessel: pfade.kuerze(path.resolve(o)), agenten: path.basename(o) === 'agents', projekt: null });
   }
   for (const p of register.projekte) {
