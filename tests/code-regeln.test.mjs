@@ -1,0 +1,95 @@
+// Regeln am Quelltext selbst: E10 (kein fester Pfad, kein Name), E8 (kein claude-Prozess, keine Claude-Nutzung),
+// nur lesen (Phase 1), wenige Abhängigkeiten.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { REPO } from './hilfen.mjs';
+
+function dateien(ordner, endungen, ohne = []) {
+  const out = [];
+  const lauf = (o) => {
+    let e = [];
+    try { e = fs.readdirSync(o, { withFileTypes: true }); } catch { return; }
+    for (const d of e) {
+      const abs = path.join(o, d.name);
+      if (d.isDirectory()) { if (!['node_modules', 'dist', '.git', '.tmp'].includes(d.name)) lauf(abs); continue; }
+      if (endungen.some((x) => d.name.endsWith(x)) && !ohne.some((x) => abs.includes(x))) out.push(abs);
+    }
+  };
+  lauf(path.join(REPO, ordner));
+  return out;
+}
+const lies = (p) => fs.readFileSync(p, 'utf8');
+const rel = (p) => path.relative(REPO, p);
+
+// „Code“ = alles, was läuft oder ausgeliefert wird. Nicht dazu gehören Tests, Doku, Entwürfe und die Mandanten-Texte
+// unter werkzeuge/vorbereitet (CLAUDE.md-Abschnitt usw. sind Inhalte dieses einen Mandanten, kein Code).
+const CODE = [
+  ...dateien('server', ['.mjs']),
+  ...dateien('werkzeuge', ['.cjs', '.sh']),
+  ...dateien('web/src', ['.ts', '.tsx', '.css', '.json']),
+  ...dateien('web/public', ['.webmanifest', '.svg', '.css']),
+  ...['web/index.html', 'web/vite.config.ts', 'systemd/agentic-os@.service', 'config/cockpit.example.json', 'package.json', 'web/package.json'].map((p) => path.join(REPO, p)).filter((p) => fs.existsSync(p)),
+];
+
+test('E10 Im Code steht kein fester Pfad und kein Name eines Mandanten oder Projekts', () => {
+  assert.ok(CODE.length > 25, 'Code-Dateien gefunden: ' + CODE.length);
+  const verboten = [/\/home\/ubuntu/, /\/home\/[a-z]+\/(?!beispiel)/, /tristan/i, /beispielshop/i, /mtr[- ]tours/i, /beispielakademie/i, /beispielfirma-ideen/i, /tailbeispiel/i, /instance-2026/i];
+  for (const p of CODE) {
+    const t = lies(p);
+    for (const v of verboten) assert.ok(!v.test(t), `${rel(p)} enthält ${v}`);
+  }
+});
+
+test('E10 Pfade kommen aus der Konfiguration: der Server nutzt das Heimatverzeichnis des Prozesses nur für Git', () => {
+  for (const p of dateien('server', ['.mjs'])) {
+    const t = lies(p);
+    assert.ok(!/os\.homedir\(\)/.test(t), `${rel(p)}: os.homedir()`);
+    if (!p.endsWith('quellen/hilfen.mjs') && !p.endsWith('config.mjs')) assert.ok(!/process\.env\.HOME/.test(t), `${rel(p)}: process.env.HOME`);
+  }
+});
+
+test('E8 Phase 1 startet keinen claude-Prozess: einziger Kindprozess ist git (nur lesend), keine Claude-Bibliothek', () => {
+  const mitKind = dateien('server', ['.mjs']).filter((p) => /child_process/.test(lies(p))).map(rel);
+  assert.deepEqual(mitKind, ['server/quellen/hilfen.mjs']);
+  const h = lies(path.join(REPO, 'server/quellen/hilfen.mjs'));
+  assert.match(h, /execFile\('git', \['--no-pager'/);
+  assert.equal((h.match(/execFile\(/g) || []).length, 1);
+  for (const p of [...dateien('server', ['.mjs']), ...dateien('web/src', ['.ts', '.tsx'])]) {
+    const t = lies(p);
+    assert.ok(!/(spawn|exec|execFile|fork)(Sync)?\([^)]*claude/i.test(t), `${rel(p)} startet claude`);
+    assert.ok(!/anthropic|claude-agent-sdk|@anthropic-ai/i.test(t), `${rel(p)} nennt eine Claude-Bibliothek`);
+  }
+  // Git-Befehle im Server: ausschließlich lesende Unterbefehle
+  const befehle = new Set();
+  for (const p of dateien('server', ['.mjs'])) for (const m of lies(p).matchAll(/git\([^,]+,\s*\['([a-z-]+)'/g)) befehle.add(m[1]);
+  assert.deepEqual([...befehle].sort(), ['for-each-ref', 'log', 'rev-list', 'rev-parse', 'show', 'symbolic-ref', 'worktree']);
+  assert.match(lies(path.join(REPO, 'server/quellen/git.mjs')), /\['worktree', 'list', '--porcelain'\]/);
+});
+
+test('Nur lesen: der Server schreibt ausschließlich in seinen eigenen Zustandsordner, kein fs.watch', () => {
+  const schreibend = /\b(writeFile|writeFileSync|appendFile|appendFileSync|renameSync|rename\(|unlink|rmSync|rm\(|mkdirSync|mkdir\(|chmodSync|symlink|copyFile|truncate|createWriteStream)\b/;
+  const treffer = dateien('server', ['.mjs']).filter((p) => schreibend.test(lies(p))).map(rel);
+  assert.deepEqual(treffer, ['server/zustand.mjs']);
+  for (const p of dateien('server', ['.mjs'])) assert.ok(!/fs\.watch|watchFile/.test(lies(p).replace(/^\s*\/\/.*$/gm, '')), rel(p));
+});
+
+test('Netz: der Server ruft nur Hindsight aus der Konfiguration auf (GET Stand-Dokumente, POST recall), sonst nichts', () => {
+  const mitAbruf = dateien('server', ['.mjs']).filter((p) => /(?<![-\w])fetch\b(?!-)|https?\.request|net\.connect|dgram/.test(lies(p))).map(rel).sort();
+  assert.deepEqual(mitAbruf, ['server/gedaechtnis.mjs', 'server/quellen/hindsight.mjs']);
+  const h = lies(path.join(REPO, 'server/quellen/hindsight.mjs'));
+  assert.equal((h.match(/method: '([A-Z]+)'/g) || []).join(), "method: 'GET'");
+  assert.ok(!/recall|\/mcp|reflect|retain|DELETE|PATCH/.test(h.replace(/^\/\/.*$/gm, '')), 'Stand-Adapter kennt nur das Dokument-Lesen');
+  const g = lies(path.join(REPO, 'server/gedaechtnis.mjs'));
+  assert.equal((g.match(/memories\/recall/g) || []).length, 1);
+  assert.ok(!/\/mcp|reflect|retain|documents/.test(g.replace(/^\/\/.*$/gm, '')));
+  for (const p of dateien('server', ['.mjs'])) assert.ok(!/https?:\/\/(?!lokal|x['/])[a-z0-9.-]+\.[a-z]{2,}/i.test(lies(p).replace(/^\s*\/\/.*$/gm, '')), `${rel(p)} enthält eine feste Internet-Adresse`);
+});
+
+test('Abhängigkeiten des Servers: genau zwei, fest versioniert', () => {
+  const p = JSON.parse(lies(path.join(REPO, 'package.json')));
+  assert.deepEqual(p.dependencies, { '@simplewebauthn/server': '14.1.0', 'markdown-it': '15.0.3' });
+  assert.equal(p.devDependencies, undefined);
+  assert.ok(fs.existsSync(path.join(REPO, 'package-lock.json')));
+});
