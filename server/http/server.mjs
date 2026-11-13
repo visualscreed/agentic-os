@@ -148,6 +148,8 @@ export function erstelleApp(config, opts = {}) {
   async function auth(req, res, pfad, ctx) {
     if (pfad === '/auth/status' && req.method === 'GET') {
       const s = ctx.sitzung;
+      // Ohne geprüfte Identität gibt es nur die Auskunft „nicht freigegeben“ – keinen Namen, keinen Stand der Einrichtung, keine Sperrzeit (Befund G1).
+      if (!ctx.tsOk) return sendeJson(req, res, 200, { angemeldet: false, quelle: identitaet.quelle, tailscale: 'nicht_freigegeben', eingerichtet: false, sitzung_grund: null, darf_registrieren: false, gesperrt_s: 0 });
       return sendeJson(req, res, 200, {
         name: config.anzeige_name, angemeldet: Boolean(s) && ctx.tsOk, quelle: identitaet.quelle,
         // „tailscale“ heißt aus Verträglichkeit mit der Oberfläche so; es ist der Stand der Identitätsprüfung, gleich welcher Quelle.
