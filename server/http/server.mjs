@@ -40,7 +40,7 @@ export function erstelleApp(config, opts = {}) {
   const index = erstelleIndex({ config, pfade, text, zustand, log, abruf: opts.abruf, uhr });
   const sitzungen = erstelleSitzungen({ zustand, uhr });
   const passkeys = erstellePasskeys({ config, zustand, uhr });
-  const gedaechtnis = erstelleGedaechtnis({ config, text, log, abruf: opts.abruf, projekte: () => ((index.aktuell() || {}).register || { projekte: [] }).projekte.map((p) => p.slug) });
+  const gedaechtnis = erstelleGedaechtnis({ config, text, log, abruf: opts.abruf, uhr, projekte: () => ((index.aktuell() || {}).register || { projekte: [] }).projekte.map((p) => p.slug) });
   const statisch = ladeStatisch(config.web || path.join(REPO, 'web', 'dist'));
   const cookieName = `__Host-aos-${config.mandant}`;
   const basis = grundKopfzeilen(config);

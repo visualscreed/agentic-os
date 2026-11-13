@@ -397,8 +397,18 @@ test('Gedächtnis-Suche: enger Aufruf, Sperrliste verwirft Treffer, Text-Filter,
   assert.equal((await a.hole('/api/suche/gedaechtnis', { als, methode: 'POST', json: { q: 'ab' } })).status, 400);
   assert.equal((await a.hole('/api/suche/gedaechtnis', { als, methode: 'POST', json: { q: 'kalender' }, kopf: { origin: 'https://boese.example' } })).status, 403);
   hs.ausfall(true);
-  try { const aus = await a.hole('/api/suche/gedaechtnis', { als, methode: 'POST', json: { q: 'etwas anderes' } }); assert.ok([502, 504].includes(aus.status)); assert.ok(['ausfall', 'zeitlimit'].includes(aus.json.fehler)); }
-  finally { hs.ausfall(false); }
+  try {
+    const aus = await a.hole('/api/suche/gedaechtnis', { als, methode: 'POST', json: { q: 'etwas anderes' } });
+    assert.ok([502, 504].includes(aus.status)); assert.ok(['ausfall', 'zeitlimit'].includes(aus.json.fehler));
+    // zweiter Fehler in Folge: der Aufruf pausiert 5 Minuten, damit sich im Gedächtnis-Dienst nichts staut
+    await a.hole('/api/suche/gedaechtnis', { als, methode: 'POST', json: { q: 'noch etwas anderes' } });
+    const m = hs.anfragen.length;
+    const pause = await a.hole('/api/suche/gedaechtnis', { als, methode: 'POST', json: { q: 'drittes suchwort' } });
+    assert.equal(pause.status, 503); assert.equal(pause.json.fehler, 'pausiert');
+    assert.equal(hs.anfragen.length, m, 'während der Pause geht nichts hinaus');
+  } finally { hs.ausfall(false); }
+  jetzt += 5 * 60 * 1000 + 1000;
+  assert.equal((await a.hole('/api/suche/gedaechtnis', { als, methode: 'POST', json: { q: 'drittes suchwort' } })).status, 200, 'nach der Pause wieder erreichbar');
   let letzter;
   for (let i = 0; i < 32; i++) letzter = await a.hole('/api/suche/gedaechtnis', { als, methode: 'POST', json: { q: 'kalender entscheidung xyz' } });
   assert.equal(letzter.status, 429, 'höchstens 30 je Minute');

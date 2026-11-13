@@ -4,13 +4,18 @@
 //   2. Treffer mit Tags oder Wörtern der Sperrliste werden verworfen (zusätzlich Tag-Filter am Recall selbst);
 //   3. Text-Filter auf Titel und Auszug, Auszug höchstens 240 Zeichen, keine Rohdokumente;
 //   4. die Suchanfrage wird nicht protokolliert (nur Zähler und Dauer);
-//   5. Antworten werden 60 s zwischengespeichert.
+//   5. Antworten werden 60 s zwischengespeichert;
+//   6. antwortet Hindsight zweimal in Folge nicht rechtzeitig, pausiert der Aufruf 5 Minuten (Schutz des Gedächtnis-Dienstes:
+//      ein abgebrochener Recall läuft dort weiter, viele davon würden ihn ausbremsen).
 import crypto from 'node:crypto';
 
 export class GedaechtnisFehler extends Error { constructor(code, status) { super(code); this.code = code; this.status = status; } }
 
-export function erstelleGedaechtnis({ config, text, log, abruf = fetch, projekte = () => [] }) {
+const PAUSE_MS = 5 * 60 * 1000;
+
+export function erstelleGedaechtnis({ config, text, log, abruf = fetch, projekte = () => [], uhr = () => Date.now() }) {
   const cache = new Map();
+  let fehlerInFolge = 0; let pauseBis = 0;
   const g = config.gedaechtnis;
   const worte = [...new Set([...g.sperrworte, ...config.sperrworte])];
   const gesperrt = (s) => { const t = String(s || '').toLowerCase(); return worte.some((w) => t.includes(w)); };
@@ -24,7 +29,8 @@ export function erstelleGedaechtnis({ config, text, log, abruf = fetch, projekte
     if (gesperrt(frage)) { log.info('gedaechtnis_abruf', { bank: config.hindsight.bank, status: 'gesperrte_anfrage', ms: 0, treffer: 0, verworfen: 0 }); return { quelle: 'hindsight', dauer_ms: 0, treffer: [] }; }
     const k = crypto.createHash('sha256').update(frage.toLowerCase() + '\0' + n).digest('hex');
     const alt = cache.get(k);
-    if (alt && alt.bis > Date.now()) return { ...alt.wert, dauer_ms: 0 };
+    if (alt && alt.bis > uhr()) return { ...alt.wert, dauer_ms: 0 };
+    if (pauseBis > uhr()) throw new GedaechtnisFehler('pausiert', 503);
     const koerper = { query: frage, budget: 'low', max_tokens: 1500, trace: false, include: { entities: null } };
     if (g.sperr_tags.length) koerper.tag_groups = [{ not: { tags: g.sperr_tags, match: 'any_strict' } }];
     let status = 0; let roh;
@@ -38,9 +44,11 @@ export function erstelleGedaechtnis({ config, text, log, abruf = fetch, projekte
       roh = await antwort.json();
     } catch (err) {
       const zeit = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
-      log.warn('gedaechtnis_abruf', { bank: config.hindsight.bank, status: zeit ? 'zeitlimit' : status || 'fehler', ms: Date.now() - t0 });
+      if (++fehlerInFolge >= 2) { pauseBis = uhr() + PAUSE_MS; fehlerInFolge = 0; }
+      log.warn('gedaechtnis_abruf', { bank: config.hindsight.bank, status: zeit ? 'zeitlimit' : status || 'fehler', ms: Date.now() - t0, pausiert: pauseBis > uhr() });
       throw err instanceof GedaechtnisFehler ? err : new GedaechtnisFehler(zeit ? 'zeitlimit' : 'ausfall', zeit ? 504 : 502);
     }
+    fehlerInFolge = 0;
     const slugs = projekte();
     const treffer = []; let verworfen = 0;
     for (const r of Array.isArray(roh.results) ? roh.results : []) {
@@ -62,7 +70,7 @@ export function erstelleGedaechtnis({ config, text, log, abruf = fetch, projekte
     }
     const wert = { quelle: 'hindsight', treffer };
     if (cache.size > 200) cache.clear();
-    cache.set(k, { bis: Date.now() + 60000, wert });
+    cache.set(k, { bis: uhr() + 60000, wert });
     const ms = Date.now() - t0;
     log.info('gedaechtnis_abruf', { bank: config.hindsight.bank, status, ms, treffer: treffer.length, verworfen });
     return { ...wert, dauer_ms: ms };
