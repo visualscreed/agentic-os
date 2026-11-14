@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import { REPO, aufraeumen, git, GEHEIM, MUSTER } from './hilfen.mjs';
 import { baueHeim, testConfig, starteApp, starteHindsight } from './fixture.mjs';
 
@@ -365,38 +366,217 @@ test('Farbkonfiguration D1i: Körperton (Index 2) je Rolle und je Mandant, Rück
   assert.match(ag, /new Color\(idt\.farbe\[2\]\)/); assert.ok(!/#[0-9a-f]{6}\b/i.test(ag.replace(/'#(000|fff)'/g, '')), 'keine festen Agentenfarben in den Körpern');
 });
 
-// ───────────────────────── Helle Fassung nur als Token-Schicht ─────────────────────────
+// ───────────────────────── Helle Fassung nur als Token-Schicht (Stand D1i) ─────────────────────────
 
-test('Hell ist vorbereitet, nicht verstreut: 3D-Werte in stimmung.ts, DOM-Werte in stimmung-hell.css, Umschaltung vorhanden', () => {
+const stil = (n) => lies(path.join(WEB, 'src/styles', n)).replace(/\/\*[\s\S]*?\*\//g, '');
+/** Zerlegt CSS in Regeln: { bedingungen: ['@media …', '@supports …'], selektor, werte: { eigenschaft: wert } }. Reicht für die Stildateien des Cockpits (keine Verschachtelung von Regeln). */
+function cssRegeln(css) {
+  const out = []; const bed = []; let i = 0; let kopf = '';
+  while (i < css.length) {
+    const z = css[i];
+    if (z === '{') {
+      const k = kopf.trim(); kopf = '';
+      if (k.startsWith('@media') || k.startsWith('@supports')) { bed.push(k.replace(/\s+/g, ' ')); i++; continue; }
+      let tiefe = 1, j = i + 1; while (j < css.length && tiefe) { if (css[j] === '{') tiefe++; else if (css[j] === '}') tiefe--; j++; }
+      const rumpf = css.slice(i + 1, j - 1); const werte = {};
+      if (!k.startsWith('@')) for (const d of rumpf.split(';')) { const t = d.indexOf(':'); if (t > 0) werte[d.slice(0, t).trim()] = d.slice(t + 1).trim().replace(/\s+/g, ' '); }
+      out.push({ bedingungen: [...bed], selektor: k.replace(/\s+/g, ' '), werte }); i = j; continue;
+    }
+    if (z === '}') { bed.pop(); kopf = ''; i++; continue; }
+    kopf += z; i++;
+  }
+  return out;
+}
+/** Selektorliste einer Regel, `:is(a, b)` aufgelöst, ohne den Vorsatz aus :root (nur für Listen der Form `:root… :is(…)` oder `a, b`) */
+function ziele(selektor) {
+  const teile = []; let tiefe = 0, akt = '';
+  for (const z of selektor) { if (z === '(') tiefe++; if (z === ')') tiefe--; if (z === ',' && !tiefe) { teile.push(akt); akt = ''; } else akt += z; }
+  teile.push(akt);
+  return teile.flatMap((t) => { const m = /^\s*(?::root)+ :is\((.*)\)\s*$/.exec(t); return m ? m[1].split(',') : [t.replace(/^\s*(?::root)+ /, '')]; }).map((t) => t.trim()).filter(Boolean);
+}
+const wurzeln = (selektor) => Math.max(...selektor.split(',').map((t) => (t.match(/:root/g) || []).length));
+
+test('Hell (D1i) steht nur in der Token-Schicht: 3D-Werte in stimmung.ts, DOM-Werte in stimmung-hell.css, Umschaltung vorhanden', () => {
   // 3D: beide Stimmungen haben dieselben Felder (nur Werte unterscheiden sich)
   const form = (v) => (Array.isArray(v) ? `[${v.length}]` : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, form(v[k])])) : typeof v);
   assert.deepEqual(form(STIMMUNG.hell), form(STIMMUNG.dunkel));
   assert.notDeepEqual(STIMMUNG.hell, STIMMUNG.dunkel);
-  // Freigegebene dunkle Werte (D1g) stehen unverändert da
-  assert.deepEqual(STIMMUNG.dunkel.himmel.top, [0.0022, 0.0038, 0.0095]); assert.deepEqual(STIMMUNG.dunkel.koerper.body.c, [0.038, 0.048, 0.070]);
-  assert.deepEqual([STIMMUNG.dunkel.licht.key, STIMMUNG.dunkel.licht.rim, STIMMUNG.dunkel.nach.bloomT, STIMMUNG.dunkel.koerper.body.ro], [0.03, 0.015, 1.7, 0.27]);
-  // Szene, Himmel und Körper tragen keine eigenen Farbwerte je Stimmung mehr
+  // Freigegebene dunkle Werte (D1g) stehen unverändert da: Himmel, Lichter, Nachbearbeitung, Mantel, Kern, Boden, Punkte
+  const D = STIMMUNG.dunkel, H = STIMMUNG.hell;
+  assert.deepEqual(D.himmel.top, [0.0022, 0.0038, 0.0095]); assert.deepEqual(D.koerper.body.c, [0.038, 0.048, 0.070]);
+  assert.deepEqual([D.licht.key, D.licht.rim, D.nach.bloomT, D.koerper.body.ro], [0.03, 0.015, 1.7, 0.27]);
+  assert.deepEqual([D.himmel.gradK, D.himmel.beamK, D.himmel.hoch.anteil, D.himmel.hoch.schleier, D.himmel.hoch.band], [0, 0, 0, 0, 0], 'Dunkel: kein Verlauf, keine Lichtbänder, kein Hochformat-Anteil');
+  assert.deepEqual([D.kern.c, D.kern.met, D.kern.innen.k, D.kern.rand.k, D.kern.hof.anteil, D.kern.hof.k, D.kern.hof.atem, D.kern.hof.groesse], [[0.012, 0.014, 0.024], 0.85, 0, 0, 0, 0.07, 0.03, 3.0], 'Dunkel: Kern bleibt die schwarze Perle aus D1g');
+  assert.deepEqual([D.sterne, D.funkel, D.boden, D.mantel], [1, { deckkraft: 1, groesse: 1 }, { schatten: [0.1, 0.12, 0.17], ton: 0, tonK: 0, lichtfleck: 0 }, { staerke: 0.95, potenz: 3.4, weiss: 0.5, faktor: 1.15 }]);
+  // D1i Dunkel: getöntes Nachtglas (Werte der Freigabe), unter der Neon-Grenze
+  assert.deepEqual([D.koerper.body.ton, D.koerper.body.innen, D.koerper.body.kante, D.koerper.body.met], [0.22, 0.22, 0.66, 0.60]);
+  assert.deepEqual([D.koerper.trim.ton, D.koerper.trim.innen, D.koerper.trim.kante, D.koerper.trim.met], [0.16, 0, 0.50, 1]);
+  for (const k of ['body', 'trim']) { assert.ok(D.koerper[k].ton < 0.30 && D.koerper[k].innen < 0.30, 'Neon-Grenze'); assert.deepEqual([H.koerper[k].innen, H.koerper[k].kante], [0, 0], 'Hell liest Innenleuchten und farbige Kante nie'); }
+  // D1h/D1i Hell: Tageslicht, Kern als Perle mit Innenlicht in HQ-Blau, Hochformat unten Perlmutt-Flieder
+  assert.deepEqual([H.himmel.warm, H.himmel.hoch.warm, H.himmel.hoch.schleier, H.himmel.hoch.band], [[0.97, 0.64, 0.46], [0.84, 0.84, 0.97], 0.55, 0.4]);
+  assert.deepEqual([H.kern.c, H.kern.innen, H.kern.rand, H.kern.hof], [[0.06, 0.14, 0.62], { c: [0.62, 0.76, 1.0], k: 1.0, sockel: 0.10, potenz: 1.8 }, { c: [0.90, 0.92, 1.0], k: 0.5, potenz: 3.5 }, { c: [0.22, 0.40, 1.0], anteil: 0.85, k: 0.9, atem: 0.06, groesse: 6.5 }]);
+  assert.deepEqual([H.koerper.body.ton, H.koerper.body.met, H.koerper.trim.ton, H.koerper.trim.tonWeiss, H.einlage.weiss], [0.70, 0, 0.95, 0.6, 0.74]);
+  // Szene, Himmel und Körper tragen keine eigenen Farbwerte je Stimmung
   const sz = lies(path.join(WEB, 'src/orbit/orbit3d/scene.ts')); const hi = lies(path.join(WEB, 'src/orbit/orbit3d/sky.ts')); const ag = lies(path.join(WEB, 'src/orbit/orbit3d/agenten.ts'));
   assert.match(sz, /const SD = STIMMUNG\.dunkel, SH = STIMMUNG\.hell;/);
   assert.match(hi, /SKY_HELL: SkyMood = STIMMUNG\.hell\.himmel/); assert.match(ag, /STIMMUNG\.hell\.koerper\[k\]/);
-  assert.ok(!/cH: \[\d|SKY_HELL: SkyMood = \{/.test(sz + hi + ag), 'helle Farbwerte stehen nicht mehr in Szene, Himmel oder Körpern');
-  // DOM: die Dateien des Orbits (v5 bis v7) enthalten keine hellen Werte; sie stehen in einem Block (plus Spiegel für „Wie das Gerät“)
-  const stil = (n) => lies(path.join(WEB, 'src/styles', n)).replace(/\/\*[\s\S]*?\*\//g, '');
-  for (const n of ['v5.css', 'v6.css', 'v7.css', 'orbit-einbau.css']) {
+  assert.ok(!/cH: \[\d|SKY_HELL: SkyMood = \{|const (MOOD|FAMH|FAMD) = \{\s*\w+: \[?[\d.]/.test(sz + hi + ag), 'Farb- und Stimmungswerte stehen nicht in Szene, Himmel oder Körpern');
+  assert.ok(!/__orbit|famd|famh/.test(ag + hi), 'kein Prüfzugang aus dem Entwurf in Körpern und Himmel');
+  // Das Standbild des dunklen Himmels ist das aus D1g (byte-gleich)
+  const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(path.join(WEB, 'src/assets', f))).digest('hex');
+  assert.equal(sha('himmel-dunkel.webp'), 'f32c5b3a1907c136678e68af7b7c3262983e2e138f756cab546d30d08888c205');
+  assert.ok(fs.statSync(path.join(WEB, 'src/assets/himmel-hell-hoch.webp')).size < 8 * 1024 && fs.statSync(path.join(WEB, 'src/assets/himmel-hell.webp')).size < 8 * 1024, 'helle Standbilder bleiben klein');
+  // DOM: die Dateien des Orbits (v5 bis v7, Glas, Einbau) enthalten keine hellen Werte
+  for (const n of ['v5.css', 'v6.css', 'v7.css', 'glas.css', 'orbit-einbau.css']) {
     for (const m of stil(n).matchAll(/[^{}]*data-theme='(?:hell|system)'[^{]*\{([^}]*)\}/g)) assert.ok(/^\s*(--idc: var\(--id-h\);|color: var\(--o3core-ink\);|text-shadow: none;)\s*$/.test(m[1]), `${n}: heller Wert außerhalb der Token-Schicht: ${m[0].trim().slice(0, 90)}`);
   }
+  assert.ok(!/data-theme|prefers-color-scheme/.test(stil('glas.css')), 'glas.css kennt keine Stimmung: nur Tokens');
+  // Teil 1 der Token-Schicht: ein Block mit Tokens, derselbe für „Wie das Gerät“
   const hell = stil('stimmung-hell.css');
   const bloecke = [...hell.matchAll(/:root\[data-theme='(hell|system)'\]\s*\{([^}]*)\}/g)];
   assert.deepEqual(bloecke.map((m) => m[1]), ['hell', 'system']);
   const werte = (t) => t.split(';').map((x) => x.trim()).filter(Boolean).sort();
   assert.deepEqual(werte(bloecke[1][2]), werte(bloecke[0][2]), '„Wie das Gerät“ nutzt dieselben Werte');
   assert.ok(werte(bloecke[0][2]).every((x) => x.startsWith('--')), 'nur Tokens, keine Regeln');
-  for (const t of ['--stage-bg', '--ink', '--glass', '--scrim', '--o3core-ink', '--fokus-schatten', '--panel-glanz', '--k-commit']) assert.ok(bloecke[0][2].includes(t + ':'), 'Token fehlt: ' + t);
-  assert.ok(!/[^-]color:|background:|box-shadow:/.test(hell.replace(/--[a-z0-9-]+:[^;]*;/g, '')), 'keine Regeln mit festen Werten');
+  for (const t of ['--stage-bg', '--stage-bg-hoch', '--ink', '--glass', '--scrim', '--o3core-ink', '--fokus-schatten', '--panel-glanz', '--k-commit', '--o3-dim', '--id-fuell', '--lg-fill', '--lg-solid', '--lg-scrim']) assert.ok(bloecke[0][2].includes(t + ':'), 'Token fehlt: ' + t);
+  assert.match(bloecke[0][2], /--stage-bg-hoch: url\('\.\.\/assets\/himmel-hell-hoch\.webp'\)/); assert.ok(!/#f6c8ae|#f7d6c2/.test(/--stage-bg-hoch:[^;]*/.exec(bloecke[0][2])[0]), 'Hochformat: kein Pfirsich im Rückfall-Verlauf');
+  // Teil 2: wenige Bausteine, deren helle Werte an der Farbe des einzelnen Agenten hängen. Nur Fläche und Schatten, nur diese Bausteine, nur unter der Hell-Bedingung
+  const bausteine = cssRegeln(hell).filter((r) => !/^:root\[data-theme='(hell|system)'\]$/.test(r.selektor));
+  assert.ok(bausteine.length >= 6 && bausteine.length <= 12, 'Bausteine: ' + bausteine.length);
+  for (const r of bausteine) {
+    assert.deepEqual(r.bedingungen, [], r.selektor);
+    for (const t of r.selektor.split(',')) assert.match(t.trim(), /^:root\[data-theme='hell'\] (\.orb__disc|\.orb-mini|\.stage--dringend \.core|\.core|\.core--ruhig|\.core__glow|\.amark)( \.amark)?(::before)?$/, 'Baustein außerhalb der Liste: ' + t);
+    assert.ok(Object.keys(r.werte).every((e) => e === 'background' || e === 'box-shadow'), r.selektor + ': nur Fläche und Schatten');
+  }
+  // Das Hochformat-Standbild wird nur dort benutzt, wo eine Stimmung eines nennt (Dunkel: keins, also der bisherige Grund)
+  const hoch = cssRegeln(stil('glas.css')).find((r) => r.selektor === '.buehne');
+  assert.deepEqual([hoch.bedingungen, hoch.werte], [['@media (max-aspect-ratio: 4/5)'], { background: 'var(--stage-bg-hoch, var(--stage-bg))' }]);
+  assert.ok(!/--stage-bg-hoch\s*:/.test(stil('glas.css') + stil('v7.css') + stil('tokens.css')), 'Dunkel nennt kein Hochformat-Bild');
   const index = lies(path.join(WEB, 'src/styles/index.css'));
-  assert.ok(index.indexOf("'./stimmung-hell.css'") > index.indexOf("'./v7.css'"), 'die Token-Schicht lädt nach v7');
+  assert.ok(index.indexOf("'./stimmung-hell.css'") > index.indexOf("'./glas.css'") && index.indexOf("'./glas.css'") > index.indexOf("'./v7.css'"), 'Glas lädt nach v7, die Token-Schicht danach');
+  assert.ok(index.indexOf("'./orbit-einbau.css'") > index.indexOf("'./stimmung-hell.css'"), 'Ergänzungen des Cockpits (Suchtreffer-Ring) laden zuletzt');
   // Umschaltung: data-theme am <html>, die Bühne bekommt die Stimmung über die Schnittstelle
   assert.match(lies(path.join(WEB, 'src/app/theme.ts')), /dataset\.theme = eff/);
+  assert.match(lies(path.join(WEB, 'src/app/theme.ts')), /eff === 'hell' \? '#E9E4EE' : '#05070C'/, 'Farbe der Browserleiste folgt dem hellen Grund (D1h)');
   assert.match(lies(path.join(WEB, 'src/orbit/orbit3d/Orbit3D.tsx')), /applyTokens\(readTokens\(stimmung\)\)/);
   assert.match(lies(path.join(WEB, 'src/orbit/OrbitSlot.tsx')), /stimmung \}/);
+});
+
+// ───────────────────────── Liquid Glass (D1i): Tokens, Unschärfe-Budget, Fallbacks ─────────────────────────
+
+const GLAS = cssRegeln(stil('glas.css'));
+const tokensAus = (rumpf) => Object.fromEntries(Object.entries(rumpf).filter(([k]) => k.startsWith('--lg-')));
+const LG_DUNKEL = tokensAus(GLAS.find((r) => r.selektor === ':root' && !r.bedingungen.length).werte);
+const LG_HELL = tokensAus(cssRegeln(stil('stimmung-hell.css')).find((r) => r.selektor === ":root[data-theme='hell']").werte);
+/** Alpha der Grundfarbe einer Füllung (letzte Schicht): rgba(…, a) → a, #rrggbb → 1 */
+const grundAlpha = (wert) => { const letzte = wert.split(/,\s*(?![^()]*\))/).at(-1).trim(); if (/^#[0-9a-f]{6}$/i.test(letzte)) return 1; const m = /^rgba\(\s*\d+,\s*\d+,\s*\d+,\s*([\d.]+)\s*\)$/.exec(letzte); assert.ok(m, 'Grundfarbe nicht lesbar: ' + letzte); return Number(m[1]); };
+const IST_FALLBACK = (r) => r.bedingungen.some((b) => /^@supports not|prefers-reduced-transparency/.test(b));
+
+test('Glas D1i: ein Satz Tokens je Stimmung, Füllungen dicht genug für Text, Regeln lesen nur Tokens', () => {
+  const namen = ['--lg-drop', '--lg-drop-s', '--lg-fill', '--lg-fill-hi', '--lg-fill-m', '--lg-fill-s', '--lg-fill-top', '--lg-filter', '--lg-filter-s', '--lg-line', '--lg-scrim', '--lg-sel', '--lg-solid', '--lg-spec', '--lg-spec-s'];
+  assert.deepEqual(Object.keys(LG_DUNKEL).sort(), namen); assert.deepEqual(Object.keys(LG_HELL).sort(), namen, 'Hell nennt dieselben Tokens');
+  for (const k of namen) assert.notEqual(LG_HELL[k], LG_DUNKEL[k], k + ': Hell hat einen eigenen Wert');
+  // Jedes benutzte Glas-Token ist erklärt
+  const benutzt = new Set([...stil('glas.css').matchAll(/var\((--lg-[a-z-]+)/g)].map((m) => m[1]));
+  for (const k of benutzt) assert.ok(namen.includes(k), 'unbekanntes Token ' + k);
+  for (const k of namen) assert.ok(benutzt.has(k), 'Token ohne Verwendung: ' + k);
+  // Lesbarkeit vor Optik (SPEC 5.6): keine Füllung unter .44; Textebenen dichter; über anderem Glas am dichtesten (.88); Handy-Kapseln ohne Unschärfe dicht (.80)
+  for (const [name, T] of [['dunkel', LG_DUNKEL], ['hell', LG_HELL]]) {
+    const a = Object.fromEntries(['--lg-fill', '--lg-fill-s', '--lg-fill-hi', '--lg-fill-m', '--lg-fill-top', '--lg-solid'].map((k) => [k, grundAlpha(T[k])]));
+    for (const [k, v] of Object.entries(a)) assert.ok(v >= 0.44, `${name} ${k}: Alpha ${v}`);
+    assert.ok(a['--lg-fill'] < a['--lg-fill-hi'] && a['--lg-fill-hi'] < a['--lg-fill-top'], name + ': Füllung < Textebene < über Glas');
+    assert.deepEqual([a['--lg-fill-top'], a['--lg-fill-m'], a['--lg-solid']], [0.88, 0.80, 1], name);
+    assert.match(T['--lg-filter'], /^blur\(26px\) saturate\([\d.]+\) brightness\([\d.]+\)$/); assert.match(T['--lg-filter-s'], /^blur\(14px\) /);
+    assert.equal((T['--lg-spec'].match(/inset/g) || []).length, 5, name + ': Lichtsichel, Haarlinie, Randleuchten, Innenlicht'); assert.ok(!/inset/.test(T['--lg-drop']));
+  }
+  // Regeln: keine festen Glasfarben neben den Tokens (Durchsicht, Füllung, Kante, Tiefe nur über var(--lg-…))
+  for (const r of GLAS.filter((x) => /^(:root){3,4} /.test(x.selektor))) {
+    for (const e of ['background', 'backdrop-filter', '-webkit-backdrop-filter', 'border-color']) if (r.werte[e] && r.werte[e] !== 'none') assert.match(r.werte[e], /^(var\(--(lg-[a-z-]+|line-strong|k)\)|color-mix\(in srgb, var\(--s-[a-z]+\) \d+%, transparent\))$/, `${r.selektor.slice(0, 60)} ${e}: ${r.werte[e]}`);
+  }
+  // Das Glas bringt keine Bewegung mit
+  assert.ok(!/animation|transition|@keyframes/.test(stil('glas.css')), 'keine neue Animation');
+  assert.ok(!/url\(|filter: url|feDisplacement/.test(stil('glas.css')), 'keine Bilder, kein SVG-Filter');
+});
+
+test('Glas D1i: Unschärfe nur auf wenigen Flächen; am Handy kleine Kapseln ohne backdrop-filter, dafür dichtere Füllung', () => {
+  const mit = GLAS.filter((r) => !IST_FALLBACK(r) && r.werte['backdrop-filter'] && r.werte['backdrop-filter'] !== 'none');
+  for (const r of mit) assert.equal(r.werte['-webkit-backdrop-filter'], r.werte['backdrop-filter'], r.selektor.slice(0, 60) + ': Safari-Schreibweise fehlt');
+  const gross = new Set(mit.filter((r) => r.werte['backdrop-filter'] === 'var(--lg-filter)').flatMap((r) => ziele(r.selektor)));
+  const klein = new Set(mit.filter((r) => r.werte['backdrop-filter'] === 'var(--lg-filter-s)').flatMap((r) => ziele(r.selektor)));
+  assert.deepEqual([...gross].sort(), ['.actionbar', '.auth__card', '.blatt', '.dock__next', '.dock__search', '.fokus', '.lay-next .hinweise .banner', '.nav', '.o3card', '.omini', '.pal__box', '.panel', '.sheet__panel', '.topbar__search']);
+  assert.deepEqual([...klein].sort(), ['.cue', '.dock__cmd', '.fokus__zu', '.hdl', '.kopf .sysbtn', '.mood', '.o3__btn', '.o3__hint', '.o3near__l', '.o3sat__lbl', '.o3tag__pill', '.toaster [data-sonner-toast]', '.topbar .sysbtn', '.zurueck']);
+  // Ebenen und Hinweise bekommen die Unschärfe erst am Desktop
+  for (const r of mit.filter((x) => /\.panel$|\.banner$/.test(x.selektor))) assert.deepEqual(r.bedingungen, ['@media (min-width: 900px)']);
+  // Handy / grober Zeiger: alles, was über der 3D-Szene schwebt und klein ist, verliert die Unschärfe
+  const handy = GLAS.filter((r) => r.bedingungen.length === 1 && r.bedingungen[0] === '@media (max-width: 899.98px), (pointer: coarse)');
+  assert.equal(handy.length, 1);
+  assert.deepEqual([handy[0].werte['backdrop-filter'], handy[0].werte['-webkit-backdrop-filter'], handy[0].werte.background], ['none', 'none', 'var(--lg-fill-m)']);
+  const ohne = ziele(handy[0].selektor);
+  assert.deepEqual([...ohne].sort(), ['.cue', '.dock__cmd', '.kopf .sysbtn', '.mood', '.o3__hint', '.o3near__l', '.o3sat__lbl', '.o3tag__pill', '.topbar .sysbtn', '.zurueck']);
+  for (const z of ohne) assert.ok(klein.has(z), z + ' ist eine kleine Kapsel');
+  // Die Handy-Regel muss die Gruppenregel schlagen: :is() übernimmt die Spezifität des stärksten Arguments (.kopf .sysbtn), deshalb ein :root mehr, und sie steht danach
+  const gruppe = mit.find((r) => r.werte['backdrop-filter'] === 'var(--lg-filter-s)' && r.selektor.includes('.o3tag__pill'));
+  assert.equal(wurzeln(handy[0].selektor), wurzeln(gruppe.selektor) + 1); assert.ok(GLAS.indexOf(handy[0]) > GLAS.indexOf(gruppe));
+  // Am Handy bleiben damit höchstens diese großen Flächen mit Unschärfe (gleichzeitig sichtbar: höchstens vier, im Browser gezählt: docs/belege/orbit-d1i)
+  const handyGross = [...gross, ...klein].filter((z) => !ohne.includes(z) && !['.panel', '.lay-next .hinweise .banner'].includes(z));
+  assert.deepEqual(handyGross.sort(), ['.actionbar', '.auth__card', '.blatt', '.dock__next', '.dock__search', '.fokus', '.fokus__zu', '.hdl', '.nav', '.o3__btn', '.o3card', '.omini', '.pal__box', '.sheet__panel', '.toaster [data-sonner-toast]', '.topbar__search']);
+  // Kein backdrop-filter auf Pseudoelementen (sähen nur den Inhalt des Glaskörpers)
+  for (const r of mit) assert.ok(!/::(before|after)/.test(r.selektor), r.selektor);
+});
+
+test('Glas-Fallbacks D1i: ohne backdrop-filter und bei reduzierter Transparenz (auch mehr Kontrast, Datensparen) wird jede Glasfläche sattes, getöntes Glas', () => {
+  // Alle Flächen, die irgendwo Durchsicht bekommen (jede Regel außerhalb der Fallbacks mit backdrop-filter ≠ none)
+  const mit = GLAS.filter((r) => !IST_FALLBACK(r) && r.werte['backdrop-filter'] && r.werte['backdrop-filter'] !== 'none');
+  const durchsichtig = [...new Set(mit.flatMap((r) => ziele(r.selektor)))].sort();
+  assert.equal(durchsichtig.length, 28);
+  // Die satte Füllung ist in beiden Stimmungen deckend (Grundfarbe ohne Alpha) und getönt, mit derselben Lichtfläche darüber
+  for (const [name, T, grund] of [['dunkel', LG_DUNKEL, '#0e1522'], ['hell', LG_HELL, '#f3eefa']]) {
+    assert.match(T['--lg-solid'], /^linear-gradient\(158deg, .*\), #[0-9a-f]{6}$/, name); assert.ok(T['--lg-solid'].endsWith(grund), name + ': Grundton'); assert.equal(grundAlpha(T['--lg-solid']), 1);
+  }
+  // 1) Browser ohne backdrop-filter (beide Schreibweisen geprüft): satte Füllung
+  const ohneBf = GLAS.filter((r) => r.bedingungen.length === 1 && r.bedingungen[0].startsWith('@supports'));
+  assert.ok(ohneBf.length >= 1);
+  for (const r of ohneBf) { assert.equal(r.bedingungen[0], '@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px)))'); assert.deepEqual(r.werte, { background: 'var(--lg-solid)' }, r.selektor.slice(0, 50)); }
+  assert.deepEqual([...new Set(ohneBf.flatMap((r) => ziele(r.selektor)))].sort(), durchsichtig, 'ohne backdrop-filter: jede Fläche mit Durchsicht steht in der Regel');
+  // 2) Einstellungen des Geräts: Transparenz reduzieren, mehr Kontrast, Datensparen: keine Durchsicht, satte Füllung
+  const reduziert = GLAS.filter((r) => r.bedingungen.length === 1 && r.bedingungen[0].startsWith('@media') && /prefers-reduced-transparency/.test(r.bedingungen[0]));
+  assert.ok(reduziert.length >= 1);
+  for (const r of reduziert) {
+    assert.equal(r.bedingungen[0], '@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (prefers-reduced-data: reduce)');
+    assert.deepEqual(r.werte, { '-webkit-backdrop-filter': 'none', 'backdrop-filter': 'none', background: 'var(--lg-solid)' }, r.selektor.slice(0, 50));
+  }
+  assert.deepEqual([...new Set(reduziert.flatMap((r) => ziele(r.selektor)))].sort(), durchsichtig, 'reduzierte Transparenz: jede Fläche mit Durchsicht steht in der Regel');
+  // Die Fallbacks gewinnen sicher: sie stehen nach allen Glasregeln und tragen mindestens so viele :root wie die stärkste Regel (Handy-Regel: vier)
+  const staerkste = Math.max(...GLAS.filter((r) => !IST_FALLBACK(r) && (r.werte.background || r.werte['backdrop-filter'])).map((r) => wurzeln(r.selektor)));
+  assert.equal(staerkste, 4);
+  const letzteGlasregel = Math.max(...GLAS.map((r, i) => (!IST_FALLBACK(r) && /^(:root){3,4} /.test(r.selektor) && (r.werte.background || r.werte['backdrop-filter']) ? i : -1)));
+  for (const r of [...ohneBf, ...reduziert]) {
+    assert.ok(GLAS.indexOf(r) > letzteGlasregel, 'Fallback steht nach den Glasregeln');
+    if (r.selektor.includes(':is(')) assert.equal(wurzeln(r.selektor), staerkste, 'Fallback so stark wie die Handy-Regel');
+  }
+  // Das Glas bleibt Glas: die Fallbacks nehmen nur Durchsicht und Füllung, nie Kante, Lichtsichel oder Tiefe
+  for (const r of [...ohneBf, ...reduziert]) assert.ok(!('box-shadow' in r.werte) && !('border-color' in r.werte) && !('border' in r.werte));
+  // Bewegung reduziert: das Glas hat keine Bewegung, also nichts abzuschalten (die Regel dafür bleibt in overlays.css)
+  assert.ok(!/prefers-reduced-motion/.test(stil('glas.css')));
+});
+
+test('Gebaute Fassung D1i: Glas-Fallbacks und Tokens beider Stimmungen überleben die Verkleinerung; Hochformat-Himmel als eigene Datei', { skip: ohneBau }, () => {
+  const namen = fs.readdirSync(path.join(DIST, 'assets'));
+  const css = lies(path.join(DIST, 'assets', namen.find((n) => n.endsWith('.css'))));
+  assert.ok(css.includes('@supports not ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px)))'), 'Regel für Browser ohne backdrop-filter');
+  const m = /@media \(prefers-reduced-transparency:reduce\),\(prefers-contrast:more\),\(prefers-reduced-data:reduce\)\{([^}]*)\{([^}]*)\}/.exec(css);
+  assert.ok(m, 'Regel für reduzierte Transparenz');
+  assert.match(m[1], /^:root:root:root:root :is\(/); for (const z of ['.nav', '.pal__box', '.sheet__panel', '.fokus', '.blatt', '.o3tag__pill', '.hdl', '.mood']) assert.ok(m[1].includes(z), z);
+  assert.match(m[2], /backdrop-filter:none/); assert.match(m[2], /-webkit-backdrop-filter:none/); assert.match(m[2], /background:var\(--lg-solid\)/);
+  assert.ok((css.match(/-webkit-backdrop-filter:var\(--lg-filter\)/g) || []).length >= 2 && (css.match(/[^-]backdrop-filter:var\(--lg-filter\)/g) || []).length >= 2, 'beide Schreibweisen bleiben erhalten');
+  assert.equal((css.match(/--lg-solid:/g) || []).length, 3, 'satte Füllung: dunkel, hell, „Wie das Gerät“');
+  assert.match(css, /--lg-solid:[^;}]*#0e1522/); assert.match(css, /--lg-solid:[^;}]*#f3eefa/);
+  // Himmel: drei Dateien, keine im CSS eingebettet; das Hochformat-Bild hängt nur an der Regel für Hochformat
+  for (const n of ['himmel-dunkel', 'himmel-hell', 'himmel-hell-hoch']) assert.equal(namen.filter((x) => new RegExp(`^${n}-[A-Za-z0-9_-]{8}\\.webp$`).test(x)).length, 1, n);
+  assert.match(css, /@media \(max-aspect-ratio:4\/5\)\{\.buehne\{background:var\(--stage-bg-hoch,var\(--stage-bg\)\)\}\}/);
+  // 2D-Scheiben und Körperton: die Variable kommt vom Element, im CSS steht keine Agentenfarbe
+  assert.match(css, /\.orb__disc,\.orb-mini\{background:radial-gradient\([^}]*var\(--id-k/);
+  for (const f of ['#e03bc3', '#2f6bff', '#08a984', '#f5b320', '#2c3c6e']) assert.ok(!css.toLowerCase().includes(f), 'Agentenfarbe im CSS: ' + f);
+  const haupt = lies(path.join(DIST, 'assets', namen.find((n) => /^index-.*\.js$/.test(n))));
+  for (const f of ['#e03bc3', '#2f6bff', '#08a984', '#f5b320', '#2c3c6e']) assert.ok(haupt.includes(f), 'Körperton aus identitaeten.json im Paket: ' + f);
 });

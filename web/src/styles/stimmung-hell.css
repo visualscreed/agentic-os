@@ -1,35 +1,107 @@
-/* stimmung-hell.css – Token-Schicht der hellen Fassung für alles, was mit dem Orbit dazukam (D1e bis D1g).
-   PLATZHALTER: Die Werte stammen aus D1g („Porzellan“). Die helle Fassung wird überarbeitet; für die neue Fassung werden
-   nur die Werte in diesem Block getauscht (und im Gegenstück der 3D-Szene: src/orbit/orbit3d/stimmung.ts, Abschnitt HELL,
-   sowie die hellen Agentenfarben in src/config/identitaeten.json). Regeln und Bausteine bleiben, wie sie sind.
-   Die Umschaltung selbst ist da: data-theme am <html> (app/theme.ts), Schalter in der Kopfzeile und unter „System“.
-   Ältere helle Tokens des Fundaments stehen weiter in tokens.css und v4.css; was hier steht, gilt (lädt später). */
+/* stimmung-hell.css – Token-Schicht der hellen Fassung für alles, was mit dem Orbit dazukam (D1e bis D1i).
+   Stand: D1i (freigegeben): D1h „Tageslicht“ (Morgendämmerung, Flieder-Perlmutt, farbiges Glas) mit dem Feinschliff aus D1i (Liquid Glass, Kern als Perle
+   mit Innenlicht, Hochformat ohne Pfirsich, 2D-Scheiben in Agentenfarbe). Helle Werte stehen nur hier; das Gegenstück der 3D-Szene ist
+   src/orbit/orbit3d/stimmung.ts (Abschnitt HELL), die Farben der Agenten kommen aus src/config/identitaeten.json bzw. der Konfiguration des Mandanten.
+   Teil 1: Tokens (ein Block, plus derselbe Block für „Wie das Gerät“). Teil 2: wenige Bausteine, deren helle Werte an der Farbe des einzelnen Agenten hängen.
+   Die Umschaltung: data-theme am <html> (app/theme.ts), Schalter in der Kopfzeile und unter „System“.
+   Ältere helle Tokens des Fundaments stehen weiter in tokens.css und v4.css; was hier steht, gilt (höhere bzw. gleiche Spezifität, lädt später). */
+
+/* ===== Teil 1: Tokens ===== */
 :root[data-theme='hell'] {
-  --stage-bg: url('../assets/himmel-hell.webp') center / cover no-repeat, radial-gradient(90% 70% at 30% 20%, #efeeea 0%, #e2e0db 100%);
-  --bg: #e6e5e1; --panel-solid: #f6f5f2; --glass: rgba(246, 245, 242, .82); --sheet: #f1f0ec; --pill: rgba(246, 245, 242, .74);
-  --panel: rgba(255, 255, 255, .55); --panel-2: rgba(255, 255, 255, .9);
-  --ink: #17161a; --ink-2: #38363c; --ink-3: #55535a; --line: rgba(24, 22, 28, .10); --line-strong: #6b6870;
+  /* Grund: Morgendämmerung statt Porzellan (2D-Rückfall und Zeit vor dem Laden der 3D-Szene; die 3D-Szene zeichnet denselben Himmel selbst).
+     Hochformat (Handy, D1i): eigenes Standbild, unten Perlmutt-Flieder statt Pfirsich; darunter ein Verlauf ohne Pfirsich */
+  --stage-bg: url('../assets/himmel-hell.webp') center / cover no-repeat, radial-gradient(70% 60% at 14% 8%, #b9cdee 0%, transparent 70%), radial-gradient(70% 60% at 92% 96%, #f6c8ae 0%, transparent 70%), linear-gradient(135deg, #cfdcf2 0%, #ece6ee 50%, #f7d6c2 100%);
+  --stage-bg-hoch: url('../assets/himmel-hell-hoch.webp') center / cover no-repeat, radial-gradient(70% 50% at 14% 6%, #b9cdee 0%, transparent 70%), linear-gradient(180deg, #cfdcf2 0%, #ece6f2 55%, #e4e2f6 100%);
+  /* Flächen: leicht getönt (Flieder-Perlmutt) statt reinem Weiß */
+  --bg: #e9e4ee; --panel-solid: #f5f1f8; --glass: rgba(246, 241, 250, .66); --sheet: #f3eff7; --pill: rgba(247, 243, 251, .60);
+  --panel: rgba(255, 255, 255, .46); --panel-2: rgba(255, 255, 255, .78); --edge: rgba(255, 255, 255, .92);
+  --ink: #17161a; --ink-2: #38363c; --ink-3: #55535a; --line: rgba(60, 40, 110, .11); --line-strong: #6b6870;
   --k-entwurf: #3b3a40; --k-pdf: #3b3a40; --k-bild: #3b3a40; --k-bericht: #3b3a40; --k-commit: #3b3a40; --k-skill: #3b3a40;
   --k-entwurf-ink: #3b3a40; --k-pdf-ink: #3b3a40; --k-bild-ink: #3b3a40; --k-bericht-ink: #3b3a40; --k-commit-ink: #3b3a40; --k-skill-ink: #3b3a40;
-  --scrim: rgba(236, 235, 231, .72); --glas-rand: rgba(24, 22, 28, .08);
+  --scrim: rgba(238, 232, 246, .72); --glas-rand: rgba(70, 50, 130, .13); --shadow: 0 14px 30px -16px rgba(50, 30, 110, .30);
   --panel-glanz: linear-gradient(135deg, rgba(255, 255, 255, .8), transparent 40%);
   --o3core-ink: #17161a;
-  --fokus-schatten: inset 0 1px 0 #fff, 0 30px 70px -30px rgba(40, 36, 30, .35);
-  --fokus-schatten-blatt: inset 0 1px 0 #fff, 0 30px 70px -30px rgba(40, 36, 30, .35);
+  --fokus-schatten: inset 0 1px 0 #fff, 0 30px 70px -30px rgba(50, 30, 110, .38);
+  --fokus-schatten-blatt: inset 0 1px 0 #fff, 0 30px 70px -30px rgba(50, 30, 110, .38);
+  /* Rollen-Marke: Anteil des Körpertons in der Füllung. Fokus: Deckkraft der Etiketten gedimmter Nachbarn (0,5 ergab ≈ 3 : 1) */
+  --id-fuell: .22; --o3-dim: .76;
+  /* Liquid Glass (D1i): Perlmutt-Flüssigglas, Flieder-Kante, violett getönte Tiefe. Dunkle Werte und Regeln: glas.css */
+  --lg-fill: linear-gradient(158deg, rgba(255, 255, 255, .62) 0%, rgba(255, 255, 255, .16) 40%, rgba(255, 255, 255, 0) 72%), radial-gradient(120% 90% at 100% 100%, rgba(150, 130, 240, .12), rgba(150, 130, 240, 0) 62%), rgba(244, 239, 252, .46);
+  --lg-fill-hi: linear-gradient(158deg, rgba(255, 255, 255, .55) 0%, rgba(255, 255, 255, .12) 42%, rgba(255, 255, 255, 0) 74%), radial-gradient(120% 90% at 100% 100%, rgba(150, 130, 240, .10), rgba(150, 130, 240, 0) 62%), rgba(246, 242, 252, .74);
+  --lg-fill-s: linear-gradient(158deg, rgba(255, 255, 255, .62) 0%, rgba(255, 255, 255, .14) 55%, rgba(255, 255, 255, 0) 100%), rgba(245, 240, 252, .56);
+  --lg-fill-m: linear-gradient(158deg, rgba(255, 255, 255, .62) 0%, rgba(255, 255, 255, .14) 55%, rgba(255, 255, 255, 0) 100%), rgba(246, 242, 252, .80);
+  --lg-fill-top: linear-gradient(158deg, rgba(255, 255, 255, .55) 0%, rgba(255, 255, 255, .12) 42%, rgba(255, 255, 255, 0) 74%), radial-gradient(120% 90% at 100% 100%, rgba(150, 130, 240, .10), rgba(150, 130, 240, 0) 62%), rgba(247, 243, 252, .88);
+  --lg-solid: linear-gradient(158deg, rgba(255, 255, 255, .6) 0%, rgba(255, 255, 255, .1) 50%, rgba(255, 255, 255, 0) 100%), #f3eefa;
+  --lg-filter: blur(26px) saturate(1.8) brightness(1.04);
+  --lg-filter-s: blur(14px) saturate(1.7) brightness(1.04);
+  --lg-line: rgba(80, 60, 150, .17);
+  --lg-spec: inset 1.5px 1.5px 0 -.5px rgba(255, 255, 255, .96), inset -1.5px -1.5px 0 -.5px rgba(255, 255, 255, .62), inset 0 0 0 1px rgba(255, 255, 255, .30), inset 0 0 22px -6px rgba(255, 255, 255, .62), inset 0 -14px 26px -18px rgba(110, 90, 230, .34);
+  --lg-spec-s: inset 1px 1px 0 -.5px rgba(255, 255, 255, .96), inset -1px -1px 0 -.5px rgba(255, 255, 255, .60), inset 0 0 0 1px rgba(255, 255, 255, .28), inset 0 0 12px -5px rgba(255, 255, 255, .60), inset 0 -8px 14px -10px rgba(110, 90, 230, .30);
+  --lg-drop: 0 22px 50px -24px rgba(50, 30, 110, .38), 0 2px 8px -2px rgba(50, 30, 110, .12);
+  --lg-drop-s: 0 10px 24px -12px rgba(50, 30, 110, .34);
+  --lg-sel: linear-gradient(158deg, rgba(255, 255, 255, .95), rgba(255, 255, 255, .55)), rgba(255, 255, 255, .4);
+  --lg-scrim: rgba(46, 30, 96, .18);
 }
-/* Ohne JavaScript und vor dem ersten Skript folgt „Wie das Gerät“ der Vorgabe des Geräts: dieselben Werte wie oben. */
+/* Ohne JavaScript und vor dem ersten Skript folgt „Wie das Gerät“ der Vorgabe des Geräts: dieselben Werte wie oben (Test: beide Blöcke gleich). */
 @media (prefers-color-scheme: light) {
   :root[data-theme='system'] {
-    --stage-bg: url('../assets/himmel-hell.webp') center / cover no-repeat, radial-gradient(90% 70% at 30% 20%, #efeeea 0%, #e2e0db 100%);
-    --bg: #e6e5e1; --panel-solid: #f6f5f2; --glass: rgba(246, 245, 242, .82); --sheet: #f1f0ec; --pill: rgba(246, 245, 242, .74);
-    --panel: rgba(255, 255, 255, .55); --panel-2: rgba(255, 255, 255, .9);
-    --ink: #17161a; --ink-2: #38363c; --ink-3: #55535a; --line: rgba(24, 22, 28, .10); --line-strong: #6b6870;
+    /* Grund: Morgendämmerung statt Porzellan (2D-Rückfall und Zeit vor dem Laden der 3D-Szene; die 3D-Szene zeichnet denselben Himmel selbst).
+       Hochformat (Handy, D1i): eigenes Standbild, unten Perlmutt-Flieder statt Pfirsich; darunter ein Verlauf ohne Pfirsich */
+    --stage-bg: url('../assets/himmel-hell.webp') center / cover no-repeat, radial-gradient(70% 60% at 14% 8%, #b9cdee 0%, transparent 70%), radial-gradient(70% 60% at 92% 96%, #f6c8ae 0%, transparent 70%), linear-gradient(135deg, #cfdcf2 0%, #ece6ee 50%, #f7d6c2 100%);
+    --stage-bg-hoch: url('../assets/himmel-hell-hoch.webp') center / cover no-repeat, radial-gradient(70% 50% at 14% 6%, #b9cdee 0%, transparent 70%), linear-gradient(180deg, #cfdcf2 0%, #ece6f2 55%, #e4e2f6 100%);
+    /* Flächen: leicht getönt (Flieder-Perlmutt) statt reinem Weiß */
+    --bg: #e9e4ee; --panel-solid: #f5f1f8; --glass: rgba(246, 241, 250, .66); --sheet: #f3eff7; --pill: rgba(247, 243, 251, .60);
+    --panel: rgba(255, 255, 255, .46); --panel-2: rgba(255, 255, 255, .78); --edge: rgba(255, 255, 255, .92);
+    --ink: #17161a; --ink-2: #38363c; --ink-3: #55535a; --line: rgba(60, 40, 110, .11); --line-strong: #6b6870;
     --k-entwurf: #3b3a40; --k-pdf: #3b3a40; --k-bild: #3b3a40; --k-bericht: #3b3a40; --k-commit: #3b3a40; --k-skill: #3b3a40;
     --k-entwurf-ink: #3b3a40; --k-pdf-ink: #3b3a40; --k-bild-ink: #3b3a40; --k-bericht-ink: #3b3a40; --k-commit-ink: #3b3a40; --k-skill-ink: #3b3a40;
-    --scrim: rgba(236, 235, 231, .72); --glas-rand: rgba(24, 22, 28, .08);
+    --scrim: rgba(238, 232, 246, .72); --glas-rand: rgba(70, 50, 130, .13); --shadow: 0 14px 30px -16px rgba(50, 30, 110, .30);
     --panel-glanz: linear-gradient(135deg, rgba(255, 255, 255, .8), transparent 40%);
     --o3core-ink: #17161a;
-    --fokus-schatten: inset 0 1px 0 #fff, 0 30px 70px -30px rgba(40, 36, 30, .35);
-    --fokus-schatten-blatt: inset 0 1px 0 #fff, 0 30px 70px -30px rgba(40, 36, 30, .35);
+    --fokus-schatten: inset 0 1px 0 #fff, 0 30px 70px -30px rgba(50, 30, 110, .38);
+    --fokus-schatten-blatt: inset 0 1px 0 #fff, 0 30px 70px -30px rgba(50, 30, 110, .38);
+    /* Rollen-Marke: Anteil des Körpertons in der Füllung. Fokus: Deckkraft der Etiketten gedimmter Nachbarn (0,5 ergab ≈ 3 : 1) */
+    --id-fuell: .22; --o3-dim: .76;
+    /* Liquid Glass (D1i): Perlmutt-Flüssigglas, Flieder-Kante, violett getönte Tiefe. Dunkle Werte und Regeln: glas.css */
+    --lg-fill: linear-gradient(158deg, rgba(255, 255, 255, .62) 0%, rgba(255, 255, 255, .16) 40%, rgba(255, 255, 255, 0) 72%), radial-gradient(120% 90% at 100% 100%, rgba(150, 130, 240, .12), rgba(150, 130, 240, 0) 62%), rgba(244, 239, 252, .46);
+    --lg-fill-hi: linear-gradient(158deg, rgba(255, 255, 255, .55) 0%, rgba(255, 255, 255, .12) 42%, rgba(255, 255, 255, 0) 74%), radial-gradient(120% 90% at 100% 100%, rgba(150, 130, 240, .10), rgba(150, 130, 240, 0) 62%), rgba(246, 242, 252, .74);
+    --lg-fill-s: linear-gradient(158deg, rgba(255, 255, 255, .62) 0%, rgba(255, 255, 255, .14) 55%, rgba(255, 255, 255, 0) 100%), rgba(245, 240, 252, .56);
+    --lg-fill-m: linear-gradient(158deg, rgba(255, 255, 255, .62) 0%, rgba(255, 255, 255, .14) 55%, rgba(255, 255, 255, 0) 100%), rgba(246, 242, 252, .80);
+    --lg-fill-top: linear-gradient(158deg, rgba(255, 255, 255, .55) 0%, rgba(255, 255, 255, .12) 42%, rgba(255, 255, 255, 0) 74%), radial-gradient(120% 90% at 100% 100%, rgba(150, 130, 240, .10), rgba(150, 130, 240, 0) 62%), rgba(247, 243, 252, .88);
+    --lg-solid: linear-gradient(158deg, rgba(255, 255, 255, .6) 0%, rgba(255, 255, 255, .1) 50%, rgba(255, 255, 255, 0) 100%), #f3eefa;
+    --lg-filter: blur(26px) saturate(1.8) brightness(1.04);
+    --lg-filter-s: blur(14px) saturate(1.7) brightness(1.04);
+    --lg-line: rgba(80, 60, 150, .17);
+    --lg-spec: inset 1.5px 1.5px 0 -.5px rgba(255, 255, 255, .96), inset -1.5px -1.5px 0 -.5px rgba(255, 255, 255, .62), inset 0 0 0 1px rgba(255, 255, 255, .30), inset 0 0 22px -6px rgba(255, 255, 255, .62), inset 0 -14px 26px -18px rgba(110, 90, 230, .34);
+    --lg-spec-s: inset 1px 1px 0 -.5px rgba(255, 255, 255, .96), inset -1px -1px 0 -.5px rgba(255, 255, 255, .60), inset 0 0 0 1px rgba(255, 255, 255, .28), inset 0 0 12px -5px rgba(255, 255, 255, .60), inset 0 -8px 14px -10px rgba(110, 90, 230, .30);
+    --lg-drop: 0 22px 50px -24px rgba(50, 30, 110, .38), 0 2px 8px -2px rgba(50, 30, 110, .12);
+    --lg-drop-s: 0 10px 24px -12px rgba(50, 30, 110, .34);
+    --lg-sel: linear-gradient(158deg, rgba(255, 255, 255, .95), rgba(255, 255, 255, .55)), rgba(255, 255, 255, .4);
+    --lg-scrim: rgba(46, 30, 96, .18);
   }
 }
+
+/* ===== Teil 2: Bausteine ===== */
+/* Diese Werte lassen sich nicht als Token am :root ausdrücken: sie rechnen mit der Farbe des einzelnen Agenten (--id-k, --idc am Element) oder ersetzen
+   den Aufbau einer Fläche. Ein Spiegel für „Wie das Gerät“ ist hier nicht nötig: sobald die Oberfläche etwas zeichnet, hat das erste Skript data-theme
+   auf hell oder dunkel gesetzt (main.tsx). */
+
+/* Rollen-Marken (Kapsel, Team-Leiste, Mini-Karte): Rand und Füllung im satten Körperton des Farbglases, Glyphe bleibt im dunklen Ton (AA) */
+:root[data-theme='hell'] .amark { background: color-mix(in srgb, var(--id-k, var(--idc)) 78%, transparent); }
+:root[data-theme='hell'] .amark::before { background: color-mix(in srgb, var(--id-k, var(--idc)) calc(var(--id-fuell) * 100%), var(--panel-solid)); }
+
+/* 2D-Rückfall: lackiertes Farbglas (Körperton, Glanzlicht oben links, dunklerer Rand unten), Marke als helles Inlay. Dunkel: glas.css */
+:root[data-theme='hell'] .orb__disc, :root[data-theme='hell'] .orb-mini {
+  background:
+    radial-gradient(circle at 30% 20%, rgba(255, 255, 255, .78) 0%, rgba(255, 255, 255, 0) 30%),
+    radial-gradient(circle at 36% 28%, color-mix(in srgb, var(--id-k, #889) 70%, #fff) 0%, var(--id-k, #889) 54%, color-mix(in srgb, var(--id-k, #889) 72%, #14082e) 100%);
+  box-shadow: inset 1.5px 1.5px 0 -.5px rgba(255, 255, 255, .9), inset 0 -9px 14px -8px color-mix(in srgb, var(--id-k, #889) 40%, #14082e), 0 12px 24px -10px color-mix(in srgb, var(--id-k, #889) 60%, #301860);
+}
+:root[data-theme='hell'] .orb-mini { box-shadow: inset 1.5px 1.5px 0 -.5px rgba(255, 255, 255, .9), inset 0 -9px 14px -8px color-mix(in srgb, var(--id-k, #889) 40%, #14082e), 0 8px 20px -8px color-mix(in srgb, var(--id-k, #889) 60%, #301860); }
+:root[data-theme='hell'] .orb__disc .amark, :root[data-theme='hell'] .orb-mini .amark { background: rgba(255, 255, 255, .72); }
+:root[data-theme='hell'] .orb__disc .amark::before, :root[data-theme='hell'] .orb-mini .amark::before { background: color-mix(in srgb, var(--id-k, #889) 26%, #fff); }
+/* Kern in 2D: Perle mit Innenlicht in HQ-Blau (hell in der Mitte, blaues Randlicht, weicher blauer Hof); der Zustand bleibt am äußeren Ring */
+:root[data-theme='hell'] .core { background: radial-gradient(circle at 32% 22%, rgba(255, 255, 255, .95) 0%, rgba(255, 255, 255, 0) 38%), radial-gradient(circle at 50% 62%, #e2e9ff 0%, #c2d0ff 66%, #9fb4fa 100%); box-shadow: inset 1.5px 1.5px 0 -.5px #fff, inset 0 -12px 20px -12px rgba(60, 90, 255, .5), 0 0 0 7px color-mix(in srgb, var(--s-wartet) 9%, transparent), 0 0 56px -6px rgba(70, 110, 255, .5); }
+:root[data-theme='hell'] .stage--dringend .core { box-shadow: inset 1.5px 1.5px 0 -.5px #fff, inset 0 -12px 20px -12px rgba(60, 90, 255, .5), 0 0 0 7px color-mix(in srgb, var(--s-fehler) 10%, transparent), 0 0 56px -6px rgba(70, 110, 255, .5); }
+:root[data-theme='hell'] .core--ruhig { box-shadow: inset 1.5px 1.5px 0 -.5px #fff, inset 0 -12px 20px -12px rgba(60, 90, 255, .5), 0 0 0 7px color-mix(in srgb, var(--s-bereit) 9%, transparent), 0 0 56px -6px rgba(70, 110, 255, .5); }
+:root[data-theme='hell'] .core__glow { background: radial-gradient(circle, rgba(90, 120, 255, .34), transparent 66%); }

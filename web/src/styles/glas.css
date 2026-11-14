@@ -1,0 +1,133 @@
+/* glas.css – D1i „Liquid Glass“ (freigegeben): alle Menüs, Leisten, Kapseln, Ebenen, Blätter, Suche und Befehlspalette in beiden Stimmungen als leichtes Flüssigglas,
+   dazu die 2D-Scheiben in den Farben der Agenten. Übernommen aus dem Entwurf (design-v9, v9.css); lädt nach v7.css.
+   In dieser Datei steht kein Selektor mit Hell-Bedingung: die Regeln lesen nur Tokens. Dunkle Werte: Block :root unten. Helle Werte: stimmung-hell.css (Token-Schicht).
+   Aufbau eines Glaskörpers (keine Bilder, keine Skripte, kein SVG-Filter, keine neue Bewegung):
+     1. Durchsicht mit Unschärfe  `backdrop-filter: blur() saturate() brightness()`   (Token --lg-filter / --lg-filter-s)
+     2. Füllung: zarte Lichtverlaufsfläche + getönte Grundfarbe, durchscheinend         (Token --lg-fill / --lg-fill-hi / --lg-fill-top / --lg-fill-s / --lg-fill-m)
+     3. Glanzrand: Lichtsichel oben links und unten rechts (versetzte Innenschatten), Haarlinie, Randleuchten = „Brechung“ am Rand, Innenlicht unten  (Token --lg-spec / --lg-spec-s)
+     4. weiche Tiefe: Fallschatten, in Hell violett getönt                              (Token --lg-drop / --lg-drop-s)
+   Lesbarkeit vor Optik: textlastige Ebenen dichter (--lg-fill-hi), Ebenen über anderem Glas am dichtesten (--lg-fill-top). Füllung nie unter .44 Alpha.
+   Unschärfe-Budget: Handy (< 900 oder grober Zeiger) höchstens vier Flächen mit backdrop-filter gleichzeitig, nur große (Leiste, Suche, Blatt, Palette, Fokus-Liste);
+   kleine Kapseln über der 3D-Szene bekommen dort kein backdrop-filter, sondern dichtere Füllung. Desktop höchstens 13. Neue Flächen erst nach Messung.
+   Nicht tun (geprüft): SVG-Verschiebung im backdrop-filter, backdrop-filter auf Pseudoelementen in einem Glaskörper, verschachtelte große Flächen mit eigener Unschärfe.
+   Spezifität: `:root:root:root` schlägt die Glas-Regeln aus v4 bis v7 (z. B. `.app[data-view='heute'] .topbar__search`). */
+
+:root {
+  /* ---------- Dunkel (Standard): Nachtglas, kühl getönt. Die hellen Werte derselben Tokens stehen in stimmung-hell.css ---------- */
+  --lg-fill: linear-gradient(158deg, rgba(160, 195, 255, .15) 0%, rgba(110, 140, 200, .04) 36%, rgba(8, 14, 28, 0) 70%), rgba(14, 22, 38, .54);
+  --lg-fill-hi: linear-gradient(158deg, rgba(160, 195, 255, .13) 0%, rgba(110, 140, 200, .03) 40%, rgba(8, 14, 28, 0) 72%), rgba(13, 20, 34, .78);
+  --lg-fill-s: linear-gradient(158deg, rgba(160, 195, 255, .15) 0%, rgba(110, 140, 200, .03) 55%, rgba(8, 14, 28, 0) 100%), rgba(12, 19, 33, .60);
+  --lg-fill-m: linear-gradient(158deg, rgba(160, 195, 255, .15) 0%, rgba(110, 140, 200, .03) 55%, rgba(8, 14, 28, 0) 100%), rgba(12, 19, 33, .80);
+  --lg-fill-top: linear-gradient(158deg, rgba(160, 195, 255, .13) 0%, rgba(110, 140, 200, .03) 40%, rgba(8, 14, 28, 0) 72%), rgba(13, 20, 34, .88);
+  --lg-solid: linear-gradient(158deg, rgba(160, 195, 255, .12) 0%, rgba(110, 140, 200, .03) 45%, rgba(8, 14, 28, 0) 80%), #0e1522;
+  --lg-filter: blur(26px) saturate(1.6) brightness(1.08);
+  --lg-filter-s: blur(14px) saturate(1.5) brightness(1.08);
+  --lg-line: rgba(176, 204, 255, .16);
+  --lg-spec: inset 1.5px 1.5px 0 -.5px rgba(214, 232, 255, .74), inset -1.5px -1.5px 0 -.5px rgba(160, 190, 245, .34), inset 0 0 0 1px rgba(170, 200, 255, .08), inset 0 0 22px -6px rgba(150, 190, 255, .22), inset 0 -14px 26px -18px rgba(110, 140, 255, .34);
+  --lg-spec-s: inset 1px 1px 0 -.5px rgba(214, 232, 255, .72), inset -1px -1px 0 -.5px rgba(160, 190, 245, .32), inset 0 0 0 1px rgba(170, 200, 255, .07), inset 0 0 12px -5px rgba(150, 190, 255, .24), inset 0 -8px 14px -10px rgba(110, 140, 255, .30);
+  --lg-drop: 0 22px 46px -22px rgba(0, 0, 0, .78), 0 2px 8px -2px rgba(0, 0, 0, .30);
+  --lg-drop-s: 0 10px 24px -12px rgba(0, 0, 0, .70);
+  --lg-sel: linear-gradient(158deg, rgba(190, 215, 255, .14), rgba(130, 160, 230, .06)), rgba(255, 255, 255, .03);
+  --lg-scrim: rgba(2, 5, 12, .52);
+  /* Fokus: Deckkraft der Etiketten gedimmter Nachbarn (D1g: 0,5 ergab am Abzeichen 1,9 : 1 und am Namen 4,3 : 1; 0,70 → 3,4 : 1, 0,78 → 4,4 : 1, 0,84 → 5,4 : 1, gemessen) */
+  --o3-dim: .84;
+}
+
+/* ---------- Große Flächen: Leiste, Suchfelder, Ebenen, Karten, Blätter, Palette (Unschärfe 26 px) ---------- */
+:root:root:root :is(.nav, .actionbar, .dock__search, .dock__next, .topbar__search, .o3card, .omini, .auth__card) {
+  background: var(--lg-fill); -webkit-backdrop-filter: var(--lg-filter); backdrop-filter: var(--lg-filter);
+  border-color: var(--lg-line); box-shadow: var(--lg-spec), var(--lg-drop); isolation: isolate;
+}
+/* Textlastige Ebenen: dichtere Füllung, damit AA vor der Optik steht (Liste im Fokus, Ablage, Palette, Blatt, Ebenen am Desktop) */
+:root:root:root :is(.fokus, .sheet__panel, .pal__box, .blatt) {
+  background: var(--lg-fill-hi); -webkit-backdrop-filter: var(--lg-filter); backdrop-filter: var(--lg-filter);
+  border-color: var(--lg-line); box-shadow: var(--lg-spec), var(--lg-drop); isolation: isolate;
+}
+/* Ebenen, die über anderem Glas liegen (Palette, Ablage): dichteste Füllung (.88), damit nichts Darunterliegendes durchscheint */
+:root:root:root :is(.sheet__panel, .pal__box) { background: var(--lg-fill-top); }
+.blatt { border-top: 1px solid var(--lg-line); border-bottom: 0; }
+@media (min-width: 900px) {
+  :root:root:root .panel { background: var(--lg-fill-hi); -webkit-backdrop-filter: var(--lg-filter); backdrop-filter: var(--lg-filter); border-color: var(--lg-line); box-shadow: var(--lg-spec), var(--lg-drop); isolation: isolate; }
+  :root:root:root .panel::before { background: none; opacity: 0; }   /* v5: eigener Glanzverlauf entfällt, der Glanz kommt aus dem Glasrand */
+  :root:root:root .lay-next .hinweise .banner { background: var(--lg-fill-hi); -webkit-backdrop-filter: var(--lg-filter); backdrop-filter: var(--lg-filter); border-color: var(--lg-line); box-shadow: var(--lg-spec-s), var(--lg-drop-s); }
+}
+:root:root:root .dock__next { border-color: color-mix(in srgb, var(--s-wartet) 55%, transparent); box-shadow: var(--lg-spec), 0 0 28px -8px color-mix(in srgb, var(--s-wartet) 50%, transparent), var(--lg-drop); }
+:root:root:root .dock__next.is-over { border-color: color-mix(in srgb, var(--s-fehler) 65%, transparent); }
+:root:root:root .nav__a[aria-current='page'] { background: var(--lg-sel); box-shadow: var(--lg-spec-s); }
+
+/* ---------- Kleine Kapseln: Unschärfe 14 px (Desktop) ---------- */
+:root:root:root :is(.dock__cmd, .o3tag__pill, .o3near__l, .o3sat__lbl, .hdl, .mood, .kopf .sysbtn, .topbar .sysbtn, .zurueck, .cue, .o3__hint, .fokus__zu, .o3__btn) {
+  background: var(--lg-fill-s); -webkit-backdrop-filter: var(--lg-filter-s); backdrop-filter: var(--lg-filter-s);
+  border-color: var(--lg-line); box-shadow: var(--lg-spec-s), var(--lg-drop-s); isolation: isolate;
+}
+:root:root:root .o3sat.is-sel .o3sat__lbl { border-color: var(--k); box-shadow: var(--lg-spec-s), 0 0 0 2px color-mix(in srgb, var(--k) 38%, transparent); }
+:root:root:root .hdl:hover, :root:root:root .hdl:focus-visible { background: var(--lg-fill-hi); border-color: var(--line-strong); }
+@media (hover: hover) { :root:root:root :is(.mood, .o3__btn):hover { background: var(--lg-fill-hi); } }
+/* Handy / grober Zeiger: kleine Kapseln über der 3D-Szene ohne backdrop-filter (Leistung), dafür dichtere Füllung; gleiche Kanten */
+@media (max-width: 899.98px), (pointer: coarse) {
+  /* vier :root (D1i-Fund aus tools/blurzahl.mjs), weil :is() die Spezifität des stärksten Arguments übernimmt (.kopf .sysbtn der Gruppe oben = 0,2,0): sonst gewinnt die Gruppe oben */
+  :root:root:root:root :is(.o3tag__pill, .o3near__l, .o3sat__lbl, .o3__hint, .cue, .zurueck, .mood, .kopf .sysbtn, .topbar .sysbtn, .dock__cmd) { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lg-fill-m); }
+}
+
+/* Fokus: Etiketten der gedimmten Nachbarn bleiben lesbar (AA); Wert je Stimmung als Token */
+.o3.is-focus .o3tag.is-dim { opacity: var(--o3-dim); }
+
+/* ---------- Kleine Bedienflächen in den Ebenen: Kapseln, Segmente, Filter (nur Glanz, keine eigene Unschärfe) ---------- */
+:root:root:root :is(.okind, .pchip, .fchip, .seg, .seg--btn, .sysbtn) { box-shadow: var(--lg-spec-s); }
+:root:root:root :is(.okind[aria-pressed='true'], .seg__a[aria-current='true'], .seg--btn button[aria-pressed='true']) { box-shadow: var(--lg-spec-s), 0 1px 2px rgba(0, 0, 0, .18); }
+:root:root:root .hit[data-selected='true'] { background: var(--lg-sel); box-shadow: var(--lg-spec-s); }
+:root:root:root .hit[data-selected='true'] .hit__m { color: var(--ink-2); }
+/* Filter ohne Treffer in der Palette: die Zahl in voller Deckkraft (mit .85 lag sie in Hell auf dem Perlmutt-Glas bei 4,49 : 1, gemessen beim Einbau) */
+.pchip[data-empty='true'] .pchip__n { opacity: 1; }
+:root:root:root .frow.is-sel .frow__main { background: var(--lg-sel); box-shadow: var(--lg-spec-s); }
+:root:root:root :is(.list, .olist, .sheet__list, .card, .kz, .tile) { box-shadow: var(--lg-spec-s); }
+:root:root:root .sheet__close, :root:root:root .actionbar__back { box-shadow: var(--lg-spec-s); }
+
+/* Handles (Desktop): Hover/Fokus stärker */
+@media (min-width: 900px) { :root:root:root .hdl { box-shadow: var(--lg-spec-s), var(--lg-drop-s); } }
+
+/* Schleier hinter Ebenen und Vorhang der Ablage/Palette: Hell violett getönt statt Schwarz */
+.sheet__scrim { background: var(--lg-scrim); }
+.pal__scrim { background: color-mix(in srgb, var(--lg-scrim) 70%, transparent); }
+
+/* Toasts */
+.toaster [data-sonner-toast] { background: var(--lg-fill-hi); -webkit-backdrop-filter: var(--lg-filter-s); backdrop-filter: var(--lg-filter-s); box-shadow: var(--lg-spec-s), var(--lg-drop-s); border-color: var(--lg-line); }
+
+/* Ablage unter den Leisten am Handy: bleibt (Inhalt unter Suche und Tabs), aber weicher, damit das Glas Durchsicht behält */
+@media (max-width: 899.98px) {
+  .nav, .dock__search { background: var(--lg-fill); }
+  .app::after { background: linear-gradient(to top, color-mix(in srgb, var(--shelf) 92%, transparent) 0%, color-mix(in srgb, var(--shelf) 70%, transparent) 46%, transparent 100%); }
+}
+
+/* ---------- 2D-Rückfall: Scheiben in den Farben der Agenten (D1i). Zustand = Ring, Identität = Fläche ---------- */
+/* Die Farben kommen als --id-d (Akzent) und --id-k (Körperton) vom Element (Identität aus der Konfiguration; components/AgentGlyph.tsx).
+   Dunkel: getöntes Nachtglas (Körperton im Grundton, Akzentton als Lichtkante und Innenleuchten), keine Neonfläche.
+   Hell (lackiertes Farbglas, Kern als Perle): stimmung-hell.css, Teil 2 „Bausteine“. */
+.orb__disc, .orb-mini {
+  background:
+    radial-gradient(circle at 32% 22%, color-mix(in srgb, var(--id-d, #fff) 40%, transparent) 0%, transparent 54%),
+    radial-gradient(circle at 50% 120%, color-mix(in srgb, var(--id-k, #888) 78%, transparent) 0%, transparent 66%),
+    color-mix(in srgb, var(--id-k, #556) 30%, #060a12);
+  box-shadow: inset 1.5px 1.5px 0 -.5px rgba(255, 255, 255, .5), inset -1px -1px 0 -.5px color-mix(in srgb, var(--id-d, #fff) 45%, transparent), inset 0 0 14px -4px color-mix(in srgb, var(--id-d, #fff) 55%, transparent), 0 0 26px -8px color-mix(in srgb, var(--id-d, #fff) 55%, transparent), 0 10px 26px -10px rgba(0, 0, 0, .65);
+}
+.orb__disc .amark, .orb-mini .amark { background: color-mix(in srgb, var(--id-d, #fff) 70%, transparent); }
+.orb__disc .amark::before, .orb-mini .amark::before { background: color-mix(in srgb, var(--id-k, #556) 42%, #060a12); }
+.orb-mini { box-shadow: inset 1.5px 1.5px 0 -.5px rgba(255, 255, 255, .5), inset 0 0 14px -4px color-mix(in srgb, var(--id-d, #fff) 55%, transparent), 0 0 30px -8px var(--c); }
+.orb-mini .amark { box-shadow: none; }
+
+/* ---------- Fallbacks: ohne backdrop-filter, bei reduzierter Transparenz, erhöhtem Kontrast und Datensparen → sattes, getöntes Glas ----------
+   Dieselbe Liste wie oben (jede Fläche mit Durchsicht). Vier :root, damit die Regel auch die Handy-Regel der kleinen Kapseln (vier :root) sicher schlägt.
+   Kanten, Lichtsichel und Tiefe bleiben; nur Durchsicht und Unschärfe entfallen. */
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  :root:root:root:root :is(.nav, .actionbar, .dock__search, .dock__next, .topbar__search, .o3card, .omini, .auth__card, .fokus, .sheet__panel, .pal__box, .blatt, .panel, .dock__cmd, .o3tag__pill, .o3near__l, .o3sat__lbl, .hdl, .mood, .kopf .sysbtn, .topbar .sysbtn, .zurueck, .cue, .o3__hint, .fokus__zu, .o3__btn, .lay-next .hinweise .banner) { background: var(--lg-solid); }
+  .toaster [data-sonner-toast] { background: var(--lg-solid); }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (prefers-reduced-data: reduce) {
+  :root:root:root:root :is(.nav, .actionbar, .dock__search, .dock__next, .topbar__search, .o3card, .omini, .auth__card, .fokus, .sheet__panel, .pal__box, .blatt, .panel, .dock__cmd, .o3tag__pill, .o3near__l, .o3sat__lbl, .hdl, .mood, .kopf .sysbtn, .topbar .sysbtn, .zurueck, .cue, .o3__hint, .fokus__zu, .o3__btn, .lay-next .hinweise .banner) { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lg-solid); }
+  .toaster [data-sonner-toast] { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lg-solid); }
+}
+
+/* ---------- Hochformat (Handy): eigenes Standbild des Himmels, wo die Stimmung eines nennt (Hell: unten leichter und kühler, kein Pfirsich). Sonst bleibt --stage-bg ---------- */
+@media (max-aspect-ratio: 4/5) {
+  .buehne { background: var(--stage-bg-hoch, var(--stage-bg)); }
+}
