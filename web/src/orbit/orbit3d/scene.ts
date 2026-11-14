@@ -100,7 +100,7 @@ void main(){ float u = vUv.x; float core = 1.0 - pow(abs(vUv.y-.5)*2.0, 1.5);
 
 const GROUND_V = `varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`;
 // Boden: nur eine Haarlinie als Bahn (und eine ferne), im Dunkel kühle Lichtpfützen, im Hellen weiche Schatten (Schatten statt Glühen)
-const GROUND_F = `uniform vec3 uInk; uniform float uK; uniform float uMood; uniform vec3 uAg[5]; uniform vec3 uAc[5]; uniform vec3 uShade; uniform float uFade; varying vec3 vP;
+const GROUND_F = `uniform vec3 uInk; uniform float uK; uniform float uMood; uniform vec3 uAg[5]; uniform vec3 uAc[5]; uniform vec3 uShade; uniform float uFade; uniform float uTintS; uniform float uTintK; uniform float uPool; varying vec3 vP;
 float ring(float r, float R, float w){ float d = abs(r-R); return 1.0 - smoothstep(w, w + fwidth(r)*1.3 + 0.002, d); }
 void main(){ vec2 p = vP.xy; float r = length(p);
   float l = ring(r,RING_R,.005)*.085;
@@ -111,7 +111,16 @@ void main(){ vec2 p = vP.xy; float r = length(p);
     col += uShade*.55*g2; a += g2*.28; }
   float gc = exp(-dot(p - uMood*vec2(.4,.4), p - uMood*vec2(.4,.4))*1.1); col += mix(vec3(.1,.14,.22)*gc*.5, uShade*gc, uMood); a += mix(gc*.16, gc*.6, uMood);
   float fade = 1.0 - smoothstep(uFade*.55, uFade, r);
-  gl_FragColor = vec4(col*uK, min(1.0,a)*fade*uK); ${FIN} }`.replace(/RING_R/g, RING.toFixed(2));
+  if (uMood > 0.001) {   // D1h Hell: farbiger Schatten des Farbglases (Farbe = tiefer Ton des Agenten, nach Deckkraft gewichtet); bei uMood = 0 (Dunkel) läuft nur der Zweig unten
+    vec3 cs = uInk*l; float aH = l;
+    for (int i=0;i<5;i++){ vec3 sc = mix(uShade, uAc[i]*uTintS, uTintK);
+      float dd = length(p - uAg[i].xy - vec2(.32,.32)); float g = exp(-dd*dd*1.5) * uAg[i].z * .70; cs += sc*g; aH += g;
+      float dc = length(p - uAg[i].xy - vec2(.10,.10)); float g2 = exp(-dc*dc*5.0) * uAg[i].z * .28; cs += sc*.55*g2; aH += g2;
+      float dl = length(p - uAg[i].xy - vec2(.62,.58)); float g3 = exp(-dl*dl*2.6) * uAg[i].z * uPool; cs += uAc[i]*g3; aH += g3; }   // zarter Lichtfleck des Farbglases (Kaustik)
+    vec2 pc = p - vec2(.4,.4); float gc2 = exp(-dot(pc,pc)*1.1)*.6; cs += uShade*gc2; aH += gc2;
+    col = mix(col, cs / max(aH, 1e-4), uMood); a = mix(a, min(1.0, aH), uMood);
+    gl_FragColor = vec4(col*uK, min(1.0,a)*fade*uK); ${FIN}
+  } else gl_FragColor = vec4(col*uK, min(1.0,a)*fade*uK); ${FIN} }`.replace(/RING_R/g, RING.toFixed(2));
 
 // Punkte der Satelliten: Lichtpunkt mit Mini-Form (Kreis, Raute, Quadrat, Hochformat, Ring, Dreieck), Größe in Bildschirm-Pixeln
 const DOT_V = `attribute float aSize; attribute float aAlpha; attribute vec3 aCol; attribute float aShape; uniform float uPx; uniform float uGlow; uniform float uOut; varying float vA; varying vec3 vC; varying float vS; varying float vCore;
@@ -181,7 +190,7 @@ export class OrbitScene {
   private dome!: { mesh: Mesh; mat: ShaderMaterial }; private tile!: WebGLRenderTarget; private env: Record<'d' | 'h', Texture | null> = { d: null, h: null };
   private stars!: PointLayer;
   private mood = 0; private moodT = 0; private envMood = -1;
-  private stars2!: PointLayer; private skyT = 0; skyK = 1;
+  private stars2!: PointLayer; private skyT = 0; skyK = 1; private hofC = new Color();
   // Kamera
   private yaw = 0; private yawV = 0; private pitchU = 0; private zoom = 1; private zoomT = 1; private lastInput = -99;
   private ptr = { x: 0, y: 0, active: false };
@@ -284,6 +293,13 @@ export class OrbitScene {
   private buildCore() {
     const group = new Group(); const hi = this.tier !== 'niedrig';
     const mat = new MeshPhysicalMaterial({ color: 0x080a10, metalness: .85, roughness: .3, clearcoat: 1, clearcoatRoughness: .3, anisotropy: .3, envMapIntensity: .8 });
+    // D1i Hell: Innenlicht der Perle (Mitte hell, zum Rand tiefer) und perlweißer Randglanz; Dunkel: beide 0 (Werte: stimmung.ts, kern.innen und kern.rand)
+    const cInner = { value: new Color() }, cRim = { value: new Color() }, cP = { value: new Vector3(SD.kern.innen.sockel, SD.kern.innen.potenz, SD.kern.rand.potenz) };
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uCI = cInner; sh.uniforms.uCR = cRim; sh.uniforms.uCP = cP;
+      sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform vec3 uCI; uniform vec3 uCR; uniform vec3 uCP;\nvoid main() {')
+        .replace('#include <opaque_fragment>', 'float cv = saturate(dot(normal, normalize(vViewPosition)));\n  outgoingLight += uCI * (uCP.x + (1.0 - uCP.x) * pow(cv, uCP.y)) + uCR * pow(1.0 - cv, uCP.z);\n#include <opaque_fragment>');
+    };
     const mesh = new Mesh(new SphereGeometry(CORE_R, hi ? 64 : 32, hi ? 40 : 20), mat); group.add(mesh);
     const rimMat = new ShaderMaterial({ vertexShader: RIM_V, fragmentShader: RIM_F, transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { uC: { value: new Color() }, uK: { value: 1.1 }, uP: { value: 3.4 } } });
     this.additive.push(rimMat); group.add(new Mesh(new SphereGeometry(CORE_R * 1.045, hi ? 40 : 20, hi ? 28 : 14), rimMat));
@@ -294,7 +310,11 @@ export class OrbitScene {
     for (const [rad, rx, rz] of [[.78, 1.15, .2]] as const) { const t = new Mesh(new TorusGeometry(rad, .0045, 6, 140), ringsMat); t.rotation.set(rx, 0, rz); group.add(t); gyro.push(t); }
     this.scene.add(group);
     const K = { cD: SD.kern.c, cH: SH.kern.c };
-    const form = { mood: (m: number) => { mat.color.setRGB(L(K.cD[0], K.cH[0], m), L(K.cD[1], K.cH[1], m), L(K.cD[2], K.cH[2], m)); mat.metalness = L(SD.kern.met, SH.kern.met, m); mat.roughness = L(SD.kern.ro, SH.kern.ro, m); mat.clearcoat = 1; mat.envMapIntensity = L(SD.kern.env, SH.kern.env, m); } };
+    const form = { mood: (m: number) => { mat.color.setRGB(L(K.cD[0], K.cH[0], m), L(K.cD[1], K.cH[1], m), L(K.cD[2], K.cH[2], m)); mat.metalness = L(SD.kern.met, SH.kern.met, m); mat.roughness = L(SD.kern.ro, SH.kern.ro, m); mat.clearcoat = 1; mat.envMapIntensity = L(SD.kern.env, SH.kern.env, m);
+      const iD = SD.kern.innen, iH = SH.kern.innen, rD = SD.kern.rand, rH = SH.kern.rand;
+      cP.value.set(L(iD.sockel, iH.sockel, m), L(iD.potenz, iH.potenz, m), L(rD.potenz, rH.potenz, m));
+      cInner.value.setRGB(L(iD.c[0] * iD.k, iH.c[0] * iH.k, m), L(iD.c[1] * iD.k, iH.c[1] * iH.k, m), L(iD.c[2] * iD.k, iH.c[2] * iH.k, m));
+      cRim.value.setRGB(L(rD.c[0] * rD.k, rH.c[0] * rH.k, m), L(rD.c[1] * rD.k, rH.c[1] * rH.k, m), L(rD.c[2] * rD.k, rH.c[2] * rH.k, m)); } };
     this.core = { group, mesh, mat, rimMat, halo, gyro, ringsMat, c: new Color(0xffb454), k: 1, form };
   }
 
@@ -302,7 +322,7 @@ export class OrbitScene {
     const uAg = Array.from({ length: 5 }, () => new Vector3()); const uAc = Array.from({ length: 5 }, () => new Color());
     this.ground = new ShaderMaterial({
       vertexShader: GROUND_V, fragmentShader: GROUND_F, transparent: true, depthWrite: false, side: DoubleSide,
-      uniforms: { uInk: { value: new Color(0xf2f5f3) }, uK: { value: 1 }, uMood: { value: 0 }, uAg: { value: uAg }, uAc: { value: uAc }, uShade: { value: new Color(.16, .13, .10) }, uFade: { value: 13 } },
+      uniforms: { uInk: { value: new Color(0xf2f5f3) }, uK: { value: 1 }, uMood: { value: 0 }, uAg: { value: uAg }, uAc: { value: uAc }, uShade: { value: new Color(.16, .13, .10) }, uFade: { value: 13 }, uTintS: { value: SD.boden.ton }, uTintK: { value: SD.boden.tonK }, uPool: { value: SD.boden.lichtfleck } },
     });
     this.groundMesh = new Mesh(new PlaneGeometry(34, 34, 1, 1), this.ground);
     this.groundMesh.rotation.x = -Math.PI / 2; this.groundMesh.position.y = GROUND_Y; this.groundMesh.renderOrder = -2;
@@ -335,6 +355,13 @@ export class OrbitScene {
     mc('top', u.uTop.value as Color); mc('bot', u.uBot.value as Color); mc('glow', u.uGlow.value as Color); u.uGlowA.value = L(a.glowA, b.glowA, m);
     mv('a', u.uA.value as Vector3); mv('b', u.uB.value as Vector3); mv('w', u.uW.value as Vector3);
     u.uGain.value = L(a.gain, b.gain, m); u.uWisp.value = L(a.wisp, b.wisp, m);
+    { // D1h: Verlauf der Morgendämmerung und Lichtbänder (Dunkel: Stärke 0)
+      const mc2 = (k: 'cool' | 'pearl' | 'warm' | 'beam', t: Color) => t.setRGB(L(a[k][0], b[k][0], m), L(a[k][1], b[k][1], m), L(a[k][2], b[k][2], m));
+      mc2('cool', u.uCool.value as Color); mc2('pearl', u.uPearl.value as Color); mc2('warm', u.uWarm.value as Color); mc2('beam', u.uBeam.value as Color); u.uGradK.value = L(a.gradK, b.gradK, m); u.uBeamK.value = L(a.beamK, b.beamK, m);
+      // D1i: Hochformat (Handy): unten leichter und kühler, weniger Pfirsich. 0 ab Seitenverhältnis 1,05 (quer), 1 ab 0,55 (390 × 844)
+      const hoch = MathUtils.clamp((1.05 - this.w / Math.max(1, this.h)) / .5, 0, 1);
+      u.uPort.value = hoch * L(a.hoch.anteil, b.hoch.anteil, m); (u.uWarmP.value as Color).setRGB(L(a.hoch.warm[0], b.hoch.warm[0], m), L(a.hoch.warm[1], b.hoch.warm[1], m), L(a.hoch.warm[2], b.hoch.warm[2], m));
+      (u.uA.value as Vector3).multiplyScalar(1 - L(a.hoch.schleier, b.hoch.schleier, m) * hoch); (u.uBeam.value as Color).multiplyScalar(1 - L(a.hoch.band, b.hoch.band, m) * hoch); }
     const want = m < .5 ? 'd' : 'h';
     if (this.env[want] && this.envMood !== (m < .5 ? 0 : 1)) { this.scene.environment = this.env[want]; this.envMood = m < .5 ? 0 : 1; }
     const fin = this.post?.fin.uniforms;
@@ -344,18 +371,21 @@ export class OrbitScene {
       this.post.bloom.strength = L(M.bloom[0], M.bloom[1], m); this.post.bloom.radius = L(M.bloomR[0], M.bloomR[1], m); this.post.bloom.threshold = L(M.bloomT[0], M.bloomT[1], m);
     }
     const stern = L(SD.sterne, SH.sterne, m);
-    for (const sl of [this.stars, this.stars2]) { sl.points.visible = stern > .03; sl.mat.uniforms.uAlpha.value = stern; }
+    this.stars.points.visible = stern > .03; this.stars.mat.uniforms.uAlpha.value = stern;
+    const funkel = L(SD.funkel.deckkraft, SH.funkel.deckkraft, m); // D1h: in Hell bleiben die Funkelpunkte als zarter Lichtstaub (größer, siehe step)
+    this.stars2.points.visible = funkel > .03; this.stars2.mat.uniforms.uAlpha.value = funkel;
     famEdge.light.value.setRGB(L(SD.kante.licht[0], SH.kante.licht[0], m), L(SD.kante.licht[1], SH.kante.licht[1], m), L(SD.kante.licht[2], SH.kante.licht[2], m)); famEdge.dark.value = L(SD.kante.dunkel, SH.kante.dunkel, m); famEdge.pw.value = L(SD.kante.potenz, SH.kante.potenz, m);
     for (const a2 of this.agents) this.moodAgent(a2, m);
     this.core.form.mood(m);
     this.core.ringsMat.opacity = L(SD.kern.ringe, SH.kern.ringe, m);
-    this.core.halo.visible = m < .6;
+    this.core.halo.visible = true; // D1i: auch in Hell (Hof des Innenlichts)
     this.groundMesh.visible = true;
     (this.ground.uniforms.uShade.value as Color).setRGB(L(SD.boden.schatten[0], SH.boden.schatten[0], m), L(SD.boden.schatten[1], SH.boden.schatten[1], m), L(SD.boden.schatten[2], SH.boden.schatten[2], m));
+    this.ground.uniforms.uTintS.value = L(SD.boden.ton, SH.boden.ton, m); this.ground.uniforms.uTintK.value = L(SD.boden.tonK, SH.boden.tonK, m); this.ground.uniforms.uPool.value = L(SD.boden.lichtfleck, SH.boden.lichtfleck, m);
   }
   private moodAgent(a: AgentObj, m: number) {
     a.form.mood(m);
-    a.idc.set(a.a.idt.farbe[0]).lerp(new Color(a.a.idt.farbe[1]), m);
+    a.idc.set(a.a.idt.farbe[0]).lerp(new Color(a.a.idt.farbe[2]), m); // D1h: hell = satter Körperton der Identität (Dunkel: Akzentfarbe, unverändert)
     const mt = m < .5 ? SD.mantel : SH.mantel;
     a.rimMat.uniforms.uK.value = L(SD.mantel.staerke, SH.mantel.staerke, m); a.rimMat.uniforms.uP.value = L(SD.mantel.potenz, SH.mantel.potenz, m); (a.rimMat.uniforms.uC.value as Color).copy(a.idc.clone().lerp(new Color(1, 1, 1), mt.weiss).multiplyScalar(mt.faktor));
     const blend = m < .5 ? AdditiveBlending : NormalBlending; if (a.rimMat.blending !== blend) { a.rimMat.blending = blend; a.rimMat.needsUpdate = true; }
@@ -708,7 +738,7 @@ export class OrbitScene {
     // Tiefenunschärfe: Schärfeebene = Zielpunkt der Kamera (mild); Randunschärfe wächst im Fokus und bei Fahrten
     const scl = this.h * this.dpr * .5 * this.cam.projectionMatrix.elements[5];
     const focusD = this.cam.position.distanceTo(this.camPose.tgt);
-    for (const sl of [this.stars, this.stars2]) { const u = sl.mat.uniforms; u.uTime.value = this.skyT; u.uScale.value = scl; u.uFocus.value = focusD; u.uRange.value = Math.max(6, focusD * .55); u.uAper.value = 0; u.uCalm.value = this.calm ? 1 : 0; }
+    for (const sl of [this.stars, this.stars2]) { const u = sl.mat.uniforms; u.uTime.value = this.skyT; u.uScale.value = scl * (sl === this.stars2 ? L(SD.funkel.groesse, SH.funkel.groesse, this.mood) : 1); u.uFocus.value = focusD; u.uRange.value = Math.max(6, focusD * .55); u.uAper.value = 0; u.uCalm.value = this.calm ? 1 : 0; }
     if (this.post) {
       const fin = this.post.fin.uniforms; fin.uTime.value = t;
       fin.uBlur.value = (1.2 + e * 1.2 + Math.min(1, this.flightSpeed * .5) * 3.0) * (this.tier === 'hoch' ? 1.2 : 1);
@@ -721,7 +751,10 @@ export class OrbitScene {
     c.c.lerp(lageC, 1 - Math.exp(-dt * 2.5));
     const breath = this.calm ? .5 : .5 + .5 * Math.sin(t * 1.4);
     (c.rimMat.uniforms.uC.value as Color).copy(c.c).multiplyScalar(dark ? 1.0 : .62); c.rimMat.uniforms.uK.value = (dark ? .36 : .5) * (.85 + .15 * breath) * (1 - .35 * e);
-    (c.halo.material as SpriteMaterial).color.copy(c.c); (c.halo.material as SpriteMaterial).opacity = (.07 + breath * .03) * (1 - .5 * e);
+    { // Hof: Dunkel in der Zustandsfarbe (D1g), Hell überwiegend im Blau des Innenlichts (D1i), größer und kräftiger
+      const hD = SD.kern.hof, hH = SH.kern.hof; const hm = c.halo.material as SpriteMaterial;
+      hm.color.copy(c.c).lerp(this.hofC.setRGB(L(hD.c[0], hH.c[0], m), L(hD.c[1], hH.c[1], m), L(hD.c[2], hH.c[2], m)), L(hD.anteil, hH.anteil, m));
+      hm.opacity = (L(hD.k, hH.k, m) + breath * L(hD.atem, hH.atem, m)) * (1 - .5 * e); c.halo.scale.setScalar(L(hD.groesse, hH.groesse, m)); }
     c.ringsMat.color.copy(c.c).lerp(new Color(1, 1, 1), .35);
     c.gyro[0].rotation.y = t * .16; c.gyro[0].rotation.z = .2 + Math.sin(t * .2) * .1;
     c.group.rotation.y = t * .04;

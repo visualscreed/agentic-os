@@ -360,6 +360,9 @@ test('Farbkonfiguration D1i: Körperton (Index 2) je Rolle und je Mandant, Rück
   assert.match(lies(path.join(WEB, 'src/components/AgentSheet.tsx')), /className=\{`orb-mini orb-mini--\$\{l\.zustand\}`\} style=\{idStyle\(idt\)\}/);
   assert.match(lies(path.join(WEB, 'src/components/FokusKarte.tsx')), /className="fokus idc" style=\{idStyle\(idt\)\}/);
   assert.match(lies(path.join(WEB, 'src/components/AgentGlyph.tsx')), /idStyle = \(i: Identitaet\) => idVariablen\(i\) as CSSProperties/);
+  // Die 3D-Körper lesen den Körperton aus der Identität (nicht aus einer eigenen Tabelle)
+  const ag = lies(path.join(WEB, 'src/orbit/orbit3d/agenten.ts'));
+  assert.match(ag, /new Color\(idt\.farbe\[2\]\)/); assert.ok(!/#[0-9a-f]{6}\b/i.test(ag.replace(/'#(000|fff)'/g, '')), 'keine festen Agentenfarben in den Körpern');
 });
 
 // ───────────────────────── Helle Fassung nur als Token-Schicht ─────────────────────────

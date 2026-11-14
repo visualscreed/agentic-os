@@ -1,6 +1,9 @@
 // Formen der Agenten (D1f): EINE Materialfamilie, Unterscheidung nur über Silhouette, eine Akzentfarbe und Bewegung.
 //  Material: dunkles, fein gebürstetes Glas-Metall mit Lichtkante (Dunkel) bzw. satiniertes Porzellan mit gebürstetem Titan (Hell). Kein Papier, Gold, Neon, keine Transmission.
 //  kreisel = drei Ringe (HQ)   knoten = Torusknoten (Designer)   kubus = gerundeter Würfel (Coder)   linse = Linse mit Griff (Researcher)   stapel = Scheibenstapel (Librarian)
+//  D1h (hell): farbiges Glas statt Porzellan: Körper im satten Körperton der Identität (`farbe[2]`), Metallteile eloxiert in derselben Farbe, Akzente als helle Einlagen.
+//  D1i (dunkel): getöntes dunkles Glas: der Körperton färbt auch in Dunkel den Körper (Tönung, Innenleuchten, farbige Lichtkante), damit beide Fassungen
+//  dieselbe Farbidentität tragen. Keine Neonfläche: die Farbe sitzt im Glas. Alle Werte je Stimmung: stimmung.ts (Token-Schicht).
 //  kapsel, kristall = Reserve. Die Akzentfarbe sitzt nur an kleinen Details (Ringmarken, Linie, Leiterbahnen, Herz), nie auf der ganzen Fläche.
 import {
   AdditiveBlending, CapsuleGeometry, Color, CylinderGeometry, DodecahedronGeometry, Group, LatheGeometry, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial,
@@ -8,7 +11,7 @@ import {
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { BewegungArt, Identitaet } from '../../data/identitaet';
-import { STIMMUNG } from './stimmung';
+import { GLUT, STIMMUNG, type KoerperTon } from './stimmung';
 
 export interface FormState { z: 'arbeitet' | 'wartet' | 'bereit' | 'still' | 'fehler'; arb: number; dm: number; slow: number; hl: number; beat: number }
 export interface AgentForm {
@@ -47,23 +50,37 @@ function stripeTex(): CanvasTexture { // eine feine Linie entlang des Knotens
   const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; return t;
 }
 
-/** Die eine Materialfamilie. kind 'body' = Glas-Metall / Porzellan, 'trim' = gebürstetes Titan. Stimmung m: 0 = dunkel, 1 = hell. */
+/** Die eine Materialfamilie. kind 'body' = Glas, 'trim' = Beschlag (Metall). Stimmung m: 0 = dunkel, 1 = hell. */
 type Kind = 'body' | 'trim';
 // Werte je Stimmung: stimmung.ts (Token-Schicht)
-const famTon = (k: Kind) => { const d = STIMMUNG.dunkel.koerper[k], h = STIMMUNG.hell.koerper[k]; return { cD: d.c, cH: h.c, metD: d.met, metH: h.met, roD: d.ro, roH: h.ro, ccD: d.cc, ccH: h.cc, envD: d.env, envH: h.env }; };
+const famTon = (k: Kind) => ({ d: STIMMUNG.dunkel.koerper[k], h: STIMMUNG.hell.koerper[k] });
 const FAM = { body: famTon('body'), trim: famTon('trim') };
+const WEISS = new Color(1, 1, 1);
+/** Glow-Ton einer Identität: Farbton und Sättigung des Körpertons, einheitliche Helligkeit (damit HQ-Blau und Honiggold gleich hell leuchten) */
+export function glowTon(c: Color): Color { const o = { h: 0, s: 0, l: 0 }; c.getHSL(o); return new Color().setHSL(o.h, Math.min(1, Math.max(GLUT.sMin, o.s)), GLUT.l); }
+/** Farbe eines Familienmaterials in einer Stimmung (linear): Grundfarbe + Körperton (zu Weiß gemischt) · Anteil */
+function tonFarbe(s: KoerperTon, ton: Color): readonly [number, number, number] { const t = ton.clone().lerp(WEISS, s.tonWeiss).multiplyScalar(s.ton); return [s.c[0] + t.r, s.c[1] + t.g, s.c[2] + t.b]; }
 /** Gemeinsame Kante aller Familienmaterialien (D1g): Dunkel = feine, kühle Lichtkante (Fresnel, additiv), Hell = feine, tiefe Kante (multiplikativ).
  *  Greift auch dort, wo kein Rim-Mantel liegt (Würfel). Werte setzt scene.ts je Stimmung über `famEdge`. */
 export const famEdge = { light: { value: new Color(.30, .42, .62) }, dark: { value: 0 }, pw: { value: 3.2 } };
-function famMat(kind: Kind, extra: ConstructorParameters<typeof MeshPhysicalMaterial>[0] = {}) {
-  const f = FAM[kind];
-  const m = new MeshPhysicalMaterial({ color: new Color().setRGB(f.cD[0], f.cD[1], f.cD[2]), metalness: f.metD, roughness: f.roD, anisotropy: 0, clearcoat: f.ccD, clearcoatRoughness: .16, envMapIntensity: f.envD, ...extra });
+/** `ton` = Körperton der Identität (farbe[2]). Lichtkante und Innenleuchten sind je Material eigene Uniformen (Kantenfarbe = gemeinsames
+ *  Kantenlicht, zum Glow-Ton gemischt); Abdunkelung und Potenz der Kante bleiben gemeinsam. Kein neues Shadermerkmal, keine Textur. */
+function famMat(kind: Kind, extra: ConstructorParameters<typeof MeshPhysicalMaterial>[0] = {}, ton: Color) {
+  const { d, h } = FAM[kind];
+  const cD = tonFarbe(d, ton), cH = tonFarbe(h, ton); const glow = glowTon(ton);
+  const inner = { value: new Color(0, 0, 0) }; const edgeC = { value: new Color().copy(famEdge.light.value) };
+  const m = new MeshPhysicalMaterial({ color: new Color().setRGB(cD[0], cD[1], cD[2]), metalness: d.met, roughness: d.ro, anisotropy: 0, clearcoat: d.cc, clearcoatRoughness: d.ccr, envMapIntensity: d.env, ...extra });
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uEdgeL = famEdge.light; sh.uniforms.uEdgeD = famEdge.dark; sh.uniforms.uEdgeP = famEdge.pw;
-    sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform vec3 uEdgeL; uniform float uEdgeD; uniform float uEdgeP;\nvoid main() {')
-      .replace('#include <opaque_fragment>', 'float edgeF = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), uEdgeP);\n  outgoingLight = outgoingLight * (1.0 - uEdgeD * edgeF) + uEdgeL * edgeF;\n#include <opaque_fragment>');
+    sh.uniforms.uEdgeL = edgeC; sh.uniforms.uEdgeD = famEdge.dark; sh.uniforms.uEdgeP = famEdge.pw; sh.uniforms.uInner = inner;
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform vec3 uEdgeL; uniform float uEdgeD; uniform float uEdgeP; uniform vec3 uInner;\nvoid main() {')
+      .replace('#include <opaque_fragment>', 'float ndv = saturate(dot(normal, normalize(vViewPosition)));\n  float edgeF = pow(1.0 - ndv, uEdgeP);\n  outgoingLight = outgoingLight * (1.0 - uEdgeD * edgeF) + uEdgeL * edgeF + uInner * (.30 + .70 * pow(ndv, 1.25));\n#include <opaque_fragment>');
   };
-  const mood = (mm: number) => { m.color.setRGB(L(f.cD[0], f.cH[0], mm), L(f.cD[1], f.cH[1], mm), L(f.cD[2], f.cH[2], mm)); m.metalness = L(f.metD, f.metH, mm); m.roughness = L(f.roD, f.roH, mm); m.clearcoat = L(f.ccD, f.ccH, mm); m.envMapIntensity = L(f.envD, f.envH, mm);  };
+  const mood = (mm: number) => {
+    m.color.setRGB(L(cD[0], cH[0], mm), L(cD[1], cH[1], mm), L(cD[2], cH[2], mm));
+    m.metalness = L(d.met, h.met, mm); m.roughness = L(d.ro, h.ro, mm); m.clearcoat = L(d.cc, h.cc, mm); m.clearcoatRoughness = L(d.ccr, h.ccr, mm); m.envMapIntensity = L(d.env, h.env, mm);
+    inner.value.copy(glow).multiplyScalar(L(d.innen, h.innen, mm));                     // Innenleuchten (Dunkel), in Hell 0
+    edgeC.value.copy(famEdge.light.value).lerp(glow, L(d.kante, h.kante, mm));          // Lichtkante: Einheitslicht (von scene.ts je Stimmung gesetzt) → Glow-Ton
+  };
   return { m, mood };
 }
 
@@ -71,11 +88,13 @@ export function buildAgentForm(idt: Identitaet, o: FormOpts): AgentForm {
   const root = new Group(); const group = new Group(); group.add(root); group.scale.setScalar(FORM_SCALE);
   const mats: Material[] = []; const geos: BufferGeometry[] = []; const textures: CanvasTexture[] = [];
   const moods: ((m: number) => void)[] = []; const ticks: ((t: number, dt: number, s: FormState, idx: number) => void)[] = [];
-  const cD = new Color(idt.farbe[0]), cH = new Color(idt.farbe[1]); const ph = hashS(idt.id) * 6.283;
+  // Körperton (Glas) aus der Identität; Einlagen: Dunkel = Akzentfarbe, Hell = Körperton, zu Weiß aufgehellt
+  const ton = new Color(idt.farbe[2]);
+  const cD = new Color(idt.farbe[0]).lerp(WEISS, STIMMUNG.dunkel.einlage.weiss), cH = ton.clone().lerp(WEISS, STIMMUNG.hell.einlage.weiss); const ph = hashS(idt.id) * 6.283;
   const reg = <T extends Material>(m: T) => { mats.push(m); return m; };
   const geo = <T extends BufferGeometry>(g: T) => { geos.push(g); return g; };
   let dimNow = 1; // gedimmte Körper (Nachbarn im Fokus) spiegeln weniger Umgebungslicht: kein Glanzfleck an einem Nachbarn, der leiser sein soll als der Agent im Fokus
-  const fam = (kind: Kind, extra?: ConstructorParameters<typeof MeshPhysicalMaterial>[0]) => { const f = famMat(kind, extra); reg(f.m); moods.push((mm) => { f.mood(mm); f.m.envMapIntensity *= .3 + .7 * dimNow; }); return f.m; };
+  const fam = (kind: Kind, extra?: ConstructorParameters<typeof MeshPhysicalMaterial>[0]) => { const f = famMat(kind, extra, ton); reg(f.m); moods.push((mm) => { f.mood(mm); f.m.envMapIntensity *= .3 + .7 * dimNow; }); return f.m; };
   /** Gebürstete Flächen: Anisotropie nur auf Drehkörpern (Scheiben, Linse) mit sauberem Tangentenfeld; auf Ringen und Knoten erzeugt sie Blendfehler */
   const bruest = (m: MeshPhysicalMaterial, k = .5) => { m.anisotropy = k; return m; };
   const rim = (parent: Group, g: BufferGeometry, sc = 1) => { const r = new Mesh(g, o.rimMat); r.scale.setScalar(sc); parent.add(r); return r; };

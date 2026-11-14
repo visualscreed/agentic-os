@@ -1,6 +1,7 @@
 // Himmel für die Orbit-Szene (D1g): lebendiger, aber gedämpft. Der strukturierte Nebel aus D1e ist zurück, mit einem Bruchteil von Kontrast und Sättigung.
 // Dunkel: Schwarzblau + kühler Nebel (Stahlblau, Blaugrün, Hauch Kaltviolett) mit feinen Adern und Körnung, zwei Schichten mit eigener Drift und eigenem Parallax, feines Funkeln.
-// Hell: Porzellan mit zarten, warmen Dunstwolken (warme Aufhellung, kühler Schatten) in denselben zwei Schichten, ohne Funkeln und Sterne.
+// Hell (D1h „Tageslicht“): Verlauf kühles Morgenblau (links oben) → Perlmutt → warmer Pfirsich (rechts unten), darüber dieselben zwei Nebelschichten als zarte
+// Farbschleier und weiche Lichtbänder von links oben. D1i: im Hochformat (Handy) endet der Verlauf unten in Perlmutt-Flieder statt Pfirsich (uPort, uWarmP).
 // Je Pixel 5 Rauschabfragen auf einer kleinen, nahtlosen Textur (256 px, einmal erzeugt). Abbildung: stereografisch von oben (winkeltreu, keine Streckung am Boden-Pol, keine Naht).
 // Dasselbe Himmelslicht wird einmal in 256 × 128 gebacken (PMREM) und liefert die Lichtkanten (Softboxen) für das Glas-Metall der Agenten.
 import {
@@ -48,10 +49,10 @@ export function skyDome(tile: WebGLRenderTarget, lite = false): Dome {
   const mat = new ShaderMaterial({
     side: BackSide, depthWrite: false, depthTest: false, defines: lite ? { LITE: 1 } : {},
     uniforms: { tN: { value: tile.texture }, uTop: { value: new Color() }, uBot: { value: new Color() }, uA: { value: v3() }, uB: { value: v3() }, uW: { value: v3() }, uGain: { value: 1 }, uWisp: { value: 1 },
-      uGlow: { value: new Color() }, uGlowA: { value: 0 }, uGlowDir: { value: new Vector3(-.55, .45, -.7).normalize() }, uRot: { value: new Vector4(1, 0, 1, 0) }, uT: { value: 0 }, uShift: { value: new Vector2() } },
+      uGlow: { value: new Color() }, uGlowA: { value: 0 }, uCool: { value: new Color() }, uPearl: { value: new Color() }, uWarm: { value: new Color() }, uGradK: { value: 0 }, uBeam: { value: new Color() }, uBeamK: { value: 0 }, uPort: { value: 0 }, uWarmP: { value: new Color() }, uGlowDir: { value: new Vector3(-.55, .45, -.7).normalize() }, uRot: { value: new Vector4(1, 0, 1, 0) }, uT: { value: 0 }, uShift: { value: new Vector2() } },
     vertexShader: DOME_V,
     fragmentShader: `uniform sampler2D tN; uniform vec3 uTop; uniform vec3 uBot; uniform vec3 uA; uniform vec3 uB; uniform vec3 uW; uniform float uGain; uniform float uWisp;
-      uniform vec3 uGlow; uniform float uGlowA; uniform vec3 uGlowDir; uniform vec4 uRot; uniform float uT; uniform vec2 uShift; varying vec3 vD;
+      uniform vec3 uGlow; uniform float uGlowA; uniform vec3 uCool; uniform vec3 uPearl; uniform vec3 uWarm; uniform float uGradK; uniform vec3 uBeam; uniform float uBeamK; uniform float uPort; uniform vec3 uWarmP; uniform vec3 uGlowDir; uniform vec4 uRot; uniform float uT; uniform vec2 uShift; varying vec3 vD;
       vec4 N(vec2 p){ return texture2D(tN, p); }
       vec3 rot(vec3 d, vec2 cs){ return vec3(cs.x*d.x - cs.y*d.z, d.y, cs.y*d.x + cs.x*d.z); }
       vec2 st(vec3 d){ return d.xz / (1.0 - min(d.y, .6)); }          // stereografisch von oben: winkeltreu, glatt unter dem Horizont
@@ -77,7 +78,14 @@ export function skyDome(tile: WebGLRenderTarget, lite = false): Dome {
         float wisp = nb.g * smoothstep(.28, .66, broad) * (.5 + .9*fine);
         // Kontur der Massen: eine dünne, unterbrochene Lichtkante (pixelscharf über die Bildschirmableitung), wie die Staubränder in D1e, nur blass und kühl
         float gw = max(fwidth(broad), .00005); float ed = abs(broad - .56) / gw; float edge = (exp(-ed*ed*.07)*.7 + exp(-ed*ed*.012)*.3) * (.2 + .8*smoothstep(.35, .7, nb.a));
+        // D1h (nur Hell, uGradK = 0 im Dunkel): Morgendämmerung als Verlauf quer über das Bild (kühl links oben, warm rechts unten), nur unter dem Nebel
+        vec3 dg = rot(d, uRot.xy);   // der Verlauf folgt der Kamera zu 60 % (wie die ferne Schicht): beim Fokus kippt Kühl/Warm nicht um
+        float gq = smoothstep(-.95, -.18, dg.x*.55 + dg.z*.85 + (q.x - pA.x)*.5);
+        vec3 gc = mix(mix(uCool, uPearl, smoothstep(.0, .55, gq)), mix(uWarm, uWarmP, uPort), smoothstep(.45, 1.0, gq));   // D1i: Hochformat: unten Perlmutt-Flieder statt Pfirsich
+        col = mix(col, gc, uGradK);
         col += (neb * (.65 + .7*fine) ) * uGain + uW * (wisp + edge*.55) * uWisp;
+        // Lichtbänder (Hell, uBeamK = 0 im Dunkel): weiche, breite Schrägbänder, langsam wandernd, von der Nebelmasse moduliert
+        float sh = dot(st(d), vec2(.80, -.60)); float bm = sin(sh*5.2 + w.x*5.0 + uT*.011) * .5 + .5; bm = smoothstep(.45, 1.0, bm); col += uBeam * uBeamK * bm * (.35 + .9*L2.r);
         float l = max(dot(d, uGlowDir), 0.0); col += uGlow * (pow(l, 2.2)*.55 + pow(l, 9.0)*.45) * uGlowA;
         gl_FragColor = vec4(col, 1.0); }`,
   });
