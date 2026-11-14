@@ -8,8 +8,8 @@ export class ConfigFehler extends Error {}
 const istText = (v) => typeof v === 'string' && v.length > 0;
 const liste = (v) => (Array.isArray(v) ? v.filter(istText) : []);
 /** Farbidentität eines Agenten: zwei oder drei Farben als #rrggbb ([dunkel, hell] oder [dunkel, hell, Körper]); alles andere entfällt
- *  (dann gilt der Standard-Satz der Oberfläche). Ohne dritte Farbe nimmt die Oberfläche den hellen Ton auch als Körperton. */
-const farbSatz = (v) => (Array.isArray(v) && (v.length === 2 || v.length === 3) && v.every((w) => typeof w === 'string' && /^#[0-9a-f]{6}$/i.test(w)) ? v.map((w) => w.toLowerCase()) : null);
+ *  (dann gilt der Standard-Satz). Ohne dritte Farbe gilt der helle Ton auch als Körperton. Gilt auch für Projekte im Register (server/projekte.mjs). */
+export const farbSatz = (v) => (Array.isArray(v) && (v.length === 2 || v.length === 3) && v.every((w) => typeof w === 'string' && /^#[0-9a-f]{6}$/i.test(w)) ? v.map((w) => w.toLowerCase()) : null);
 
 /** Standardort der Konfigurationsdatei: $XDG_CONFIG_HOME/agentic-os/<mandant>.json bzw. ~/.config/… */
 export function configPfad(mandant, env = process.env) {

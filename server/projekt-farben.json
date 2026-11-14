@@ -1,0 +1,102 @@
+{
+  "schema": "cockpit.projekt-farben/1",
+  "hinweis": "D1j: Standard-Farbsatz für Projekte im Orbit. Projekte bekommen der Reihe nach (Platz-Index aus dem Register) einen Eintrag; nach dem letzten beginnt der Satz von vorn. Jedes Projekt kann im Register eigene Farben setzen (farbe: [dunkel, hell, Körper], Prüfung wie agenten[].farbe). Index 0 dunkel = heller Ton für Zeichen und Text auf dunklem Glas (mind. 4,5 : 1), Index 1 hell = dunkler Ton für Zeichen und Text auf hellem Glas (mind. 4,5 : 1), Index 2 Körper = satter Glaston (nur Fläche, nie Text). Geprüft mit werkzeuge/farbsatz.py. Der Server (server/projekte.mjs) vergibt die Farben; die Oberfläche bekommt sie im Stand.",
+  "satz": [
+    {
+      "name": "Smaragd",
+      "farbe": [
+        "#4fe0b8",
+        "#0a6650",
+        "#0aa57f"
+      ]
+    },
+    {
+      "name": "Indigo",
+      "farbe": [
+        "#a9acff",
+        "#3a3db5",
+        "#4b4fd1"
+      ]
+    },
+    {
+      "name": "Honig",
+      "farbe": [
+        "#f3cf6b",
+        "#704c00",
+        "#e9a512"
+      ]
+    },
+    {
+      "name": "Orchidee",
+      "farbe": [
+        "#f39ae4",
+        "#8a2379",
+        "#d93cbf"
+      ]
+    },
+    {
+      "name": "Koralle",
+      "farbe": [
+        "#ffa47d",
+        "#9c370c",
+        "#f0612c"
+      ]
+    },
+    {
+      "name": "Limette",
+      "farbe": [
+        "#b5ec6b",
+        "#3a650a",
+        "#6fbf1a"
+      ]
+    },
+    {
+      "name": "Türkis",
+      "farbe": [
+        "#6fdcf2",
+        "#08617a",
+        "#10b2d4"
+      ]
+    },
+    {
+      "name": "Violett",
+      "farbe": [
+        "#c2a8ff",
+        "#5832c0",
+        "#8a5cf5"
+      ]
+    },
+    {
+      "name": "Kobalt",
+      "farbe": [
+        "#8db2ff",
+        "#2147b0",
+        "#2f6bff"
+      ]
+    },
+    {
+      "name": "Pflaume",
+      "farbe": [
+        "#e3a2db",
+        "#7a2672",
+        "#8e2f86"
+      ]
+    },
+    {
+      "name": "Rubin",
+      "farbe": [
+        "#ff98b3",
+        "#9e163c",
+        "#e43d6a"
+      ]
+    },
+    {
+      "name": "Tanne",
+      "farbe": [
+        "#86d9ab",
+        "#1a6540",
+        "#1f7a4c"
+      ]
+    }
+  ]
+}

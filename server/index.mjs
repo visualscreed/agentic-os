@@ -10,6 +10,7 @@ import * as skillsQuelle from './quellen/skills.mjs';
 import * as inboxQuelle from './quellen/inbox.mjs';
 import { mitZeitlimit } from './quellen/hilfen.mjs';
 import { orbitObjekte, agentenLage, ORBIT_TAGE } from './orbit.mjs';
+import { projektLage } from './projekte.mjs';
 import { baueSuchIndex } from './suche.mjs';
 
 const QUELLEN = [
@@ -98,7 +99,7 @@ export function erstelleIndex({ config, pfade, text, zustand, log, abruf, uhr = 
     generation++;
     stand = {
       generation, zeit: t0, dauer_ms: Date.now() - t0, quellen, ...oeffentlich, agenten,
-      orbit: { tage: ORBIT_TAGE, objekte: orbit },
+      orbit: { tage: ORBIT_TAGE, projekte: projektLage({ projekte: register.projekte, inbox, objekte: orbit, jetzt: t0 }), objekte: orbit },
       suchIndex: baueSuchIndex(oeffentlich, namen),
       dateien: dat.dateien, skillsIntern: sk.intern, registerIntern: register,
     };
