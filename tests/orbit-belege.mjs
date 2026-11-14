@@ -12,9 +12,11 @@
 //   --lighthouse  Anzahl Läufe je Seite (Heute in Automatik, Inbox); Rohdaten nach --aus (Standard .tmp/orbit-messung), Tabelle auf die Konsole.
 //                 --bench-min <n>: Läufe mit geringerer Rechenleistung (benchmarkIndex) gelten als gestört. Gemessen wird die dunkle Fassung (--hell: die helle); „angemeldet“ und „himmel“ in der Tabelle belegen, was geladen wurde.
 //                 --last-max <n>: vor jedem Lauf warten, bis die Last des Rechners (1-Minuten-Mittel aus /proc/loadavg) unter n liegt
-//                 (höchstens --last-warten Minuten, Standard 20); die Last vor und nach jedem Lauf steht im Ergebnis.
+//                 (höchstens --last-warten Minuten, Standard 20); die Last vor und nach jedem Lauf steht im Ergebnis. Ein Lauf zählt dann nur,
+//                 wenn die Last auch nach dem Lauf unter n liegt; sonst gilt er als gestört und wird wiederholt bzw. verworfen.
 //   --d1i         Belege zur Abnahme D1i in diesen Ordner (z. B. docs/belege/orbit-d1i): Bilder 390, 1024, 1440 in beiden Stimmungen
-//                 (2D, 3D, Fokus, Ablage, Suche, Fallback ohne Transparenz), dazu Messwerte: Kontrast je Ansicht, Zahl der Flächen mit
+//                 (2D, 3D, Fokus, Ablage, Suche; Fallback-Bilder sparsam: ohne Transparenz bei 390 und 1440, ohne backdrop-filter bei 390),
+//                 dazu Messwerte bei jeder Breite: Kontrast je Ansicht, Zahl am Kern, Himmelsfarbe unten, Zahl der Flächen mit
 //                 backdrop-filter, Farben der 2D-Scheiben, Fallback. Braucht --web3d. --ohne-bf <dist>: Kopie des Builds, in der die
 //                 @supports-Regel „ohne backdrop-filter“ immer greift (Gegenprobe für Browser ohne backdrop-filter).
 //   --web         anderer Build (z. B. der Stand vor dem Orbit, zum Vergleich)
