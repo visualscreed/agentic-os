@@ -202,10 +202,10 @@ test('E3 Neue Inbox-Datei erscheint spätestens nach einem Scan-Intervall, „er
   s = await index.scanne();
 });
 
-test('Orbit und Agenten: Objekte hängen am erzeugenden Agenten, Commits gebündelt, Zustand „wartet“ bei offener Frage', () => {
+test('Orbit und Agenten: Objekte hängen an ihrem Projekt (sonst am HQ), Commits gebündelt, Zustand „wartet“ bei offener Frage', () => {
   const o = s.orbit.objekte;
-  assert.ok(o.length > 5 && o.length <= 48);
-  for (const x of o) { assert.ok(['entwurf', 'pdf', 'bild', 'bericht', 'commit', 'skill'].includes(x.art)); assert.ok(config.agenten.some((a) => a.id === x.agent)); assert.ok(x.alter >= 0 && x.alter <= 7); assert.ok(x.ziel.startsWith('/')); }
+  assert.ok(o.length > 5);
+  for (const x of o) { assert.ok(['entwurf', 'pdf', 'bild', 'bericht', 'commit', 'skill'].includes(x.art)); assert.ok(['alpha', 'beta', 'gamma', 'hq'].includes(x.gruppe), x.gruppe); assert.ok(x.alter >= 0 && x.alter <= 7); assert.ok(x.ziel.startsWith('/')); }
   const commits = o.filter((x) => x.art === 'commit' && x.projekt === 'alpha');
   assert.ok(commits.some((x) => x.n >= 2 && /Commits$/.test(x.titel)), 'Commits im 60-Minuten-Fenster sind ein Objekt');
   assert.ok(o.some((x) => x.art === 'skill' && x.titel === 'Skill neu-skill' && x.status === 'neu' && x.agent === 'coder'));
@@ -221,7 +221,7 @@ test('Suche: UND-Verknüpfung, Feldgewichte, Tippfehler, Füllwörter, Gruppen i
   const kal = g('kalender');
   assert.deepEqual(kal.map((x) => x.gruppe), ['inbox', 'projekte', 'artefakte', 'commits'], 'feste Reihenfolge; das Projekt trifft über seinen Stand-Text');
   assert.equal(kal[0].treffer[0].ziel, `/inbox/${f.ids.frage}`);
-  assert.deepEqual(kal[0].treffer[0].orbit_ids, ['agent:designer']);
+  assert.deepEqual(kal[0].treffer[0].orbit_ids, ['projekt:alpha']);
   assert.equal(g('screenshots von coder').length, 0, 'UND: beide Wörter müssen vorkommen');
   assert.equal(g('screenshots von alpha')[0].gruppe, 'artefakte', 'Füllwort „von“ zählt nicht');
   assert.equal(g('kalnder')[0].treffer.length > 0, true, 'ein Tippfehler');

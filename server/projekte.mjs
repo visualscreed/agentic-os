@@ -1,7 +1,9 @@
 // D1j: Projekte im Orbit. Reine Funktionen: wer kreist (Teilnehmer), wo (Platz), in welcher Farbe und mit welchem Zeichen.
 // Regeln: design-v10/SPEC.md, Abschnitte 3 bis 5 und 14.2 (der Server rechnet Platz, Farbe und Zeichen; die Oberfläche zeigt nur an).
-import satz from './projekt-farben.json' with { type: 'json' };
+import fs from 'node:fs';
 import { farbSatz } from './config.mjs';
+
+const satz = JSON.parse(fs.readFileSync(new URL('./projekt-farben.json', import.meta.url), 'utf8'));
 
 /** Je Bahn höchstens so viele Projekte; danach beginnt die nächste Bahn. */
 export const BAHN_PLAETZE = 10;

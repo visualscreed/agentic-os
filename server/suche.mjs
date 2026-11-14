@@ -33,10 +33,11 @@ function wortGuete(tok, feld) {
 /** Baut den Index. `s` = Stand des Index (öffentliche Daten), `namen` = { projekt(slug), agent(id) }. */
 export function baueSuchIndex(s, namen) {
   const docs = [];
+  const slugs = new Set(s.register.projekte.map((p) => p.slug));
   const add = (t, felder) => docs.push({ t, felder: felder.filter((f) => f.text).map((f) => ({ w: f.w, ws: woerter(f.text) })) });
   for (const e of s.inbox) {
     const art = e.art === 'freigabe' ? 'Freigabe' : e.art === 'info' ? 'Info' : 'Frage';
-    add({ id: 'inbox:' + e.id, gruppe: 'inbox', titel: e.titel, meta: [art, namen.agent(e.von.agent), namen.projekt(e.projekt), e.status].join(' · '), ziel: `/inbox/${e.id}`, orbit_ids: ['agent:' + e.von.agent], zeit: e.erstellt, art: e.art },
+    add({ id: 'inbox:' + e.id, gruppe: 'inbox', titel: e.titel, meta: [art, namen.agent(e.von.agent), namen.projekt(e.projekt), e.status].join(' · '), ziel: `/inbox/${e.id}`, orbit_ids: slugs.has(e.projekt) ? ['projekt:' + e.projekt] : [], zeit: e.erstellt, art: e.art },
       [{ text: e.titel, w: 5 }, { text: e.frage, w: 1.5 }, { text: namen.projekt(e.projekt) + ' ' + e.projekt, w: 2 }, { text: namen.agent(e.von.agent), w: 2 }, { text: e.optionen.map((o) => o.label).join(' '), w: 1 }]);
   }
   for (const p of s.register.projekte) {

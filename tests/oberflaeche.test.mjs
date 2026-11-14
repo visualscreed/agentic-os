@@ -144,17 +144,17 @@ test('Orbit-Schnittstelle: ein Einhängepunkt, Doku nennt jedes Feld, Server lie
   const jetzt = Date.now(); const iso = (h) => new Date(jetzt - h * 3600000).toISOString();
   const agenten = [{ id: 'hq', name: 'HQ', rolle: 'Hauptagent', kuerzel: 'H' }, { id: 'coder', name: 'Coder', rolle: 'Umsetzung', kuerzel: 'C' }];
   const objekte = orbitObjekte({
-    agenten, jetzt,
+    slugs: new Set(['alpha']), jetzt,
     artefakte: [{ id: 'a1', art: 'bild', von: 'coder', zeit: iso(2), titel: 'Screens', anzahl: 3, projekt: 'alpha' }, { id: 'alt', art: 'pdf', von: 'coder', zeit: iso(24 * 9), titel: 'Alt', anzahl: 1, projekt: 'alpha' }],
     commits: { alpha: { main: [{ hash: 'abc1234', zeit: iso(1), agent: 'coder', text: 'Eins' }, { hash: 'abc1235', zeit: iso(1.2), agent: 'coder', text: 'Zwei' }], branches: [] } },
-    skills: [{ name: 'neu', art: 'skill', status: 'neu', agent: 'unbekannt', zeit: iso(3), projekt: null }],
+    skills: [{ name: 'neu', art: 'skill', status: 'neu', agent: 'Unbekannt!', zeit: iso(3), projekt: null }],
   });
   assert.equal(objekte.length, 3, 'älter als 7 Tage fehlt, zwei Commits sind gebündelt');
   for (const o of objekte) {
     for (const f of ['id', 'art', 'agent', 'zeit', 'alter', 'titel', 'n', 'projekt', 'ziel', 'ids']) { assert.ok(f in o, `Objekt ohne ${f}`); assert.ok(doku.includes('| `' + f + '` |'), `Doku ohne Objekt-Feld ${f}`); }
     assert.ok(o.ziel.startsWith('/'));
   }
-  assert.equal(objekte.find((o) => o.art === 'skill').agent, 'hq', 'unbekannter Urheber hängt am ersten Agenten');
+  assert.equal(objekte.find((o) => o.art === 'skill').agent, 'hq', 'ungültiger Urheber wird hq');
   assert.deepEqual(objekte.find((o) => o.art === 'commit').ids, ['commit:abc1234', 'commit:abc1235']);
   const lage = agentenLage({ agenten, inbox: [], commits: {}, artefakte: [], skills: [] });
   for (const f of ['agent', 'zustand', 'offen', 'detail', 'lebenszeichen']) { assert.ok(f in lage[0]); assert.ok(doku.includes('`' + f + '`'), `Doku ohne ${f}`); }

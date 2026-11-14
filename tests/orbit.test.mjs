@@ -105,6 +105,46 @@ test('Lage im Orbit: Helligkeit, Abstand und Ausblenden folgen dem Alter (neu = 
   assert.equal(O.deckkraft(2), 1); assert.equal(O.deckkraft(6.5), 0.5); assert.equal(O.deckkraft(8), 0);
 });
 
+// ───────────────────────── Server: Gruppe und Verteilung (D1j) ─────────────────────────
+
+const S = await import('../server/orbit.mjs');
+const sv = (id, gruppe, h, x = {}) => ({ id, art: 'commit', agent: 'coder', gruppe, projekt: gruppe === 'hq' ? null : gruppe, zeit: iso(h), alter: h / 24, titel: id, n: 1, ziel: gruppe === 'hq' ? '/artefakte' : `/projekte/${gruppe}`, ids: ['commit:' + id], ...x });
+const viele = (g, k, ab, schritt = 1) => Array.from({ length: k }, (_, i) => sv(`${g}${i}`, g, ab + i * schritt));
+
+test('Server: Gruppe statt Agent; Urheber bleibt jede gültige Kennung', () => {
+  const o = S.orbitObjekte({ jetzt, slugs: new Set(['alpha']),
+    artefakte: [{ id: 'a1', art: 'bild', von: 'coder', zeit: iso(2), titel: 'X', anzahl: 2, projekt: 'alpha' }, { id: 'a2', art: 'bericht', von: null, zeit: iso(3), titel: 'Y', anzahl: 1, projekt: null }, { id: 'a3', art: 'pdf', von: 'Böse ID', zeit: iso(4), titel: 'Z', anzahl: 1, projekt: 'unbekannt' }],
+    commits: { alpha: { main: [{ hash: 'c1', zeit: iso(1), agent: 'coder', text: 'Eins' }], branches: [] } },
+    skills: [{ name: 's1', art: 'skill', status: 'neu', agent: 'librarian', zeit: iso(5), projekt: null }] });
+  const g = Object.fromEntries(o.map((x) => [x.id, [x.gruppe, x.agent]]));
+  assert.deepEqual(g, { 'o-a1': ['alpha', 'coder'], 'o-a2': ['hq', 'hq'], 'o-a3': ['hq', 'hq'], 'o-c-c1': ['alpha', 'coder'], 'o-s-s1': ['hq', 'librarian'] });
+});
+
+test('Verteilung: Kappen 8 je Projekt und 6 im HQ-Ring, Rest je Gruppe und Art als „N ältere …“, nichts geht verloren', () => {
+  const liste = [...viele('a', 12, 2), ...viele('hq', 9, 2), ...viele('b', 3, 2)];
+  const v = S.verteile(liste, 60, jetzt - 1 * 3600000);
+  const punkte = v.filter((o) => !o.sammel); const je = (g) => punkte.filter((o) => o.gruppe === g).length;
+  assert.deepEqual([je('a'), je('hq'), je('b')], [8, 6, 3]);
+  const sa = v.find((o) => o.id === 'sammel-a-commit');
+  assert.deepEqual([sa.sammel, sa.n, sa.titel, sa.ziel, sa.projekt], [true, 4, '4 ältere Commits', '/projekte/a', 'a']);
+  const sh = v.find((o) => o.id === 'sammel-hq-commit'); assert.deepEqual([sh.ziel, sh.projekt], ['/artefakte', null]);
+  assert.equal(v.reduce((s, o) => s + o.n, 0), liste.reduce((s, o) => s + o.n, 0), 'Summe der Dateien und Commits bleibt');
+  assert.ok(v.every((o, i) => i === 0 || v[i - 1].alter <= o.alter), 'nach Alter sortiert');
+});
+
+test('Verteilung: Budget gilt; jede Gruppe mit Neuem bekommt zuerst ihre zwei neuesten neuen Objekte', () => {
+  const seit = jetzt - 30 * 3600000;
+  const liste = [...['a', 'b', 'c', 'd', 'e'].flatMap((g) => viele(g, 8, 1, .1)), ...viele('f', 3, 20)];
+  const v = S.verteile(liste, 24, seit).filter((o) => !o.sammel);
+  assert.equal(v.length, 24); assert.equal(v.filter((o) => o.gruppe === 'f').length, 2, 'f hätte nach Alter allein keinen Punkt');
+  assert.deepEqual(S.verteile(liste, 24, NaN).filter((o) => !o.sammel && o.gruppe === 'f').length, 0, 'ohne Besuchszeit ist nichts neu');
+  assert.deepEqual(S.verteile([...liste].reverse(), 24, seit).map((o) => o.id), S.verteile(liste, 24, seit).map((o) => o.id), 'stabil, unabhängig von der Eingangsreihenfolge');
+  const voll = S.verteile(liste, 60, seit).filter((o) => !o.sammel);
+  assert.deepEqual(voll.map((o) => o.rang).sort((x, y) => x - y), voll.map((_, i) => i), 'Rang 0 … k−1 ohne Lücke');
+  for (const b of [48, 24]) assert.deepEqual(S.verteile(liste, b, seit).filter((o) => !o.sammel).map((o) => o.id).sort(), voll.filter((o) => o.rang < b).map((o) => o.id).sort(), 'kleinere Stufe = Anfang derselben Reihenfolge, Budget ' + b);
+  assert.ok(S.verteile(liste, 60, seit).filter((o) => o.sammel).every((o) => !('rang' in o)));
+});
+
 // ───────────────────────── Echte Index-Daten über die vorhandene API ─────────────────────────
 
 let f, hs, a, kern, als;

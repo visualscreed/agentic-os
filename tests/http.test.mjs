@@ -345,7 +345,16 @@ test('Kern-Daten: Register, Inbox, Stände, Commits, Skills, Agenten, Orbit, Sys
   assert.ok(k.system.quellen.every((q) => q.ok));
   assert.equal(k.system.anzeige_name, 'Testzentrale'); assert.equal(k.system.gedaechtnis, true); assert.equal(k.system.agenten_live, false);
   assert.equal(k.agenten.length, 5); assert.ok(k.orbit.objekte.length > 0); assert.equal(k.orbit.tage, 7);
-  assert.ok(k.artefakte_anzahl > 5); assert.ok(k.artefakte_letzte.alpha.length === 3 && k.artefakte_letzte.alpha[0].dateien.length <= 4);
+  // D1j: Projekte im Orbit, Objekte gerecht verteilt (höchstens 60 Punkte), Urheber-Namen fertig vom Server
+  assert.deepEqual(k.orbit.projekte.map((p) => p.slug), ['alpha', 'beta', 'gamma']);
+  const beta = k.orbit.projekte.find((p) => p.slug === 'beta');
+  assert.equal(beta.gedaempft, true); assert.equal(beta.offen, 1);
+  assert.ok(k.orbit.projekte.every((p) => typeof p.neu === 'number'), 'neu je Projekt');
+  assert.ok(k.orbit.objekte.filter((o) => !o.sammel).length <= 60);
+  assert.ok(k.orbit.objekte.filter((o) => !o.sammel).every((o) => Number.isInteger(o.rang) && !('neu' in o)));
+  assert.ok(k.artefakte_anzahl > 5); assert.ok(k.artefakte_letzte.alpha.length === 4 && k.artefakte_letzte.alpha[0].dateien.length <= 4);
+  assert.equal(k.urheber.coder, 'Coder', 'Name aus der Konfiguration gewinnt');
+  for (const o of k.orbit.objekte) assert.equal(typeof k.urheber[o.agent], 'string', 'Urheber-Name für ' + o.agent);
   assert.ok(typeof k.neu.artefakte === 'number' && !Number.isNaN(Date.parse(k.neu.seit)));
   assert.equal(k.suchIndex, undefined); assert.equal(k.dateien, undefined); assert.equal(k.registerIntern, undefined);
   const etag = r.kopf.get('etag');
@@ -422,6 +431,22 @@ test('Gedächtnis-Suche: enger Aufruf, Sperrliste verwirft Treffer, Text-Filter,
     assert.equal((await c.hole('/api/suche/gedaechtnis', { als: cc, methode: 'POST', json: { q: 'kalender' } })).status, 404);
     assert.equal((await c.hole('/api/kern', { als: cc })).json.system.gedaechtnis, false);
   } finally { await c.stopp(); aufraeumen(heim3.heim); }
+});
+
+test('Urheber: ohne „coder“ in der Konfiguration behalten Commits ihre Marke, der Name kommt aus den Identitäten', async () => {
+  const heim4 = baueHeim('ohne-coder'); schreibeOberflaeche(heim4.heim);
+  const c = await starteApp(testConfig(heim4.heim, hs.url, { agenten: config.agenten.filter((x) => x.id !== 'coder') }));
+  try {
+    const cc = (await c.richteEin()).cookie;
+    const k = (await c.hole('/api/kern', { als: cc })).json;
+    assert.ok(!k.agenten.some((l) => l.agent.id === 'coder'));
+    const commits = k.orbit.objekte.filter((o) => o.art === 'commit');
+    assert.ok(commits.length > 0 && commits.some((o) => o.agent === 'coder'), 'Commit-Objekte behalten agent: coder');
+    assert.equal(k.urheber.coder, 'Umsetzung');
+    const r = (await c.hole('/api/suche?q=varianten&typ=commits', { als: cc })).json;
+    const t = r.gruppen.find((g) => g.gruppe === 'commits').treffer[0];
+    assert.match(t.meta, /Umsetzung/);
+  } finally { await c.stopp(); aufraeumen(heim4.heim); }
 });
 
 // ───────────────────────── E10 Mandanten ─────────────────────────

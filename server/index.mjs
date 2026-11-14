@@ -11,6 +11,7 @@ import * as inboxQuelle from './quellen/inbox.mjs';
 import { mitZeitlimit } from './quellen/hilfen.mjs';
 import { orbitObjekte, agentenLage, ORBIT_TAGE } from './orbit.mjs';
 import { projektLage } from './projekte.mjs';
+import { urheberName } from './urheber.mjs';
 import { baueSuchIndex } from './suche.mjs';
 
 const QUELLEN = [
@@ -91,10 +92,10 @@ export function erstelleIndex({ config, pfade, text, zustand, log, abruf, uhr = 
       inbox, fehler: ib.fehler, stand: hs.stand, commits: git.commits, artefakte: dat.artefakte, skills: sk.skills, erkannt: erkanntNeu,
     };
     const agenten = agentenLage({ agenten: config.agenten, inbox, commits: git.commits, artefakte: dat.artefakte, skills: sk.skills });
-    const orbit = orbitObjekte({ artefakte: dat.artefakte, commits: git.commits, skills: sk.skills, agenten: config.agenten, jetzt: t0 });
+    const orbit = orbitObjekte({ artefakte: dat.artefakte, commits: git.commits, skills: sk.skills, slugs: new Set(register.projekte.map((p) => p.slug)), jetzt: t0 });
     const namen = {
       projekt: (slug) => (register.projekte.find((p) => p.slug === slug) || {}).name || (slug === 'hq' ? config.anzeige_name : slug),
-      agent: (id) => (config.agenten.find((a) => a.id === id) || {}).name || id,
+      agent: (id) => urheberName(id, config),
     };
     generation++;
     stand = {
