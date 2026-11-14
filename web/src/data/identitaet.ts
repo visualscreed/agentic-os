@@ -3,7 +3,8 @@
 // Konfiguration des Mandanten (agenten[].farbe, vom Server geprüft und mit den Agenten ausgeliefert).
 // Unbekannte Agenten bekommen der Reihe nach einen Eintrag aus „reserve“, damit jede neue Rolle sofort unterscheidbar ist.
 
-export type Form = 'kreisel' | 'knoten' | 'kubus' | 'linse' | 'stapel' | 'kapsel' | 'kristall';
+/** 'planet' = Glaskugel eines Projekts (D1j). Nur die Szene setzt sie; in der Konfiguration (identitaeten.json) ist sie nicht wählbar (fehlt in FORMEN). */
+export type Form = 'kreisel' | 'knoten' | 'kubus' | 'linse' | 'stapel' | 'kapsel' | 'kristall' | 'planet';
 export type BewegungArt = 'kreisel' | 'schweben' | 'puls' | 'scan' | 'kreisen' | 'ruhig';
 export type Form2d = 'rund' | 'blatt' | 'quadrat' | 'sechseck' | 'pille' | 'tropfen' | 'raute';
 export interface Identitaet {

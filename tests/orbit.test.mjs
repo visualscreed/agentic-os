@@ -160,7 +160,8 @@ test('Echter Index: Inbox speist Kern-Zahl, Zustand und offene Fragen je Agent; 
   for (const p of kern.orbit.projekte) assert.equal(p.ueberfaellig, offen.filter((e) => e.projekt === p.slug && e.frist && Date.parse(e.frist) < Date.now()).length, p.slug);
   const idt = I.identitaetenAus(IDENT, kern.agenten.map((l) => l.agent));
   assert.equal(idt.size, 5);
-  for (const z of ['arbeitet', 'wartet', 'bereit', 'still', 'fehler']) assert.match(lies(path.join(WEB, 'src/orbit/orbit3d/scene.ts')), new RegExp(`'${z}'`), 'Szene kennt den Zustand ' + z);
+  // D1j: Die Szene zeichnet Projekte, und Projekte kennen nur „wartet“ und „bereit“ (Ring); die fünf Agenten-Zustände prüft die Szene nicht mehr.
+  for (const z of ['wartet', 'bereit']) assert.match(lies(path.join(WEB, 'src/orbit/orbit3d/scene.ts')), new RegExp(`'${z}'`), 'Szene kennt den Zustand ' + z);
 });
 
 // ───────────────────────── Nichts Gesperrtes im Orbit ─────────────────────────

@@ -140,3 +140,35 @@ test('Urheber: geerbte Eigenschaften sind keine Namen (constructor, toString)', 
   for (const id of ['constructor', 'toString', '__proto__']) assert.equal(A.agentName({ urheber: {}, agenten: [] }, id), id.charAt(0).toUpperCase() + id.slice(1), id);
   assert.equal(A.agentName({ urheber: { coder: 42 }, agenten: [] }, 'coder'), 'Coder', 'nur Text gilt als Name');
 });
+
+// ───────────────────────── 3D-Szene D1j (Aufgabe 6) ─────────────────────────
+const PL = await import('../web/src/orbit/orbit3d/plaetze.ts');
+const { zeichenFarbe, kontrast, PROJEKT } = await import('../web/src/orbit/orbit3d/stimmung.ts');
+const SATZ = JSON.parse(lies(path.join(REPO, 'server/projekt-farben.json'))).satz;
+const misch = (a, b, t) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('');
+
+test('Plätze 3D: Radius je Bahn, feste Höhe je Projekt, Gleiten ohne Überschwingen, Aufwachsen und Schrumpfen', () => {
+  assert.equal(PL.bahnRadius(0), 4.9); assert.ok(Math.abs(PL.bahnRadius(1) - 7.105) < 1e-9);
+  assert.equal(PL.projektHoehe('alpha', 0), PL.projektHoehe('alpha', 0)); assert.ok(Math.abs(PL.projektHoehe('alpha', 0)) <= 0.28);
+  assert.ok(Math.abs(PL.projektHoehe('x', 1) - PL.projektHoehe('x', 0) - 0.2) < 1e-9);
+  let x = 0; for (let i = 0; i < 70; i++) { x = PL.gleite(x, 1, 1 / 60); assert.ok(x <= 1); } assert.ok(x > 0.95, '≈ 1,2 s bis 95 %');
+  assert.equal(PL.wachse(0), 0); assert.equal(PL.wachse(0.9), 1); assert.ok(PL.wachse(0.45) > 0.5); assert.equal(PL.schrumpfe(0.6), 0);
+  assert.ok(Math.abs(PL.hqRingRadius(0) - 1.18) < 1e-9 && Math.abs(PL.hqRingRadius(1) - 1.5) < 1e-9);
+});
+
+test('H3: Zeichen auf der Kugel mindestens 3 : 1 in beiden Stimmungen, für den ganzen Satz und für eigene Farben', () => {
+  const faelle = [...SATZ.map((s) => s.farbe), ['#333333', '#202020', '#404040'], ['#ffffff', '#f0f0f0', '#e0e0e0']];
+  for (const f of faelle) {
+    assert.ok(kontrast(zeichenFarbe(f, 'dunkel').fill, misch('#060a12', f[2], 0.42)) >= 3, 'dunkel ' + f);
+    assert.ok(kontrast(zeichenFarbe(f, 'hell').fill, f[2]) >= 3, 'hell ' + f);
+  }
+  assert.equal(PROJEKT.ringBereit, 0.1); assert.equal(PROJEKT.innerK, 0.5);
+});
+
+test('Szene D1j im Code: HQ-Kreisel in der Mitte, Abgleich über die Kennung, Schutz bleibt verdrahtet', () => {
+  const sz = lies(path.join(WEB, 'src/orbit/orbit3d/scene.ts'));
+  assert.match(sz, /private buildHq\(/); assert.match(sz, /buildAgentForm\(/); assert.match(sz, /buildProjektForm/); assert.match(sz, /bahnRadius/); assert.match(sz, /gleite\(/);
+  assert.doesNotMatch(sz, /WINKEL\[i % 5\]/, 'keine Plätze nach Listenposition');
+  for (const f of ['scene.ts', 'agenten.ts']) assert.doesNotMatch(lies(path.join(WEB, 'src/orbit/orbit3d', f)), /const hashS? = \(s: string\)/, f + ': Hash nur in plaetze.ts');
+  assert.equal(PL.hashS('alpha'), PL.hashS('alpha')); assert.ok(PL.hashS('alpha') >= 0 && PL.hashS('alpha') <= 1);
+});

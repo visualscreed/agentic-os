@@ -1,17 +1,18 @@
 // Orbit in 3D: React-Hülle um die Szene (nachgeladener Chunk). Echte Schaltflächen (Projekte, HQ) liegen als DOM über dem Canvas,
 // damit Tastatur, Screenreader und Fokus wie in der 2D-Fassung funktionieren; die Szene liefert nur die Bildschirmpositionen.
 // Alles kommt über die Props der Schnittstelle (docs/orbit-schnittstelle.md); die Szene selbst kennt weder React noch die App.
-// D1j, Übergang (Aufgabe 5): Projekte stehen als Körper der bisherigen Szene im Orbit; Szene, Etiketten und Mini-Karte folgen in Aufgabe 6 und 7.
+// D1j: HQ in der Mitte, Projekte als Glaskugeln auf ihren Plätzen (Szene: scene.ts). Etiketten und Mini-Karte stehen noch wie im Übergang.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../app/AppContext';
 import type { ProjektLage } from '../../api/typen';
 import { FAECHER_MAX_PROJEKT, fokusObjekteProjekt, punkteFuerStufe, uebersichtMax, uebersichtProjekt, type ProjektObj } from '../../data/orbit-projekte';
 import { imUhrzeigersinn, kurzName, zeile } from '../../data/projekte';
-import { notfallIdentitaet, type Identitaet } from '../../data/identitaet';
+import { useKern } from '../../data/Daten';
+import { urheberVon } from '../../config/identitaeten';
 import { ProjektMark } from '../../components/ProjektMark';
 import { Zaehler } from '../Stage';
 import type { OrbitProps } from '../schnittstelle';
-import { OrbitScene, type LabelPos, type SceneAgent, type Tier, type Tokens } from './scene';
+import { OrbitScene, type LabelPos, type SceneProjekt, type Tier, type Tokens } from './scene';
 import { OrbitMini } from './OrbitMini';
 import { platziere, type Mass, type Rechteck } from '../etiketten';
 
@@ -44,8 +45,6 @@ function readTokens(stimmung: 'dunkel' | 'hell'): Tokens {
 
 /** Punkte je Gerätestufe: so viel vom Rang des Servers wird gezeichnet (einziger Ort dieser Zahlen in der Oberfläche) */
 const BUDGET: Record<Tier, number> = { hoch: 60, mittel: 48, niedrig: 24 };
-/** Übergang: ein Projekt als Körper der Szene (Kapsel in der Projektfarbe); Aufgabe 6 ersetzt das durch die Glaskugel mit Zeichen */
-const projektIdentitaet = (l: ProjektLage): Identitaet => ({ ...notfallIdentitaet(l.slug), name: l.name, form: 'kapsel', farbe: [...l.farbe] });
 
 interface Props extends OrbitProps {
   /** Szene-Objekte (aus daten.objekte, mit „neu seit dem letzten Besuch“) */
@@ -57,6 +56,8 @@ interface Props extends OrbitProps {
 
 export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier, onReady, onFallback, onZuLangsam }: Props) {
   const { palette } = useApp();
+  const hqIdt = urheberVon(useKern().agenten, 'hq'); // HQ-Kreisel in der Mitte und Farbe des HQ-Rings (Mandanten-Farbe, sonst Standard-Satz)
+  const hqRef = useRef(hqIdt); hqRef.current = hqIdt;
   const lage = daten.projekte; const wartet = daten.wartet; const ueber = daten.ueberfaellig;
   const { fokusProjekt, auswahl: fokusSel, artFilter, treffer, hover, stimmung } = zustand;
   const { setzeFokusProjekt, setzeAuswahl, oeffneProjekt } = aktionen;
@@ -79,7 +80,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
   const sichtRef = useRef<() => void>(() => {});
   const cb = useRef({ onReady, onFallback, onZuLangsam }); cb.current = { onReady, onFallback, onZuLangsam };
 
-  const sceneAgents = useMemo<SceneAgent[]>(() => lage.map((l) => ({ id: l.slug, kuerzel: l.zeichen, zustand: l.zustand, offen: l.offen, idt: projektIdentitaet(l), ueber: l.ueberfaellig > 0 })), [lage]);
+  const sceneProjekte = useMemo<SceneProjekt[]>(() => lage.map((l) => ({ id: l.slug, zeichen: l.zeichen, zustand: l.zustand, offen: l.offen, ueber: l.ueberfaellig > 0, gedaempft: l.gedaempft, farbe: l.farbe, platz: { bahn: l.platz.bahn, winkel: l.platz.winkel } })), [lage]);
   const reihe = useMemo(() => imUhrzeigersinn(lage), [lage]); // Pfeiltasten: im Uhrzeigersinn wie im Bild
 
   // Punkte des Projekts im Fokus, neueste zuerst: Reihenfolge des Fächers (entspricht den Zeilen in der Fokus-Ebene)
@@ -147,12 +148,13 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
           onFallback: (g) => { if (dead) return; if (/kontext/i.test(g)) cb.current.onFallback(g); else cb.current.onZuLangsam(g); },
           onStufe: (i) => { h.dataset.stufe = String(i); }, // Stufe der Qualitätsregelung (0 = voll), für Diagnose und Prüfung
           onReady: () => { cb.current.onReady(); setHint(true); hintT = window.setTimeout(() => setHint(false), 6000); },
+          hq: hqRef.current,
         });
       } catch { cb.current.onFallback('Szene nicht startbar'); return; }
       sc.current = scene;
       h.dataset.stufe = String(scene.qualitaet().stufe);
       if (pruef.tier) setTierNow(pruef.tier);
-      scene.setData(sceneAgents, objsRef.current, { wartet, ueber });
+      scene.setData(sceneProjekte, objsRef.current, { wartet, ueber });
       applyInsets();
       if (fokusRef.current) scene.setFocus(fokusRef.current, fanRef.current);
       vis();
@@ -178,7 +180,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
   }, [agentIds]);
 
   // ---- Daten, Stimmung, Filter, Treffer, Fokus ----
-  useEffect(() => { sc.current?.setData(sceneAgents, punkte, { wartet, ueber }); }, [sceneAgents, punkte, wartet, ueber]);
+  useEffect(() => { sc.current?.setData(sceneProjekte, punkte, { wartet, ueber }); }, [sceneProjekte, punkte, wartet, ueber]);
   useEffect(() => { const id = requestAnimationFrame(() => sc.current?.applyTokens(readTokens(stimmung))); return () => cancelAnimationFrame(id); }, [stimmung]);
   useEffect(() => { sc.current?.setKinds(artFilter ? new Set(artFilter) : null); }, [artFilter]);
   useEffect(() => { sc.current?.setHighlight(treffer ? new Set(treffer) : null); }, [treffer]);
@@ -203,6 +205,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
   const tap = (x: number, y: number, touch: boolean) => {
     const id = sc.current?.pick(x, y, touch ? 34 : 20) ?? null;
     const o = id ? objsRef.current.find((q) => q.id === id) ?? null : null;
+    if (o && o.gruppe === 'hq') { oeffneRef.current(o); return; } // HQ-Ring: ein Punkt öffnet direkt (kein Fächer, kein Fokus)
     if (o) { if (fokusRef.current !== o.gruppe) { setzeFokusProjekt(o.gruppe); setzeAuswahl(o.id); } else if (selRef.current === o.id) oeffneRef.current(o); else setzeAuswahl(o.id); return; }
     if (fokusRef.current) { if (selRef.current) setzeAuswahl(null); else setzeFokusProjekt(null); }
   };
