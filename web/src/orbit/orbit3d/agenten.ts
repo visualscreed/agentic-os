@@ -265,7 +265,8 @@ export function buildProjektForm(idt: Identitaet, zeichen: string, o: FormOpts):
     dim: (k) => {
       dimNow = k; if (Math.abs(k - lastDim) < .004) return; lastDim = k; const fade = k < .995;
       if (f.m.transparent !== fade) { f.m.transparent = fade; f.m.needsUpdate = true; }
-      f.m.opacity = L(.22, 1, k); zMat.opacity = L(.15, 1, k);
+      // Zeichen: „gedämpft“ (Körper 46 %) lässt es stehen (J8: keine Deckkraft am Text, H3: 3 : 1); erst darunter (Nachbarn im Fokus) tritt es zurück
+      f.m.opacity = L(.22, 1, k); zMat.opacity = L(.15, 1, Math.min(1, k / PROJEKT.gedaempftKoerper));
     },
     tick: (t, _dt, s) => { root.rotation.y = t * .1 * idt.bewegung.tempo * s.slow + ph; },
     variante: (durchsichtig) => { const soll = durchsichtig || lastDim < .995; if (f.m.transparent !== soll) { f.m.transparent = soll; f.m.needsUpdate = true; } },
