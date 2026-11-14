@@ -11,12 +11,19 @@
 //   --pause       zählt gerechnete Bilder der Szene am Handy: Bühne sichtbar, Blatt ganz darüber, wieder sichtbar (braucht --web3d)
 //   --lighthouse  Anzahl Läufe je Seite (Heute in Automatik, Inbox); Rohdaten nach --aus (Standard .tmp/orbit-messung), Tabelle auf die Konsole.
 //                 --bench-min <n>: Läufe mit geringerer Rechenleistung (benchmarkIndex) gelten als gestört. Gemessen wird die dunkle Fassung (--hell: die helle); „angemeldet“ und „himmel“ in der Tabelle belegen, was geladen wurde.
+//                 --last-max <n>: vor jedem Lauf warten, bis die Last des Rechners (1-Minuten-Mittel aus /proc/loadavg) unter n liegt
+//                 (höchstens --last-warten Minuten, Standard 20); die Last vor und nach jedem Lauf steht im Ergebnis.
+//   --d1i         Belege zur Abnahme D1i in diesen Ordner (z. B. docs/belege/orbit-d1i): Bilder 390, 1024, 1440 in beiden Stimmungen
+//                 (2D, 3D, Fokus, Ablage, Suche, Fallback ohne Transparenz), dazu Messwerte: Kontrast je Ansicht, Zahl der Flächen mit
+//                 backdrop-filter, Farben der 2D-Scheiben, Fallback. Braucht --web3d. --ohne-bf <dist>: Kopie des Builds, in der die
+//                 @supports-Regel „ohne backdrop-filter“ immer greift (Gegenprobe für Browser ohne backdrop-filter).
 //   --web         anderer Build (z. B. der Stand vor dem Orbit, zum Vergleich)
 // Der Browser läuft ohne Grafikkarte (Software-WebGL). Die Automatik erkennt das und bleibt bei 2D; für die 3D-Bilder schaltet das Skript
 // „3D trotzdem einschalten“ in der Oberfläche. Bildraten aus diesem Lauf sagen nichts über echte Geräte.
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { erstelleApp } from '../server/http/server.mjs';
 import { erzeugeEinladung } from '../server/auth/einladung.mjs';
@@ -38,6 +45,12 @@ const PAUSE = process.argv.includes('--pause'); // prüft im Belege-Build (--web
 const BENCH_MIN = Number(arg('bench-min', 0)); // Untergrenze der Rechenleistung je Lauf (siehe Lighthouse-Abschnitt)
 const SEITEN = arg('seiten', '').split(',').filter(Boolean); // z. B. --seiten heute-auto
 const HELL_LH = process.argv.includes('--hell'); // Lighthouse misst sonst die dunkle (freigegebene) Fassung
+const D1I = arg('d1i', null);
+const OHNE_BF = arg('ohne-bf', null) ? path.resolve(arg('ohne-bf', '')) : null;
+const LAST_MAX = Number(arg('last-max', 0)); // 0 = Last nicht prüfen
+const LAST_WARTEN = Number(arg('last-warten', 20)) * 60000;
+/** Last des Rechners: 1-Minuten-Mittel der lauffähigen Prozesse (wie „uptime“) */
+const last = () => Number(fs.readFileSync('/proc/loadavg', 'utf8').split(' ')[0]);
 const schlaf = (ms) => new Promise((r) => setTimeout(r, ms));
 const frei = () => new Promise((ok) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const FLAGS = ['--headless=new', '--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-gpu-compositing'];
@@ -69,6 +82,7 @@ async function starte(web = WEB) {
 
 // ---------- Kleiner Zugang zum Browser über das Entwickler-Protokoll (ohne Pakete) ----------
 async function browser({ width, height, dpr = 1, mobile = false, scheme = 'dark', reduced = false, kopf }) {
+  const medien = (x = {}) => [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }, ...(x.transparenz ? [{ name: 'prefers-reduced-transparency', value: 'reduce' }] : [])];
   fs.mkdirSync(TMP, { recursive: true });
   const dir = fs.mkdtempSync(path.join(TMP, 'chrom-'));
   const port = await frei();
@@ -90,9 +104,12 @@ async function browser({ width, height, dpr = 1, mobile = false, scheme = 'dark'
   await send('Network.setExtraHTTPHeaders', { headers: kopf });
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile });
   if (mobile) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] });
+  await send('Emulation.setEmulatedMedia', { features: medien() });
   const b = {
-    konsole,
+    konsole, dpr,
+    /** Einstellung des Geräts „Transparenz reduzieren“ ein- oder ausschalten (prefers-reduced-transparency) */
+    async transparenzReduziert(an) { await send('Emulation.setEmulatedMedia', { features: medien({ transparenz: an }) }); },
+    async bildDaten() { const r = await send('Page.captureScreenshot', { format: 'png' }); return Buffer.from(r.data, 'base64'); },
     async gehe(url, warte = 1200) { await send('Page.navigate', { url }); await schlaf(warte); },
     async js(ausdruck) { const r = await send('Runtime.evaluate', { expression: ausdruck, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; },
     async bis(ausdruck, ms = 30000, was = ausdruck) { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await b.js(ausdruck)) return Date.now() - t0; await schlaf(250); } throw new Error('Zeit abgelaufen: ' + was); },
@@ -224,6 +241,165 @@ async function bilder(s, s3, ordner) {
   return werte;
 }
 
+// ---------- Abnahme D1i: Messungen im Browser ----------
+/** PNG lesen (8 Bit, RGB oder RGBA, ohne Interlacing: das Format der Chromium-Screenshots), ohne Pakete */
+function pngLesen(buf) {
+  let p = 8, w = 0, h = 0, typ = 0; const teile = [];
+  while (p < buf.length) {
+    const len = buf.readUInt32BE(p); const name = buf.toString('latin1', p + 4, p + 8); const d = buf.subarray(p + 8, p + 8 + len);
+    if (name === 'IHDR') { w = d.readUInt32BE(0); h = d.readUInt32BE(4); typ = d[9]; if (d[8] !== 8 || d[12] !== 0) throw new Error('PNG: nur 8 Bit ohne Interlacing'); }
+    else if (name === 'IDAT') teile.push(d); else if (name === 'IEND') break;
+    p += 12 + len;
+  }
+  const k = typ === 6 ? 4 : typ === 2 ? 3 : 0; if (!k) throw new Error('PNG: Farbtyp ' + typ);
+  const roh = zlib.inflateSync(Buffer.concat(teile)); const zeile = w * k; const px = Buffer.alloc(w * h * k);
+  for (let y = 0; y < h; y++) {
+    const f = roh[y * (zeile + 1)], ein = y * (zeile + 1) + 1, aus = y * zeile;
+    for (let x = 0; x < zeile; x++) {
+      const a = x >= k ? px[aus + x - k] : 0, b = y ? px[aus - zeile + x] : 0, c = x >= k && y ? px[aus - zeile + x - k] : 0; let v = roh[ein + x];
+      if (f === 1) v += a; else if (f === 2) v += b; else if (f === 3) v += (a + b) >> 1;
+      else if (f === 4) { const pa = Math.abs(b - c), pb = Math.abs(a - c), pc = Math.abs(a + b - 2 * c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      px[aus + x] = v & 255;
+    }
+  }
+  return { w, h, k, px };
+}
+const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+const hellig = (r, g, b) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+/** Textfarbe aus getComputedStyle: rgb()/rgba() (0 … 255) oder color(srgb …) (0 … 1) */
+function farbeLesen(t) {
+  const z = (t.match(/-?[\d.]+(?:e-?\d+)?%?/g) || []).map((x) => (x.endsWith('%') ? parseFloat(x) / 100 : parseFloat(x)));
+  if (/^color\(srgb/.test(t)) return { r: z[0] * 255, g: z[1] * 255, b: z[2] * 255, a: z[3] ?? 1 };
+  return { r: z[0], g: z[1], b: z[2], a: z[3] ?? 1 };
+}
+/** Sammelt sichtbare Textstücke (Rechteck der Glyphen, berechnete Farbe, Deckkraft aller Vorfahren). Verdeckte und in Listen abgeschnittene zählen nicht. Verfahren wie im Entwurf (design-v9, tools/kontrast.mjs). */
+const TEXTE = `(() => { const res = []; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let n;
+  while ((n = w.nextNode())) { const t = n.textContent.trim(); if (!t) continue; const e = n.parentElement; const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || cs.display === 'none') continue; if (e.closest('.sr-only')) continue;
+    const rg = document.createRange(); rg.selectNodeContents(n); const r = rg.getBoundingClientRect(); if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+    let op = 1; for (let p = e; p; p = p.parentElement) op *= +getComputedStyle(p).opacity; if (op < 0.05) continue;
+    const cx = Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), cy = Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2)); const top = document.elementFromPoint(cx, cy); if (!(top && (e.contains(top) || top.contains(e)))) continue;
+    if (innerWidth < 900 && document.documentElement.dataset.scrolled === '1' && r.top + r.height / 2 > innerHeight - 160) continue; // Handy, gescrollt: die untersten 160 px liegen unter der Ablage der Leisten (.app::after, blendet den Inhalt dort absichtlich aus)
+    let cl = false; for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { const ps = getComputedStyle(p); if (/(auto|scroll|hidden|clip)/.test(ps.overflowY + ps.overflowX)) { const pr = p.getBoundingClientRect(); const iw = Math.max(0, Math.min(r.right, pr.right) - Math.max(r.left, pr.left)), ih = Math.max(0, Math.min(r.bottom, pr.bottom) - Math.max(r.top, pr.top)); if (iw * ih < 0.6 * r.width * r.height) { cl = true; break; } } } if (cl) continue;
+    res.push({ t: t.slice(0, 28), cls: ((e.className && typeof e.className === 'string') ? e.className : '').split(' ')[0] || e.tagName, x: r.left, y: r.top, w: r.width, h: r.height, color: cs.color, fs: parseFloat(cs.fontSize), fw: +cs.fontWeight, op }); }
+  return res; })()`;
+/** Kontrast (WCAG 2.x) aller sichtbaren Texte der Ansicht gegen den fotografierten Hintergrund: Text per CSSOM durchsichtig, Bild, Text zurück.
+ *  Wert je Text = 5. Perzentil der Pixel unter der Glyphenbox (Rechteck um 1 px verkleinert). Soll: 4,5 : 1, große Schrift (ab 24 px bzw. 18,66 px fett) 3 : 1. */
+async function kontrast(b) {
+  await b.js(`document.getAnimations().forEach((a) => { try { a.pause(); } catch { /* egal */ } })`);
+  const els = await b.js(TEXTE);
+  await b.js(`(() => { const s = new CSSStyleSheet(); s.replaceSync('*, *::before, *::after { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; caret-color: transparent !important; }'); window.__ohneText = s; document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; })()`);
+  await schlaf(350);
+  const bild = pngLesen(await b.bildDaten());
+  await b.js(`(() => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== window.__ohneText); document.getAnimations().forEach((a) => { try { a.play(); } catch { /* egal */ } }); })()`);
+  await schlaf(150);
+  const S = b.dpr; const zeilen = [];
+  for (const e of els) {
+    const f = farbeLesen(e.color); const a = f.a * e.op;
+    const x0 = Math.max(0, Math.round((e.x + 1) * S)), y0 = Math.max(0, Math.round((e.y + 1) * S)), x1 = Math.min(bild.w, Math.round((e.x + e.w - 1) * S)), y1 = Math.min(bild.h, Math.round((e.y + e.h - 1) * S));
+    const c = [];
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * bild.w + x) * bild.k; const r = bild.px[i], g = bild.px[i + 1], bl = bild.px[i + 2]; const lb = hellig(r, g, bl), lt = hellig(r * (1 - a) + f.r * a, g * (1 - a) + f.g * a, bl * (1 - a) + f.b * a); c.push((Math.max(lb, lt) + 0.05) / (Math.min(lb, lt) + 0.05)); }
+    if (!c.length) continue;
+    c.sort((p, q) => p - q); const pos = 0.05 * (c.length - 1); const u = Math.floor(pos); const p5 = c[u] + (c[Math.min(c.length - 1, u + 1)] - c[u]) * (pos - u);
+    const gross = e.fs >= 24 || (e.fs >= 18.66 && e.fw >= 700);
+    zeilen.push({ kontrast: Number(p5.toFixed(2)), soll: gross ? 3 : 4.5, klasse: e.cls, text: e.t, px: Math.round(e.fs) });
+  }
+  zeilen.sort((p, q) => p.kontrast - q.kontrast);
+  return { texte: zeilen.length, unter_soll: zeilen.filter((z) => z.kontrast < z.soll), schlechtester: zeilen[0] || null, die_fuenf_knappsten: zeilen.slice(0, 5) };
+}
+/** Zählt sichtbare Flächen mit backdrop-filter (berechnet ≠ none, im Bild, Deckkraft über 5 %); Fläche als Anteil am Bild (Überlappung zählt doppelt) */
+const BLUR = `(() => { const res = []; document.querySelectorAll('body *').forEach((e) => { const c = getComputedStyle(e); const f = c.backdropFilter || c.webkitBackdropFilter; if (!f || f === 'none') return; if (c.display === 'none' || c.visibility === 'hidden') return;
+  let op = 1; for (let p = e; p; p = p.parentElement) op *= +getComputedStyle(p).opacity; if (op < 0.05) return; const r = e.getBoundingClientRect(); if (r.width < 1 || r.height < 1 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) return;
+  res.push({ c: (e.className && e.className.toString().split(' ')[0]) || e.tagName, a: Math.round(Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.round(Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) }); });
+  const by = {}; res.forEach((x) => { by[x.c] = (by[x.c] || 0) + 1; }); return { anzahl: res.length, flaeche_prozent: Number((100 * res.reduce((s, x) => s + x.a, 0) / (innerWidth * innerHeight)).toFixed(1)), flaechen: by }; })()`;
+/** Glasflächen der Ansicht: Durchsicht (backdrop-filter) und Deckung der Grundfarbe. „Satt“ heißt: kein backdrop-filter und Grundfarbe ohne Alpha. */
+const GLAS = `(() => { const sel = '.nav, .actionbar, .dock__search, .dock__next, .topbar__search, .o3card, .omini, .auth__card, .fokus, .sheet__panel, .pal__box, .blatt, .panel, .dock__cmd, .o3tag__pill, .o3near__l, .o3sat__lbl, .hdl, .mood, .kopf .sysbtn, .topbar .sysbtn, .zurueck, .cue, .o3__hint, .fokus__zu, .o3__btn, .lay-next .hinweise .banner';
+  const res = {}; document.querySelectorAll(sel).forEach((e) => { const c = getComputedStyle(e); if (c.display === 'none') return; const k = (e.className && e.className.toString().split(' ')[0]) || e.tagName; const m = (c.backgroundColor.match(/[\\d.]+/g) || []).map(Number); const alpha = /^rgba|\\//.test(c.backgroundColor) ? (m[3] ?? 1) : 1;
+    const x = res[k] || (res[k] = { n: 0, mit_durchsicht: 0, grund_durchscheinend: 0, sichel: 0 }); x.n++; if ((c.backdropFilter || 'none') !== 'none') x.mit_durchsicht++; if (alpha < 1) x.grund_durchscheinend++; if (/inset/.test(c.boxShadow)) x.sichel++; });
+  return { reduziert: matchMedia('(prefers-reduced-transparency: reduce)').matches, flaechen: res, mit_durchsicht: Object.values(res).reduce((s, x) => s + x.mit_durchsicht, 0), grund_durchscheinend: Object.values(res).reduce((s, x) => s + x.grund_durchscheinend, 0), irgendwo_backdrop_filter: [...document.querySelectorAll('body *')].filter((e) => (getComputedStyle(e).backdropFilter || 'none') !== 'none').length }; })()`;
+/** 2D-Scheiben: Körperton je Agent am Element und die berechnete Fläche (Beleg, dass die Scheibe die Farbe der Identität trägt) */
+const SCHEIBEN = `(() => ({ agenten: [...document.querySelectorAll('.stage .orb')].map((o) => { const c = getComputedStyle(o); const d = getComputedStyle(o.querySelector('.orb__disc')); return { id: o.dataset.id, akzent: c.getPropertyValue('--id-d').trim(), koerper: c.getPropertyValue('--id-k').trim(), flaeche: d.backgroundImage.replace(/\\s+/g, ' ').slice(0, 220), grund: d.backgroundColor }; }), kern: (() => { const k = document.querySelector('.stage .core'); if (!k) return null; const c = getComputedStyle(k); return { flaeche: c.backgroundImage.replace(/\\s+/g, ' ').slice(0, 200), zahl_farbe: getComputedStyle(k.querySelector('.core__num')).color }; })(), himmel: getComputedStyle(document.querySelector('.buehne')).backgroundImage.match(/himmel-[a-z-]+?(?=-[A-Za-z0-9_-]{6,}\\.webp)/)?.[0] || '' }))()`;
+
+async function d1i(s, s3, sOhneBf, ordner) {
+  const out = path.resolve(ordner); const werte = {};
+  const nur = arg('breiten', '').split(',').filter(Boolean).map(Number); const nurStimmung = arg('stimmung', '');
+  const speichere = () => { fs.mkdirSync(AUS, { recursive: true }); fs.writeFileSync(path.join(AUS, `${NAME}-d1i.json`), JSON.stringify(werte, null, 2)); };
+  for (const stimmung of ['dunkel', 'hell']) {
+    if (nurStimmung && nurStimmung !== stimmung) continue;
+    const scheme = stimmung === 'hell' ? 'light' : 'dark'; const e = stimmung === 'hell' ? '-hell' : '';
+    for (const [w, h, dpr, fokusId] of [[390, 844, 2, 'designer'], [1024, 768, 1, 'designer'], [1440, 900, 1, 'designer']]) {
+      if (nur.length && !nur.includes(w)) continue;
+      const mobile = w < 900; const k = `${stimmung}_${w}`; const v = werte[k] = { kontrast: {}, unschaerfe: {} };
+      console.log(`${stimmung}, Breite ${w}`);
+      // 1) Automatik (ausgelieferter Build): ohne Grafikkarte bleibt es bei 2D. Scheiben in Agentenfarbe, Kern, Blatt des Agenten
+      let b = await browser({ width: w, height: h, dpr, mobile, scheme, kopf: s.kopf });
+      try {
+        await b.gehe(s.origin + '/', 800);
+        await b.bis(`!!document.querySelector('.stage .orb')`, 20000, '2D-Bühne'); await b.bis(`!!document.querySelector('.o3note')`, 20000, 'Entscheidung der Automatik'); await schlaf(1800);
+        v.thema = await b.js(`document.documentElement.dataset.theme`);
+        v.zweiD = { ...(await b.js(SCHEIBEN)), chunk_3d_geladen: await b.js(`performance.getEntriesByType('resource').some((x) => /Orbit3D/.test(x.name))`), himmel_geladen: await b.js(`performance.getEntriesByType('resource').map((x) => /himmel-[a-z-]+?(?=-[A-Za-z0-9_-]{6,}\\.webp)/.exec(x.name)?.[0]).filter(Boolean)`) };
+        await b.bild(`${out}/${w}_heute-2d${e}.png`);
+        v.kontrast['heute-2d'] = await kontrast(b); v.unschaerfe['heute-2d'] = await b.js(BLUR);
+        await klick(b, '.orb[data-id="designer"]'); await b.bis(`!!document.querySelector('.sheet.is-open')`, 8000, 'Blatt des Agenten'); await schlaf(900);
+        await b.bild(`${out}/${w}_heute-2d-agent${e}.png`);
+        v.kontrast['heute-2d-agent'] = await kontrast(b); v.unschaerfe['heute-2d-agent'] = await b.js(BLUR);
+        if (w === 390) { await klick(b, '.sheet__close'); await schlaf(600); await b.js('window.scrollTo(0, 640)'); await schlaf(1200); await b.bild(`${out}/${w}_heute-blatt${e}.png`); v.kontrast['heute-blatt'] = await kontrast(b); }
+      } catch (err) { v.fehler_2d = String(err.message || err); console.error('  Fehler 2D:', err.message || err); }
+      if (b.konsole.length) v.konsole_2d = [...new Set(b.konsole)].slice(0, 5);
+      await b.ende(); speichere();
+
+      // 2) 3D (Belege-Build, von Hand eingeschaltet): Übersicht, Fokus, Ablage, Suche; danach dieselbe Sitzung mit „Transparenz reduzieren“
+      b = await browser({ width: w, height: h, dpr, mobile, scheme, kopf: s3.kopf });
+      try {
+        await b.gehe(s3.origin + '/?adapt=0', 800);
+        v.dreiD = { bereit_ms: await dreiD(b), stufe: await b.js(`document.querySelector('.o3')?.dataset.tier || ''`) };
+        await fest(b, 1500);
+        await b.bild(`${out}/${w}_heute-3d${e}.png`);
+        v.kontrast.heute = await kontrast(b); v.unschaerfe.uebersicht = await b.js(BLUR);
+        await klick(b, `.o3tag[data-id="${fokusId}"]`); await b.bis(`!!document.querySelector('.fokus')`, 10000, 'Fokus-Ebene'); await schlaf(700); await fest(b, 4500);
+        for (let i = 0; i < 3 && Math.abs((await b.js('window.__orbit.focusAmt()')) - 1) > 0.01; i++) await fest(b, 2000);
+        await schlaf(500);
+        await b.bild(`${out}/${w}_heute-fokus${e}.png`);
+        v.kontrast.fokus = await kontrast(b); v.unschaerfe.fokus = await b.js(BLUR);
+        // Ablage: am Handy den Agenten im Fokus noch einmal antippen, am Desktop „Details“
+        await klick(b, mobile ? `.o3tag[data-id="${fokusId}"]` : '.fokus__details'); await b.bis(`!!document.querySelector('.sheet.is-open')`, 8000, 'Blatt des Agenten (Ablage)'); await schlaf(1000); await fest(b, 300);
+        await b.bild(`${out}/${w}_heute-ablage${e}.png`);
+        v.kontrast.ablage = await kontrast(b); v.unschaerfe.ablage = await b.js(BLUR);
+        await klick(b, '.sheet__close'); await schlaf(700); await b.taste('Escape'); await schlaf(600); await fest(b, 3000);
+        // Suche / Befehlspalette
+        await klick(b, mobile ? '.dock__search' : '.topbar__search'); await b.bis(`!!document.querySelector('.pal__in input')`, 20000, 'Suche offen'); await schlaf(500); await b.tippe('design');
+        await b.bis(`document.querySelectorAll('.pal [role="option"]').length > 0`, 15000, 'Treffer der Suche'); await schlaf(900); await fest(b, 300);
+        await b.bild(`${out}/${w}_suche${e}.png`);
+        v.kontrast.suche = await kontrast(b); v.unschaerfe.suche = await b.js(BLUR);
+        // Fallback: Transparenz reduziert (Einstellung des Geräts). Palette offen, danach Übersicht
+        await b.transparenzReduziert(true); await schlaf(700); await fest(b, 200);
+        v.fallback_ohne_transparenz = { suche: await b.js(GLAS) };
+        await b.bild(`${out}/${w}_fallback-ohne-transparenz-suche${e}.png`);
+        v.kontrast['fallback-suche'] = await kontrast(b);
+        await b.taste('Escape'); await schlaf(400); await b.taste('Escape'); await schlaf(600); await fest(b, 1500);
+        v.fallback_ohne_transparenz.uebersicht = await b.js(GLAS);
+        await b.bild(`${out}/${w}_fallback-ohne-transparenz${e}.png`);
+        v.kontrast['fallback-heute'] = await kontrast(b);
+        await b.transparenzReduziert(false);
+      } catch (err) { v.fehler_3d = String(err.message || err); console.error('  Fehler 3D:', err.message || err); }
+      if (b.konsole.length) v.konsole_3d = [...new Set(b.konsole)].slice(0, 3);
+      await b.ende(); speichere();
+
+      // 3) Gegenprobe „ohne backdrop-filter“: Build-Kopie, in der die @supports-Regel immer greift (2D reicht: dieselbe Regel, dieselben Flächen)
+      if (sOhneBf && w !== 1024) {
+        b = await browser({ width: w, height: h, dpr, mobile, scheme, kopf: sOhneBf.kopf });
+        try {
+          await b.gehe(sOhneBf.origin + '/', 800); await b.bis(`!!document.querySelector('.stage .orb')`, 20000, '2D-Bühne'); await schlaf(1500);
+          await klick(b, mobile ? '.dock__search' : '.topbar__search'); await b.bis(`!!document.querySelector('.pal__box')`, 20000, 'Suche offen'); await schlaf(800);
+          const g = await b.js(GLAS); v.fallback_ohne_backdrop_filter = { regel_greift: true, grund_durchscheinend: g.grund_durchscheinend, flaechen: Object.fromEntries(Object.entries(g.flaechen).map(([n, x]) => [n, { n: x.n, grund_durchscheinend: x.grund_durchscheinend, sichel: x.sichel }])) };
+          await b.bild(`${out}/${w}_fallback-ohne-backdrop-filter${e}.png`);
+        } catch (err) { v.fehler_ohne_bf = String(err.message || err); console.error('  Fehler Gegenprobe:', err.message || err); }
+        await b.ende(); speichere();
+      }
+    }
+  }
+  return werte;
+}
+
 // ---------- Pausieren ----------
 /** Zählt, wie viele Bilder die Szene in einem Zeitfenster rechnet (nur im Belege-Build: Zugang über window.__orbit). */
 async function pause(s3) {
@@ -262,6 +438,10 @@ const starteProgramm = (befehl, args, env, ms) => new Promise((ok) => {
 });
 async function lighthouse(url, kopf, name, lauf) {
   fs.mkdirSync(AUS, { recursive: true });
+  // Last des Rechners: erst messen, wenn sie unter der Grenze liegt (sonst warten); der Wert vor und nach dem Lauf steht im Ergebnis
+  const t0 = Date.now(); let lastVor = last(); let gewartet = 0;
+  while (LAST_MAX && lastVor >= LAST_MAX && Date.now() - t0 < LAST_WARTEN) { await schlaf(15000); lastVor = last(); gewartet = Math.round((Date.now() - t0) / 1000); }
+  if (LAST_MAX && lastVor >= LAST_MAX) throw new Error(`Last ${lastVor} bleibt über ${LAST_MAX} (nach ${gewartet} s Warten): kein Lauf`);
   const kopfDatei = path.join(TMP, `lh-kopf-${process.pid}.json`); fs.writeFileSync(kopfDatei, JSON.stringify(kopf), { mode: 0o600 });
   const ziel = path.join(AUS, `${NAME}-${name}-${lauf}.json`);
   const r = await starteProgramm('npx', ['--yes', 'lighthouse@13.6.0', url, '--only-categories=performance,accessibility,best-practices', '--form-factor=mobile', '--screenEmulation.mobile=true',
@@ -274,7 +454,7 @@ async function lighthouse(url, kopf, name, lauf) {
   if (j.configSettings) j.configSettings.extraHeaders = null;
   fs.writeFileSync(ziel, JSON.stringify(j));
   const a = (k) => j.audits[k]?.numericValue;
-  return { leistung: Math.round(j.categories.performance.score * 100), zugang: Math.round(j.categories.accessibility.score * 100), praxis: Math.round(j.categories['best-practices'].score * 100),
+  return { last_vor: lastVor, last_nach: last(), ...(gewartet ? { gewartet_s: gewartet } : {}), zeit: new Date().toISOString().slice(11, 19), leistung: Math.round(j.categories.performance.score * 100), zugang: Math.round(j.categories.accessibility.score * 100), praxis: Math.round(j.categories['best-practices'].score * 100),
     fcp: Math.round(a('first-contentful-paint')), lcp: Math.round(a('largest-contentful-paint')), tbt: Math.round(a('total-blocking-time')), cls: Number((a('cumulative-layout-shift') || 0).toFixed(3)), kb: Math.round((a('total-byte-weight') || 0) / 1024),
     orbit3d_geladen: (j.audits['network-requests']?.details?.items || []).some((x) => /Orbit3D/.test(x.url)), angemeldet: (j.audits['network-requests']?.details?.items || []).some((x) => /\/api\/kern$/.test(x.url) && x.statusCode === 200),
     bench: Math.round(j.environment?.benchmarkIndex || 0),
@@ -284,11 +464,14 @@ const median = (l) => [...l].sort((x, y) => x - y)[Math.floor(l.length / 2)];
 
 // ---------- Ablauf ----------
 const s = await starte();
-const s3 = (BILDER || PAUSE) && WEB3D ? await starte(WEB3D) : s;
-const bericht = { build: path.relative(REPO, WEB), ...(WEB3D ? { build_3d_bilder: path.relative(REPO, WEB3D) } : {}), chrom: path.basename(path.dirname(path.dirname(CHROME))) };
+const s3 = (BILDER || PAUSE || D1I) && WEB3D ? await starte(WEB3D) : s;
+if (D1I && s3 === s) { await s.stopp(); console.error('--d1i braucht --web3d (Belege-Build mit Prüfschalter).'); process.exit(2); }
+const sOhneBf = D1I && OHNE_BF ? await starte(OHNE_BF) : null;
+const bericht = { zeit: new Date().toISOString(), last_beim_start: last(), build: path.relative(REPO, WEB), ...(WEB3D ? { build_3d_bilder: path.relative(REPO, WEB3D) } : {}), chrom: path.basename(path.dirname(path.dirname(CHROME))) };
 try {
   if (BILDER) bericht.bilder = await bilder(s, s3, BILDER);
   if (PAUSE) bericht.pause = await pause(s3);
+  if (D1I) bericht.d1i = await d1i(s, s3, sOhneBf, D1I);
   if (LAEUFE > 0) {
     bericht.lighthouse = {};
     // Der Rechner ist nicht allein: Lighthouse misst je Lauf seine eigene Rechenleistung (benchmarkIndex). Läufe, in denen sie unter 80 % des
@@ -304,9 +487,10 @@ try {
       if (!l.length) { bericht.lighthouse[name] = { laeufe: 0 }; continue; }
       bericht.lighthouse[name] = { laeufe: l.length, leistung: median(l.map((x) => x.leistung)), leistung_spanne: [Math.min(...l.map((x) => x.leistung)), Math.max(...l.map((x) => x.leistung))], zugang: median(l.map((x) => x.zugang)), praxis: median(l.map((x) => x.praxis)),
         fcp_ms: median(l.map((x) => x.fcp)), lcp_ms: median(l.map((x) => x.lcp)), tbt_ms: median(l.map((x) => x.tbt)), cls: median(l.map((x) => x.cls)), uebertragen_kb: median(l.map((x) => x.kb)), rechenleistung: median(l.map((x) => x.bench)),
-        gestoert_verworfen: weg.map((x) => ({ leistung: x.leistung, rechenleistung: x.bench })),
+        last_vor_je_lauf: l.map((x) => x.last_vor), last_nach_je_lauf: l.map((x) => x.last_nach), leistung_je_lauf: l.map((x) => x.leistung), tbt_je_lauf: l.map((x) => x.tbt),
+        gestoert_verworfen: weg.map((x) => ({ leistung: x.leistung, rechenleistung: x.bench, last_vor: x.last_vor })),
         orbit3d_geladen: l.some((x) => x.orbit3d_geladen), angemeldet: l.every((x) => x.angemeldet), himmel: [...new Set(l.map((x) => x.himmel))].join(','), endadresse: l[0].endadresse };
     }
   }
-} finally { await s.stopp(); if (s3 !== s) await s3.stopp(); }
+} finally { await s.stopp(); if (s3 !== s) await s3.stopp(); if (sOhneBf) await sOhneBf.stopp(); }
 console.log(JSON.stringify(bericht, null, 2));
