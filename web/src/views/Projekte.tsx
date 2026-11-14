@@ -2,6 +2,7 @@ import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { useDaten, useKern } from '../data/Daten';
 import { agentName, ersterSatz, offenFuer, STATUS_CHIP, vorschauVon } from '../data/ableitungen';
 import type { ProjektObj } from '../data/orbit-projekte';
+import { ABSCHNITT_SUFFIX, abschnittId } from '../data/projekte';
 import type { Kern, Projekt } from '../api/typen';
 import { ActionBar, Banner, Chip, DATEI_ICON, DATEI_LABEL, Empty, InboxRow, Sect, Split, Vorschau } from '../components/ui';
 import { Icon } from '../components/Icon';
@@ -71,14 +72,15 @@ function satProps(sat: SatLink | undefined, o: ProjektObj | undefined, link: boo
 const satKlasse = (sat: SatLink | undefined, o: ProjektObj | undefined) => (o ? ' is-sat' + (o.id === sat?.sel ? ' is-sel' : '') : '');
 
 /** D1j: Inhalt von Projekte → Detail als wiederverwendbarer Baustein (Projektseite, Fokus-Ebene, Projekt-Blatt). Kopf und Aktionsleiste liefert der Aufrufer.
- *  `dichter` (Fokus und Blatt): vier statt drei Dateien unter „Zuletzt erzeugt“. */
-export function ProjektAbschnitte({ k, p, sat, dichter = false }: { k: Kern; p: Projekt; sat?: SatLink; dichter?: boolean }) {
+ *  `dichter` (Fokus und Blatt): vier statt drei Dateien unter „Zuletzt erzeugt“. `idSuffix` (ABSCHNITT_SUFFIX je Ort) hält die Kennungen
+ *  eindeutig, wenn Blatt und Fokus-Ebene gleichzeitig stehen. */
+export function ProjektAbschnitte({ k, p, sat, dichter = false, idSuffix = ABSCHNITT_SUFFIX.seite }: { k: Kern; p: Projekt; sat?: SatLink; dichter?: boolean; idSuffix?: string }) {
   const st = k.stand[p.slug] ?? { status: 'fehlt' as const };
   const offen = offenFuer(k, p.slug);
   const arte = (k.artefakte_letzte[p.slug] ?? []).slice(0, dichter ? 4 : 3);
   const c = k.commits[p.slug];
   const row = (label: string, v: string) => (v && v !== '–' ? <div key={label}><dt>{label}</dt><dd>{v}</dd></div> : null);
-  const id = (x: string) => `${x}-${p.slug}${dichter ? '-e' : ''}`;
+  const id = (x: string) => abschnittId(x, p.slug, idSuffix);
   return (
     <>
       <Sect id={id('h-stand')} title="Stand">

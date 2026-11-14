@@ -94,3 +94,15 @@ test('Bausteine: Projektmarke ohne Verlauf und Deckkraft, Hell nur in der Token-
   assert.doesNotMatch(css.match(/\.pmark[^{]*\{[^}]*\}/g).join(''), /gradient|opacity/);
   assert.match(lies(path.join(WEB, 'src/styles/stimmung-hell.css')), /\.pmark/);
 });
+test('Bausteine: Abschnitts-Kennungen hängen am Ort, nicht an „dichter“ – Blatt und Fokus-Ebene erzeugen nie dieselben IDs', () => {
+  const S = PJ.ABSCHNITT_SUFFIX;
+  assert.equal(new Set([S.seite, S.fokus, S.blatt]).size, 3, 'Seite, Fokus-Ebene und Blatt haben je ein eigenes Suffix');
+  for (const teil of ['h-stand', 'h-off', 'h-com', 'h-art']) {
+    assert.notEqual(PJ.abschnittId(teil, 'alpha', S.blatt), PJ.abschnittId(teil, 'alpha', S.fokus), teil);
+    assert.equal(PJ.abschnittId(teil, 'alpha', S.seite), teil + '-alpha');
+  }
+  const pj = lies(path.join(WEB, 'src/views/Projekte.tsx'));
+  assert.match(pj, /idSuffix = ABSCHNITT_SUFFIX\.seite/); assert.match(pj, /abschnittId\(x, p\.slug, idSuffix\)/);
+  assert.doesNotMatch(pj, /dichter \? '-e'/, 'kein Suffix aus „dichter“');
+  assert.match(lies(path.join(WEB, 'src/components/ProjektSheet.tsx')), /<Abschnitte k=\{k\} p=\{p\} dichter idSuffix=\{ABSCHNITT_SUFFIX\.blatt\} \/>/);
+});

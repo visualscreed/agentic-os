@@ -34,3 +34,9 @@ export const bahnenVon = (l: readonly ProjektLage[]): number => l.reduce((m, x) 
 /** Farben eines Projekts als CSS-Variablen (gleiche Namen wie bei den Agenten): --id-d dunkel, --id-h hell, --id-k Körper */
 export const projVariablen = (l: Pick<ProjektLage, 'farbe'>): Record<'--id-d' | '--id-h' | '--id-k', string> =>
   ({ '--id-d': l.farbe[0], '--id-h': l.farbe[1], '--id-k': l.farbe[2] });
+
+/** Suffix der Abschnitts-Kennungen von ProjektAbschnitte je Ort. Blatt und Fokus-Ebene können am Handy gleichzeitig stehen (SPEC 7),
+ *  deshalb hängt die Kennung am Ort und nicht an „dichter“ (sonst doppelte IDs für aria-labelledby). */
+export const ABSCHNITT_SUFFIX = { seite: '', fokus: '-e', blatt: '-b' } as const;
+/** Kennung eines Abschnitts: <teil>-<slug><suffix>, z. B. h-stand-alpha-b */
+export const abschnittId = (teil: string, slug: string, idSuffix: string): string => `${teil}-${slug}${idSuffix}`;

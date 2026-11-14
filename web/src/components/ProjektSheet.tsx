@@ -4,7 +4,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useKern } from '../data/Daten';
 import { STATUS_CHIP, vorschauVon } from '../data/ableitungen';
-import { projVariablen } from '../data/projekte';
+import { ABSCHNITT_SUFFIX, projVariablen } from '../data/projekte';
 import type { ProjektObj } from '../data/orbit-projekte';
 import type { Projekt, ProjektLage } from '../api/typen';
 import { href } from '../lib/router';
@@ -82,7 +82,7 @@ export function ProjektSheet({ objs, slug, onClose }: { objs: ProjektObj[]; slug
           <button ref={closeBtn} type="button" className="sheet__close" onClick={onClose} aria-label="Schließen"><Icon name="x" /></button>
         </ProjektKopf>
         <div className="sheet__body fokus__inhalt">
-          <Suspense fallback={<p className="muted">Lädt …</p>}><Abschnitte k={k} p={p} dichter /></Suspense>
+          <Suspense fallback={<p className="muted">Lädt …</p>}><Abschnitte k={k} p={p} dichter idSuffix={ABSCHNITT_SUFFIX.blatt} /></Suspense>
           <a className="fokus__seite" href={href('projekte', p.slug)} onClick={onClose}>Projektseite öffnen<Icon name="chev" size={16} /></a>
         </div>
       </div>
