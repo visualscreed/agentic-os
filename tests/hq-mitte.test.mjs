@@ -143,7 +143,7 @@ test('Urheber: geerbte Eigenschaften sind keine Namen (constructor, toString)', 
 
 // ───────────────────────── 3D-Szene D1j (Aufgabe 6) ─────────────────────────
 const PL = await import('../web/src/orbit/orbit3d/plaetze.ts');
-const { zeichenFarbe, kontrast, PROJEKT } = await import('../web/src/orbit/orbit3d/stimmung.ts');
+const { zeichenFarbe, kontrast, PROJEKT, ZEICHEN } = await import('../web/src/orbit/orbit3d/stimmung.ts');
 const SATZ = JSON.parse(lies(path.join(REPO, 'server/projekt-farben.json'))).satz;
 const misch = (a, b, t) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('');
 
@@ -161,7 +161,17 @@ test('H3: Zeichen auf der Kugel mindestens 3 : 1 in beiden Stimmungen, für den 
   for (const f of faelle) {
     assert.ok(kontrast(zeichenFarbe(f, 'dunkel').fill, misch('#060a12', f[2], 0.42)) >= 3, 'dunkel ' + f);
     assert.ok(kontrast(zeichenFarbe(f, 'hell').fill, f[2]) >= 3, 'hell ' + f);
+    // Fix-Runde 1: gegen den GEZEICHNETEN Kugelton (Token, im Bild gemessen), auch gedämpft (Kugel durchscheinend, in Hell deutlich heller)
+    for (const ged of [false, true]) {
+      assert.ok(kontrast(zeichenFarbe(f, 'dunkel', ged).fill, misch(ZEICHEN.dunkel.grund, f[2], ZEICHEN.dunkel.anteil)) >= 3, 'dunkel ' + ged + ' ' + f);
+      assert.ok(kontrast(zeichenFarbe(f, 'hell', ged).fill, misch(f[2], '#ffffff', ged ? ZEICHEN.hell.weissGedaempft : ZEICHEN.hell.weiss)) >= 3, 'hell ' + ged + ' ' + f);
+    }
   }
+  assert.deepEqual([ZEICHEN.dunkel.grund, ZEICHEN.dunkel.anteil, ZEICHEN.hell.weiss], ['#060a12', 0.42, 0], 'Kugelton ungedämpft = Modell des Briefs (gemessen bestätigt)');
+  assert.ok(ZEICHEN.hell.weissGedaempft >= 0.45, 'gedämpfte Kugel in Hell: gemessen ≈ halb mit Weiß gemischt');
+  // Beleg, warum gedämpft eigens zählt: auf der gedämpften Tanne-Kugel wäre das weiße Zeichen unter 3 : 1 (gemessen 1,77), die Tinte darüber
+  const tanne = SATZ.find((s) => s.name === 'Tanne').farbe;
+  assert.equal(zeichenFarbe(tanne, 'hell').fill, '#ffffff'); assert.equal(zeichenFarbe(tanne, 'hell', true).fill, '#0b0f18');
   assert.equal(PROJEKT.ringBereit, 0.1); assert.equal(PROJEKT.innerK, 0.5);
 });
 

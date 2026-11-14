@@ -134,25 +134,35 @@ export const GLUT = { l: 0.56, sMin: 0.55 } as const;
  *  mit Offenem, nachbarFokus = Nachbarn im Fokus eines Projekts, hqFokus = HQ-Kreisel im Fokus eines Projekts. */
 export const PROJEKT = { innerK: 0.5, ringBereit: 0.10, ringWartet: 0.95, gedaempftKoerper: 0.46, gedaempftRing: 0.6, nachbarFokus: 0.34, hqFokus: 0.5 } as const;
 
-/** Zeichen auf der Kugel (H3: mindestens 3 : 1 gegen die Kugel). grund/anteil = Kugel in Dunkel als Mischung aus Nachtglas und Körperton,
- *  weiss/tinte = die beiden neutralen Zeichenfarben, konturPx/konturDeckkraft = Kontur der Buchstaben in der Textur (128 px). */
-export const ZEICHEN = { grund: '#060a12', anteil: 0.42, weiss: '#ffffff', tinte: '#0b0f18', min: 3, konturPx: 5, konturDeckkraft: 0.45 } as const;
+/** Zeichen auf der Kugel (H3: mindestens 3 : 1 gegen die gezeichnete Kugel). weiss/tinte = die beiden neutralen Zeichenfarben,
+ *  konturPx/konturDeckkraft = Kontur der Buchstaben in der Textur (128 px).
+ *  Kugelton, gegen den gerechnet wird (gemessen im Bild, Software-WebGL, 1440 × 900, 14.11.2026, Bericht Aufgabe 6):
+ *  dunkel = Nachtglas grund mit Anteil `anteil` Körperton; hell = Körperton farbe[2] mit Anteil `weiss` Weiß, gedämpft mit `weissGedaempft`
+ *  (die gedämpfte Kugel ist zu 54 % durchsichtig, der helle Himmel scheint durch: gemessen ≈ Körperton zur Hälfte mit Weiß gemischt). */
+export const ZEICHEN = {
+  dunkel: { grund: '#060a12', anteil: 0.42 }, hell: { weiss: 0, weissGedaempft: 0.5 },
+  weiss: '#ffffff', tinte: '#0b0f18', min: 3, konturPx: 5, konturDeckkraft: 0.45,
+} as const;
 
 const kanal = (hex: string, i: number) => parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16);
 const linear = (v: number) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
 const leuchtdichte = (hex: string) => 0.2126 * linear(kanal(hex, 0)) + 0.7152 * linear(kanal(hex, 1)) + 0.0722 * linear(kanal(hex, 2));
 /** Kontrast zweier Farben (#rrggbb) nach WCAG 2 (1 … 21) */
 export function kontrast(a: string, b: string): number { const x = leuchtdichte(a), y = leuchtdichte(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
-const misch = (a: string, b: string, t: number) => '#' + [0, 1, 2].map((i) => Math.round(kanal(a, i) * (1 - t) + kanal(b, i) * t).toString(16).padStart(2, '0')).join('');
+export const misch = (a: string, b: string, t: number): string => '#' + [0, 1, 2].map((i) => Math.round(kanal(a, i) * (1 - t) + kanal(b, i) * t).toString(16).padStart(2, '0')).join('');
 
-/** Farbe des Zeichens auf der Kugel je Stimmung (farbe = [dunkel, hell, Körper] des Projekts).
- *  Dunkel: Akzentton farbe[0], wenn er gegen die Kugel (Nachtglas mit 42 % Körperton) 3 : 1 erreicht, sonst Weiß.
- *  Hell: Weiß oder Tinte, je nachdem, was gegen den Körperton farbe[2] mehr Kontrast hat (Gravur im Farbglas).
+/** Gezeichneter Kugelton (siehe ZEICHEN), gegen den das Zeichen 3 : 1 erreichen muss */
+export function kugelTon(farbe: readonly [string, string, string], stimmung: 'dunkel' | 'hell', gedaempft = false): string {
+  return stimmung === 'dunkel' ? misch(ZEICHEN.dunkel.grund, farbe[2], ZEICHEN.dunkel.anteil) : misch(farbe[2], ZEICHEN.weiss, gedaempft ? ZEICHEN.hell.weissGedaempft : ZEICHEN.hell.weiss);
+}
+/** Farbe des Zeichens auf der Kugel je Stimmung (farbe = [dunkel, hell, Körper] des Projekts; gedaempft = pausiert/abgeschlossen mit Offenem).
+ *  Dunkel: Akzentton farbe[0], wenn er gegen den Kugelton 3 : 1 erreicht, sonst Weiß.
+ *  Hell: Weiß oder Tinte, je nachdem, was gegen den Kugelton mehr Kontrast hat (Gravur im Farbglas).
  *  kontur = die andere der beiden neutralen Farben (die mit mehr Kontrast zur Füllung): trennt das Zeichen von Glanzlichtern. */
-export function zeichenFarbe(farbe: readonly [string, string, string], stimmung: 'dunkel' | 'hell'): { fill: string; kontur: string } {
-  const Z = ZEICHEN;
+export function zeichenFarbe(farbe: readonly [string, string, string], stimmung: 'dunkel' | 'hell', gedaempft = false): { fill: string; kontur: string } {
+  const Z = ZEICHEN; const kugel = kugelTon(farbe, stimmung, gedaempft);
   const fill = stimmung === 'dunkel'
-    ? (kontrast(farbe[0], misch(Z.grund, farbe[2], Z.anteil)) >= Z.min ? farbe[0] : Z.weiss)
-    : (kontrast(Z.weiss, farbe[2]) >= kontrast(Z.tinte, farbe[2]) ? Z.weiss : Z.tinte);
+    ? (kontrast(farbe[0], kugel) >= Z.min ? farbe[0] : Z.weiss)
+    : (kontrast(Z.weiss, kugel) >= kontrast(Z.tinte, kugel) ? Z.weiss : Z.tinte);
   return { fill, kontur: kontrast(Z.weiss, fill) >= kontrast(Z.tinte, fill) ? Z.weiss : Z.tinte };
 }

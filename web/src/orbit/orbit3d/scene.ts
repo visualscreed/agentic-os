@@ -452,6 +452,7 @@ export class OrbitScene {
       if (ao.weg) { ao.weg = false; ao.zeit = zeitWachse(ao.gr); neuLegen = struktur = true; }
       if (prev.farbe.join() !== p.farbe.join() || prev.zeichen !== p.zeichen) this.ersetzeForm(ao);
       if (prev.platz.bahn !== p.platz.bahn || prev.platz.winkel !== p.platz.winkel) { this.zielPlatz(ao, false); neuLegen = struktur = true; }
+      if (prev.gedaempft !== p.gedaempft) { ao.form.gedaempft(p.gedaempft); ao.form.mood(this.mood); }
       if (prev.zustand !== p.zustand || prev.ueber !== p.ueber) this.tintAgent(ao, false);
       if (prev.offen !== p.offen) neuLegen = true;
       neu.push(ao);
@@ -497,7 +498,7 @@ export class OrbitScene {
     const g = new Group();
     const rimMat = new ShaderMaterial({ vertexShader: RIM_V, fragmentShader: RIM_F, transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { uC: { value: new Color(.7, .85, 1) }, uK: { value: .5 }, uP: { value: 4.2 } } });
     this.additive.push(rimMat);
-    const form = buildProjektForm(this.identitaet(p), p.zeichen, { hi, rimMat }); form.zeichen(this.zeichenAn);
+    const form = buildProjektForm(this.identitaet(p), p.zeichen, { hi, rimMat }); form.zeichen(this.zeichenAn); form.gedaempft(p.gedaempft);
     const mkRing = (rad: number, tube: number) => {
       const m = new ShaderMaterial({ vertexShader: RING_V, fragmentShader: RING_F, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, uniforms: { uC: { value: new Color() }, uArc: { value: 1 }, uSpin: { value: 0 }, uDash: { value: 0 }, uA: { value: 1 } } });
       this.additive.push(m);
@@ -516,7 +517,7 @@ export class OrbitScene {
   /** Neue Farbe oder neues Zeichen (Register geändert): nur die Form tauschen, Platz und Zustand bleiben */
   private ersetzeForm(ao: AgentObj) {
     ao.g.remove(ao.form.group); ao.form.dispose();
-    ao.form = buildProjektForm(this.identitaet(ao.a), ao.a.zeichen, { hi: this.tier !== 'niedrig', rimMat: ao.rimMat }); ao.form.zeichen(this.zeichenAn); ao.g.add(ao.form.group);
+    ao.form = buildProjektForm(this.identitaet(ao.a), ao.a.zeichen, { hi: this.tier !== 'niedrig', rimMat: ao.rimMat }); ao.form.zeichen(this.zeichenAn); ao.form.gedaempft(ao.a.gedaempft); ao.g.add(ao.form.group);
     ao.fD.set(ao.a.farbe[0]); ao.fH.set(ao.a.farbe[2]); this.moodAgent(ao, this.mood); this.tintAgent(ao, true);
   }
   /** Geschrumpften Körper entsorgen: Geometrien, Form und seine Materialien (auch aus der Liste der Mischmodi) */
@@ -936,7 +937,7 @@ export class OrbitScene {
     }
     cu.uN.value = nG;
     // Geschrumpfte Körper entsorgen (sie stehen am Ende der Liste: kein Index davor ändert sich); nach dem Gleiten die Verbindungen neu legen
-    if (entsorgen) { let j = 0; for (const a of this.agents) { if (a.weg && a.gr <= 0) this.dropAgent(a); else this.agents[j++] = a; } this.agents.length = j; }
+    if (entsorgen) { let j = 0; for (const a of this.agents) { if (a.weg && a.gr <= 0) this.dropAgent(a); else { a.idx = j; this.agents[j++] = a; } } this.agents.length = j; }
     if (this.gleitet && !bewegt) this.buildBeams(); this.gleitet = bewegt;
     this.proj(NULLPUNKT, tmp); merke('core', this.pxR(NULLPUNKT, CORE_R)); lab.length = nLab;
     // Verbindungen (Frage wartet): dünne Bogenlinie mit einem ruhig wandernden Punkt; rot, wenn überfällig

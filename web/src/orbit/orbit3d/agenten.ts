@@ -31,7 +31,7 @@ export interface AgentForm {
 }
 export interface FormOpts { hi: boolean; rimMat: ShaderMaterial }
 /** D1j: Projektkörper mit dem Zeichen, das der Kamera zugewandt auf dem Glas liegt (Richtung zur Kamera, im Raum des Körpers, normiert) */
-export interface ProjektForm extends AgentForm { face(dir: Vector3): void; /** nur Kontrastmessung: Zeichen aus- und einblenden */ zeichen(an: boolean): void }
+export interface ProjektForm extends AgentForm { face(dir: Vector3): void; /** nur Kontrastmessung: Zeichen aus- und einblenden */ zeichen(an: boolean): void; /** gedämpft: Kugel heller (Hell), Zeichenfarbe danach (H3) */ gedaempft(an: boolean): void }
 /** Größe der Formen in der Szene (D1e: 1,2; D1f: 0,84; D1g: 0,96, damit das Material zur Geltung kommt, die Mitte bleibt frei) */
 export const FORM_SCALE = 0.96;
 
@@ -255,12 +255,12 @@ export function buildProjektForm(idt: Identitaet, zeichen: string, o: FormOpts):
   const tex = new CanvasTexture(c); tex.colorSpace = SRGBColorSpace; tex.anisotropy = 4;
   const zMat = new SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: true });
   const zSpr = new Sprite(zMat); zSpr.scale.setScalar(zeichen.length > 1 ? .42 : .36); zSpr.renderOrder = 4; group.add(zSpr);
-  let seite: 'dunkel' | 'hell' | null = null;
+  let seite: 'dunkel' | 'hell' | null = null; let ged = false;
   return {
     group, herz: 0,
     mood: (m) => {
       f.mood(m); f.m.envMapIntensity *= .3 + .7 * dimNow;
-      const s = m < .5 ? 'dunkel' : 'hell'; if (s !== seite) { seite = s; zeichneZeichen(c, zeichen, zeichenFarbe(idt.farbe, s)); tex.needsUpdate = true; }
+      const s = m < .5 ? 'dunkel' : 'hell'; if (s !== seite) { seite = s; zeichneZeichen(c, zeichen, zeichenFarbe(idt.farbe, s, ged)); tex.needsUpdate = true; }
     },
     dim: (k) => {
       dimNow = k; if (Math.abs(k - lastDim) < .004) return; lastDim = k; const fade = k < .995;
@@ -272,6 +272,7 @@ export function buildProjektForm(idt: Identitaet, zeichen: string, o: FormOpts):
     variante: (durchsichtig) => { const soll = durchsichtig || lastDim < .995; if (f.m.transparent !== soll) { f.m.transparent = soll; f.m.needsUpdate = true; } },
     face: (d) => { zSpr.position.copy(d).multiplyScalar(R * 1.1); },
     zeichen: (an) => { zSpr.visible = an; },
+    gedaempft: (an) => { if (an !== ged) { ged = an; seite = null; } }, // beim nächsten mood() neu gezeichnet
     dispose: () => { f.m.dispose(); zMat.dispose(); kugel.dispose(); mantel.dispose(); tex.dispose(); },
   };
 }

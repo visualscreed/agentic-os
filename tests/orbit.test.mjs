@@ -150,7 +150,7 @@ test('Echter Index: Satelliten aus Artefakten, Commits und Skills; die Abbildung
   for (const x of vorTagen) assert.equal(x.neu, !x.sammel && Date.parse(x.zeit) > jetzt - 36 * 3600000, x.id);
 });
 
-test('Echter Index: Inbox speist Kern-Zahl, Zustand und offene Fragen je Agent; alle fünf Zustände lassen sich abbilden', () => {
+test('Echter Index: Inbox speist Kern-Zahl, Zustand und offene Fragen je Agent; die Szene bildet die Projekt-Zustände wartet und bereit ab', () => {
   const lage = Object.fromEntries(kern.agenten.map((l) => [l.agent.id, l]));
   assert.equal(lage.designer.zustand, 'wartet'); assert.equal(lage.designer.offen, 1);
   assert.equal(lage.coder.offen, 1); assert.equal(lage.hq.offen, 0, 'Infos zählen nicht');
