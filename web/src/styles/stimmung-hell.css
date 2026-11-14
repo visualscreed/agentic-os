@@ -16,6 +16,9 @@
   --bg: #e9e4ee; --panel-solid: #f5f1f8; --glass: rgba(246, 241, 250, .66); --sheet: #f3eff7; --pill: rgba(247, 243, 251, .60);
   --panel: rgba(255, 255, 255, .46); --panel-2: rgba(255, 255, 255, .78); --edge: rgba(255, 255, 255, .92);
   --ink: #17161a; --ink-2: #38363c; --ink-3: #55535a; --line: rgba(60, 40, 110, .11); --line-strong: #6b6870;
+  /* Zustandstexte (12 px) etwas tiefer als im Fundament (#8a4a00, #075e73, #14532f): auf dem Tageslicht-Himmel und auf Glas über farbigen Körpern
+     lagen „wartet“ und „bereit“ sonst bei 4,44 bis 4,48 : 1 (gemessen beim Einbau, 1440); so bleiben sie über 4,5 : 1 */
+  --s-wartet-ink: #7a4100; --s-arbeitet-ink: #065266; --s-bereit-ink: #0f4526;
   --k-entwurf: #3b3a40; --k-pdf: #3b3a40; --k-bild: #3b3a40; --k-bericht: #3b3a40; --k-commit: #3b3a40; --k-skill: #3b3a40;
   --k-entwurf-ink: #3b3a40; --k-pdf-ink: #3b3a40; --k-bild-ink: #3b3a40; --k-bericht-ink: #3b3a40; --k-commit-ink: #3b3a40; --k-skill-ink: #3b3a40;
   --scrim: rgba(238, 232, 246, .72); --glas-rand: rgba(70, 50, 130, .13); --shadow: 0 14px 30px -16px rgba(50, 30, 110, .30);
@@ -53,6 +56,9 @@
     --bg: #e9e4ee; --panel-solid: #f5f1f8; --glass: rgba(246, 241, 250, .66); --sheet: #f3eff7; --pill: rgba(247, 243, 251, .60);
     --panel: rgba(255, 255, 255, .46); --panel-2: rgba(255, 255, 255, .78); --edge: rgba(255, 255, 255, .92);
     --ink: #17161a; --ink-2: #38363c; --ink-3: #55535a; --line: rgba(60, 40, 110, .11); --line-strong: #6b6870;
+    /* Zustandstexte (12 px) etwas tiefer als im Fundament (#8a4a00, #075e73, #14532f): auf dem Tageslicht-Himmel und auf Glas über farbigen Körpern
+       lagen „wartet“ und „bereit“ sonst bei 4,44 bis 4,48 : 1 (gemessen beim Einbau, 1440); so bleiben sie über 4,5 : 1 */
+    --s-wartet-ink: #7a4100; --s-arbeitet-ink: #065266; --s-bereit-ink: #0f4526;
     --k-entwurf: #3b3a40; --k-pdf: #3b3a40; --k-bild: #3b3a40; --k-bericht: #3b3a40; --k-commit: #3b3a40; --k-skill: #3b3a40;
     --k-entwurf-ink: #3b3a40; --k-pdf-ink: #3b3a40; --k-bild-ink: #3b3a40; --k-bericht-ink: #3b3a40; --k-commit-ink: #3b3a40; --k-skill-ink: #3b3a40;
     --scrim: rgba(238, 232, 246, .72); --glas-rand: rgba(70, 50, 130, .13); --shadow: 0 14px 30px -16px rgba(50, 30, 110, .30);
