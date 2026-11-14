@@ -7,11 +7,12 @@
 //  kapsel, kristall = Reserve. Die Akzentfarbe sitzt nur an kleinen Details (Ringmarken, Linie, Leiterbahnen, Herz), nie auf der ganzen Fläche.
 import {
   AdditiveBlending, CapsuleGeometry, Color, CylinderGeometry, DodecahedronGeometry, Group, LatheGeometry, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial,
-  PlaneGeometry, SphereGeometry, SRGBColorSpace, CanvasTexture, TorusGeometry, TorusKnotGeometry, Vector2, BoxGeometry, type BufferGeometry, type Material, type ShaderMaterial,
+  NormalBlending, PlaneGeometry, ShaderChunk, SphereGeometry, SRGBColorSpace, CanvasTexture, TorusGeometry, TorusKnotGeometry, Vector2, BoxGeometry, type BufferGeometry, type Material, type ShaderMaterial,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { BewegungArt, Identitaet } from '../../data/identitaet';
 import { GLUT, STIMMUNG, type KoerperTon } from './stimmung';
+import { GRENZEN, schuetzeMaterial } from './schutz';
 
 export interface FormState { z: 'arbeitet' | 'wartet' | 'bereit' | 'still' | 'fehler'; arb: number; dm: number; slow: number; hl: number; beat: number }
 export interface AgentForm {
@@ -22,6 +23,9 @@ export interface AgentForm {
   /** Dimmen der ganzen Form (1 = voll, 0 = fast weg), für „andere Agenten im Fokus“ */
   dim(k: number): void;
   tick(t: number, dt: number, s: FormState, idx: number): void;
+  /** Nur zum Vorab-Übersetzen der Shader: alle Körpermaterialien durchsichtig (true) bzw. wieder so, wie die Dimmung sie braucht (false).
+   *  Die durchsichtige Fassung ist ein eigenes Shader-Programm; ohne Vorab-Übersetzung hakt der erste Fokus (die Nachbarn werden gedimmt). */
+  variante(durchsichtig: boolean): void;
   dispose(): void;
 }
 export interface FormOpts { hi: boolean; rimMat: ShaderMaterial }
@@ -74,10 +78,11 @@ function famMat(kind: Kind, extra: ConstructorParameters<typeof MeshPhysicalMate
     sh.uniforms.uEdgeL = edgeC; sh.uniforms.uEdgeD = famEdge.dark; sh.uniforms.uEdgeP = famEdge.pw; sh.uniforms.uInner = inner;
     sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform vec3 uEdgeL; uniform float uEdgeD; uniform float uEdgeP; uniform vec3 uInner;\nvoid main() {')
       .replace('#include <opaque_fragment>', 'float ndv = saturate(dot(normal, normalize(vViewPosition)));\n  float edgeF = pow(1.0 - ndv, uEdgeP);\n  outgoingLight = outgoingLight * (1.0 - uEdgeD * edgeF) + uEdgeL * edgeF + uInner * (.30 + .70 * pow(ndv, 1.25));\n#include <opaque_fragment>');
+    sh.fragmentShader = schuetzeMaterial(sh.fragmentShader, ShaderChunk.envmap_physical_pars_fragment); // Tangentenrahmen orthonormal, Umgebungslicht und Abgabe geklemmt, kein NaN (schutz.ts)
   };
   const mood = (mm: number) => {
     m.color.setRGB(L(cD[0], cH[0], mm), L(cD[1], cH[1], mm), L(cD[2], cH[2], mm));
-    m.metalness = L(d.met, h.met, mm); m.roughness = L(d.ro, h.ro, mm); m.clearcoat = L(d.cc, h.cc, mm); m.clearcoatRoughness = L(d.ccr, h.ccr, mm); m.envMapIntensity = L(d.env, h.env, mm);
+    m.metalness = L(d.met, h.met, mm); m.roughness = Math.max(GRENZEN.rauMin, L(d.ro, h.ro, mm)); m.clearcoat = L(d.cc, h.cc, mm); m.clearcoatRoughness = Math.max(GRENZEN.rauMin, L(d.ccr, h.ccr, mm)); m.envMapIntensity = L(d.env, h.env, mm);
     inner.value.copy(glow).multiplyScalar(L(d.innen, h.innen, mm));                     // Innenleuchten (Dunkel), in Hell 0
     edgeC.value.copy(famEdge.light.value).lerp(glow, L(d.kante, h.kante, mm));          // Lichtkante: Einheitslicht (von scene.ts je Stimmung gesetzt) → Glow-Ton
   };
@@ -155,7 +160,7 @@ export function buildAgentForm(idt: Identitaet, o: FormOpts): AgentForm {
       const hm = new Mesh(geo(new CylinderGeometry(.05, .058, .3, 18)), trim); hm.position.y = -(R + .22); handle.add(hm); handle.position.set(-.1, .08, 0);
       const beam = reg(new MeshBasicMaterial({ color: cD.clone().multiplyScalar(1.6), transparent: true, opacity: .8, blending: AdditiveBlending, depthWrite: false })); const bm = new Mesh(geo(new PlaneGeometry(1, .026)), beam); bm.rotation.x = -Math.PI / 2; bm.position.set(0, .2, 0); lensRoot.add(bm);
       void acc;
-      moods.push((mm) => { beam.color.copy(cD).lerp(cH, mm).multiplyScalar(L(1.5, .9, mm)); beam.blending = mm < .5 ? AdditiveBlending : 1; beam.needsUpdate = true; });
+      moods.push((mm) => { beam.color.copy(cD).lerp(cH, mm).multiplyScalar(L(1.5, .9, mm)); const bl = mm < .5 ? AdditiveBlending : NormalBlending; if (beam.blending !== bl) { beam.blending = bl; beam.needsUpdate = true; } }); // nur beim Wechsel: needsUpdate in jedem Bild ließ three das Programm jedes Bild neu prüfen
       ticks.push((t, _dt, s) => { const sp = .9 * idt.bewegung.tempo * (1 + s.arb * 1.2); const y = Math.sin(t * sp + ph) * R * .78; bm.position.z = y; bm.position.y = .2; bm.scale.x = 2 * Math.sqrt(Math.max(0, R * R - y * y)) * .92; beam.opacity = (.5 + .4 * s.dm) * (s.z === 'still' ? .3 : 1); });
       break;
     }
@@ -214,6 +219,7 @@ export function buildAgentForm(idt: Identitaet, o: FormOpts): AgentForm {
       for (const mt of mats) { const tr = (mt as Material & { transparent: boolean }); if (tr.transparent !== fade && !(mt instanceof MeshBasicMaterial)) { tr.transparent = fade; mt.needsUpdate = true; } if (!(mt instanceof MeshBasicMaterial)) mt.opacity = L(.22, 1, k); else mt.opacity = L(.1, .8, k); }
     },
     tick: (t, dt, s, idx) => { pat(t, s); ticks.forEach((f) => f(t, dt, s, idx)); },
+    variante: (durchsichtig) => { const soll = durchsichtig || lastDim < .995; for (const mt of mats) { if (mt instanceof MeshBasicMaterial) continue; if (mt.transparent !== soll) { mt.transparent = soll; mt.needsUpdate = true; } } },
     dispose: () => { mats.forEach((m) => m.dispose()); geos.forEach((g) => g.dispose()); textures.forEach((x) => x.dispose()); },
   };
 }

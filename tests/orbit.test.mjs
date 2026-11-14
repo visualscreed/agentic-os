@@ -504,7 +504,7 @@ test('Glas D1i: Unschärfe nur auf wenigen Flächen; am Handy kleine Kapseln ohn
   const gross = new Set(mit.filter((r) => r.werte['backdrop-filter'] === 'var(--lg-filter)').flatMap((r) => ziele(r.selektor)));
   const klein = new Set(mit.filter((r) => r.werte['backdrop-filter'] === 'var(--lg-filter-s)').flatMap((r) => ziele(r.selektor)));
   assert.deepEqual([...gross].sort(), ['.actionbar', '.auth__card', '.blatt', '.dock__next', '.dock__search', '.fokus', '.lay-next .hinweise .banner', '.nav', '.o3card', '.omini', '.pal__box', '.panel', '.sheet__panel', '.topbar__search']);
-  assert.deepEqual([...klein].sort(), ['.cue', '.dock__cmd', '.fokus__zu', '.hdl', '.kopf .sysbtn', '.mood', '.o3__btn', '.o3__hint', '.o3near__l', '.o3sat__lbl', '.o3tag__pill', '.toaster [data-sonner-toast]', '.topbar .sysbtn', '.zurueck']);
+  assert.deepEqual([...klein].sort(), ['.dock__cmd', '.fokus__zu', '.hdl', '.kopf .sysbtn', '.mood', '.o3__btn', '.o3__hint', '.o3near__l', '.o3sat__lbl', '.o3tag__pill', '.toaster [data-sonner-toast]', '.topbar .sysbtn', '.zurueck']);
   // Ebenen und Hinweise bekommen die Unschärfe erst am Desktop
   for (const r of mit.filter((x) => /\.panel$|\.banner$/.test(x.selektor))) assert.deepEqual(r.bedingungen, ['@media (min-width: 900px)']);
   // Handy / grober Zeiger: alles, was über der 3D-Szene schwebt und klein ist, verliert die Unschärfe
@@ -512,7 +512,7 @@ test('Glas D1i: Unschärfe nur auf wenigen Flächen; am Handy kleine Kapseln ohn
   assert.equal(handy.length, 1);
   assert.deepEqual([handy[0].werte['backdrop-filter'], handy[0].werte['-webkit-backdrop-filter'], handy[0].werte.background], ['none', 'none', 'var(--lg-fill-m)']);
   const ohne = ziele(handy[0].selektor);
-  assert.deepEqual([...ohne].sort(), ['.cue', '.dock__cmd', '.kopf .sysbtn', '.mood', '.o3__hint', '.o3near__l', '.o3sat__lbl', '.o3tag__pill', '.topbar .sysbtn', '.zurueck']);
+  assert.deepEqual([...ohne].sort(), ['.dock__cmd', '.kopf .sysbtn', '.mood', '.o3__hint', '.o3near__l', '.o3sat__lbl', '.o3tag__pill', '.topbar .sysbtn', '.zurueck']);
   for (const z of ohne) assert.ok(klein.has(z), z + ' ist eine kleine Kapsel');
   // Die Handy-Regel muss die Gruppenregel schlagen: :is() übernimmt die Spezifität des stärksten Arguments (.kopf .sysbtn), deshalb ein :root mehr, und sie steht danach
   const gruppe = mit.find((r) => r.werte['backdrop-filter'] === 'var(--lg-filter-s)' && r.selektor.includes('.o3tag__pill'));
@@ -528,7 +528,7 @@ test('Glas-Fallbacks D1i: ohne backdrop-filter und bei reduzierter Transparenz (
   // Alle Flächen, die irgendwo Durchsicht bekommen (jede Regel außerhalb der Fallbacks mit backdrop-filter ≠ none)
   const mit = GLAS.filter((r) => !IST_FALLBACK(r) && r.werte['backdrop-filter'] && r.werte['backdrop-filter'] !== 'none');
   const durchsichtig = [...new Set(mit.flatMap((r) => ziele(r.selektor)))].sort();
-  assert.equal(durchsichtig.length, 28);
+  assert.equal(durchsichtig.length, 27); // seit 14.11.2026 ohne die Kapsel „Lage und Inbox“ (am Handy ein Griff ohne Glasfläche)
   // Die satte Füllung ist in beiden Stimmungen deckend (Grundfarbe ohne Alpha) und getönt, mit derselben Lichtfläche darüber
   for (const [name, T, grund] of [['dunkel', LG_DUNKEL, '#0e1522'], ['hell', LG_HELL, '#f3eefa']]) {
     assert.match(T['--lg-solid'], /^linear-gradient\(158deg, .*\), #[0-9a-f]{6}$/, name); assert.ok(T['--lg-solid'].endsWith(grund), name + ': Grundton'); assert.equal(grundAlpha(T['--lg-solid']), 1);

@@ -97,8 +97,9 @@ export default function Heute() {
         </header>
         {fokus && <button type="button" className="zurueck" onClick={() => setFokusAgent(null)}><Icon name="chev-left" size={18} /><span>Orbit</span></button>}
         <FokusKarte objs={objs} />
-        <button type="button" className={`cue${gescrollt || fokus ? ' is-weg' : ''}`} onClick={() => blatt.current?.scrollIntoView({ behavior: ruhig() ? 'auto' : 'smooth', block: 'start' })} tabIndex={gescrollt || fokus ? -1 : 0}>
-          <Icon name="chev-down" size={18} className="cue__ic" /><span>Lage und Inbox</span>
+        {/* Handy: schlanker Griff über der Suche statt der Kapsel „Lage und Inbox“. Das Blatt kommt per Hochwischen oder per Tippen auf den Griff. */}
+        <button type="button" className={`griff${gescrollt || fokus ? ' is-weg' : ''}`} aria-label="Lage und Inbox öffnen" onClick={() => blatt.current?.scrollIntoView({ behavior: ruhig() ? 'auto' : 'smooth', block: 'start' })} tabIndex={gescrollt || fokus ? -1 : 0}>
+          <span className="griff__leiste" aria-hidden="true" />
         </button>
       </section>
 

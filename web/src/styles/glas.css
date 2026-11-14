@@ -56,7 +56,7 @@
 :root:root:root .nav__a[aria-current='page'] { background: var(--lg-sel); box-shadow: var(--lg-spec-s); }
 
 /* ---------- Kleine Kapseln: Unschärfe 14 px (Desktop) ---------- */
-:root:root:root :is(.dock__cmd, .o3tag__pill, .o3near__l, .o3sat__lbl, .hdl, .mood, .kopf .sysbtn, .topbar .sysbtn, .zurueck, .cue, .o3__hint, .fokus__zu, .o3__btn) {
+:root:root:root :is(.dock__cmd, .o3tag__pill, .o3near__l, .o3sat__lbl, .hdl, .mood, .kopf .sysbtn, .topbar .sysbtn, .zurueck, .o3__hint, .fokus__zu, .o3__btn) {
   background: var(--lg-fill-s); -webkit-backdrop-filter: var(--lg-filter-s); backdrop-filter: var(--lg-filter-s);
   border-color: var(--lg-line); box-shadow: var(--lg-spec-s), var(--lg-drop-s); isolation: isolate;
 }
@@ -66,7 +66,7 @@
 /* Handy / grober Zeiger: kleine Kapseln über der 3D-Szene ohne backdrop-filter (Leistung), dafür dichtere Füllung; gleiche Kanten */
 @media (max-width: 899.98px), (pointer: coarse) {
   /* vier :root (D1i-Fund aus tools/blurzahl.mjs), weil :is() die Spezifität des stärksten Arguments übernimmt (.kopf .sysbtn der Gruppe oben = 0,2,0): sonst gewinnt die Gruppe oben */
-  :root:root:root:root :is(.o3tag__pill, .o3near__l, .o3sat__lbl, .o3__hint, .cue, .zurueck, .mood, .kopf .sysbtn, .topbar .sysbtn, .dock__cmd) { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lg-fill-m); }
+  :root:root:root:root :is(.o3tag__pill, .o3near__l, .o3sat__lbl, .o3__hint, .zurueck, .mood, .kopf .sysbtn, .topbar .sysbtn, .dock__cmd) { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lg-fill-m); }
 }
 
 /* Fokus: Etiketten der gedimmten Nachbarn bleiben lesbar (AA); Wert je Stimmung als Token */
@@ -119,11 +119,11 @@
    Dieselbe Liste wie oben (jede Fläche mit Durchsicht). Vier :root, damit die Regel auch die Handy-Regel der kleinen Kapseln (vier :root) sicher schlägt.
    Kanten, Lichtsichel und Tiefe bleiben; nur Durchsicht und Unschärfe entfallen. */
 @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  :root:root:root:root :is(.nav, .actionbar, .dock__search, .dock__next, .topbar__search, .o3card, .omini, .auth__card, .fokus, .sheet__panel, .pal__box, .blatt, .panel, .dock__cmd, .o3tag__pill, .o3near__l, .o3sat__lbl, .hdl, .mood, .kopf .sysbtn, .topbar .sysbtn, .zurueck, .cue, .o3__hint, .fokus__zu, .o3__btn, .lay-next .hinweise .banner) { background: var(--lg-solid); }
+  :root:root:root:root :is(.nav, .actionbar, .dock__search, .dock__next, .topbar__search, .o3card, .omini, .auth__card, .fokus, .sheet__panel, .pal__box, .blatt, .panel, .dock__cmd, .o3tag__pill, .o3near__l, .o3sat__lbl, .hdl, .mood, .kopf .sysbtn, .topbar .sysbtn, .zurueck, .o3__hint, .fokus__zu, .o3__btn, .lay-next .hinweise .banner) { background: var(--lg-solid); }
   .toaster [data-sonner-toast] { background: var(--lg-solid); }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (prefers-reduced-data: reduce) {
-  :root:root:root:root :is(.nav, .actionbar, .dock__search, .dock__next, .topbar__search, .o3card, .omini, .auth__card, .fokus, .sheet__panel, .pal__box, .blatt, .panel, .dock__cmd, .o3tag__pill, .o3near__l, .o3sat__lbl, .hdl, .mood, .kopf .sysbtn, .topbar .sysbtn, .zurueck, .cue, .o3__hint, .fokus__zu, .o3__btn, .lay-next .hinweise .banner) { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lg-solid); }
+  :root:root:root:root :is(.nav, .actionbar, .dock__search, .dock__next, .topbar__search, .o3card, .omini, .auth__card, .fokus, .sheet__panel, .pal__box, .blatt, .panel, .dock__cmd, .o3tag__pill, .o3near__l, .o3sat__lbl, .hdl, .mood, .kopf .sysbtn, .topbar .sysbtn, .zurueck, .o3__hint, .fokus__zu, .o3__btn, .lay-next .hinweise .banner) { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lg-solid); }
   .toaster [data-sonner-toast] { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lg-solid); }
 }
 
