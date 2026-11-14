@@ -275,12 +275,15 @@ function farbeLesen(t) {
 /** Sammelt sichtbare Textstücke (Rechteck der Glyphen, berechnete Farbe, Deckkraft aller Vorfahren). Verdeckte und in Listen abgeschnittene zählen nicht. Verfahren wie im Entwurf (design-v9, tools/kontrast.mjs). */
 const TEXTE = `(() => { const res = []; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let n;
   while ((n = w.nextNode())) { const t = n.textContent.trim(); if (!t) continue; const e = n.parentElement; const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || cs.display === 'none') continue; if (e.closest('.sr-only')) continue;
-    const rg = document.createRange(); rg.selectNodeContents(n); const r = rg.getBoundingClientRect(); if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+    const rg = document.createRange(); rg.selectNodeContents(n); let r = rg.getBoundingClientRect();
+    // Gekürzter Text (Auslassungspunkte): nur der sichtbare Teil zählt, sonst reicht das Rechteck über das eigene Feld hinaus auf fremden Grund
+    if (/(hidden|clip)/.test(cs.overflowX + cs.overflowY)) { const er = e.getBoundingClientRect(); const l = Math.max(r.left, er.left), t0 = Math.max(r.top, er.top), re = Math.min(r.right, er.right), bo = Math.min(r.bottom, er.bottom); r = { left: l, top: t0, right: re, bottom: bo, width: Math.max(0, re - l), height: Math.max(0, bo - t0) }; }
+    if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
     let op = 1; for (let p = e; p; p = p.parentElement) op *= +getComputedStyle(p).opacity; if (op < 0.05) continue;
     const cx = Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), cy = Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2)); const top = document.elementFromPoint(cx, cy); if (!(top && (e.contains(top) || top.contains(e)))) continue;
     if (innerWidth < 900 && document.documentElement.dataset.scrolled === '1' && r.top + r.height / 2 > innerHeight - 160) continue; // Handy, gescrollt: die untersten 160 px liegen unter der Ablage der Leisten (.app::after, blendet den Inhalt dort absichtlich aus)
     let cl = false; for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { const ps = getComputedStyle(p); if (/(auto|scroll|hidden|clip)/.test(ps.overflowY + ps.overflowX)) { const pr = p.getBoundingClientRect(); const iw = Math.max(0, Math.min(r.right, pr.right) - Math.max(r.left, pr.left)), ih = Math.max(0, Math.min(r.bottom, pr.bottom) - Math.max(r.top, pr.top)); if (iw * ih < 0.6 * r.width * r.height) { cl = true; break; } } } if (cl) continue;
-    res.push({ t: t.slice(0, 28), cls: ((e.className && typeof e.className === 'string') ? e.className : '').split(' ')[0] || e.tagName, x: r.left, y: r.top, w: r.width, h: r.height, color: cs.color, fs: parseFloat(cs.fontSize), fw: +cs.fontWeight, op }); }
+    res.push({ t: t.slice(0, 28), cls: ((e.className && typeof e.className === 'string') ? e.className : '').split(' ')[0] || e.tagName, x: r.left, y: r.top, w: r.width, h: r.height, color: cs.color, fs: parseFloat(cs.fontSize), fw: +cs.fontWeight, op, kern: !!e.closest('.core__num, .o3core__num') }); }
   return res; })()`;
 /** Kontrast (WCAG 2.x) aller sichtbaren Texte der Ansicht gegen den fotografierten Hintergrund: Text per CSSOM durchsichtig, Bild, Text zurück.
  *  Wert je Text = 5. Perzentil der Pixel unter der Glyphenbox (Rechteck um 1 px verkleinert). Soll: 4,5 : 1, große Schrift (ab 24 px bzw. 18,66 px fett) 3 : 1. */
@@ -301,10 +304,13 @@ async function kontrast(b) {
     if (!c.length) continue;
     c.sort((p, q) => p - q); const pos = 0.05 * (c.length - 1); const u = Math.floor(pos); const p5 = c[u] + (c[Math.min(c.length - 1, u + 1)] - c[u]) * (pos - u);
     const gross = e.fs >= 24 || (e.fs >= 18.66 && e.fw >= 700);
-    zeilen.push({ kontrast: Number(p5.toFixed(2)), soll: gross ? 3 : 4.5, klasse: e.cls, text: e.t, px: Math.round(e.fs) });
+    zeilen.push({ kontrast: Number(p5.toFixed(2)), soll: gross ? 3 : 4.5, klasse: e.cls, text: e.t, px: Math.round(e.fs), ...(e.kern ? { kern: true } : {}) });
   }
   zeilen.sort((p, q) => p.kontrast - q.kontrast);
-  return { texte: zeilen.length, unter_soll: zeilen.filter((z) => z.kontrast < z.soll), schlechtester: zeilen[0] || null, die_fuenf_knappsten: zeilen.slice(0, 5) };
+  // Himmel unten am Rand (schmale Streifen neben den Etiketten, 55 bis 72 % der Höhe): mittlere Farbe. Beleg für „Hochformat hell: unten kein Pfirsich“ (Pfirsich: Rot deutlich über Blau)
+  const mittel = (xa, xb) => { let r = 0, g = 0, bl = 0, n = 0; for (let y = Math.round(bild.h * .55); y < Math.round(bild.h * .72); y++) for (let x = Math.round(bild.w * xa); x < Math.round(bild.w * xb); x++) { const i = (y * bild.w + x) * bild.k; r += bild.px[i]; g += bild.px[i + 1]; bl += bild.px[i + 2]; n++; } return [Math.round(r / n), Math.round(g / n), Math.round(bl / n)]; };
+  const kern = zeilen.find((z) => z.kern);
+  return { texte: zeilen.length, unter_soll: zeilen.filter((z) => z.kontrast < z.soll), schlechtester: zeilen[0] || null, die_fuenf_knappsten: zeilen.slice(0, 5), ...(kern ? { zahl_am_kern: kern.kontrast } : {}), himmel_unten: { links_rgb: mittel(0, .025), rechts_rgb: mittel(.975, 1) } };
 }
 /** Zählt sichtbare Flächen mit backdrop-filter (berechnet ≠ none, im Bild, Deckkraft über 5 %); Fläche als Anteil am Bild (Überlappung zählt doppelt) */
 const BLUR = `(() => { const res = []; document.querySelectorAll('body *').forEach((e) => { const c = getComputedStyle(e); const f = c.backdropFilter || c.webkitBackdropFilter; if (!f || f === 'none') return; if (c.display === 'none' || c.visibility === 'hidden') return;
@@ -317,7 +323,7 @@ const GLAS = `(() => { const sel = '.nav, .actionbar, .dock__search, .dock__next
     const x = res[k] || (res[k] = { n: 0, mit_durchsicht: 0, grund_durchscheinend: 0, sichel: 0 }); x.n++; if ((c.backdropFilter || 'none') !== 'none') x.mit_durchsicht++; if (alpha < 1) x.grund_durchscheinend++; if (/inset/.test(c.boxShadow)) x.sichel++; });
   return { reduziert: matchMedia('(prefers-reduced-transparency: reduce)').matches, flaechen: res, mit_durchsicht: Object.values(res).reduce((s, x) => s + x.mit_durchsicht, 0), grund_durchscheinend: Object.values(res).reduce((s, x) => s + x.grund_durchscheinend, 0), irgendwo_backdrop_filter: [...document.querySelectorAll('body *')].filter((e) => (getComputedStyle(e).backdropFilter || 'none') !== 'none').length }; })()`;
 /** 2D-Scheiben: Körperton je Agent am Element und die berechnete Fläche (Beleg, dass die Scheibe die Farbe der Identität trägt) */
-const SCHEIBEN = `(() => ({ agenten: [...document.querySelectorAll('.stage .orb')].map((o) => { const c = getComputedStyle(o); const d = getComputedStyle(o.querySelector('.orb__disc')); return { id: o.dataset.id, akzent: c.getPropertyValue('--id-d').trim(), koerper: c.getPropertyValue('--id-k').trim(), flaeche: d.backgroundImage.replace(/\\s+/g, ' ').slice(0, 220), grund: d.backgroundColor }; }), kern: (() => { const k = document.querySelector('.stage .core'); if (!k) return null; const c = getComputedStyle(k); return { flaeche: c.backgroundImage.replace(/\\s+/g, ' ').slice(0, 200), zahl_farbe: getComputedStyle(k.querySelector('.core__num')).color }; })(), himmel: getComputedStyle(document.querySelector('.buehne')).backgroundImage.match(/himmel-[a-z-]+?(?=-[A-Za-z0-9_-]{6,}\\.webp)/)?.[0] || '' }))()`;
+const SCHEIBEN = `(() => ({ agenten: [...document.querySelectorAll('.stage .orb')].map((o) => { const c = getComputedStyle(o); const d = getComputedStyle(o.querySelector('.orb__disc')); return { id: o.dataset.id, akzent: c.getPropertyValue('--id-d').trim(), koerper: c.getPropertyValue('--id-k').trim(), flaeche: d.backgroundImage.replace(/\\s+/g, ' ').slice(0, 220), grund: d.backgroundColor }; }), kern: (() => { const k = document.querySelector('.stage .core'); if (!k) return null; const c = getComputedStyle(k); return { flaeche: c.backgroundImage.replace(/\\s+/g, ' ').slice(0, 200), zahl_farbe: getComputedStyle(k.querySelector('.core__num')).color }; })(), himmel: getComputedStyle(document.querySelector('.buehne')).backgroundImage.match(/himmel-(dunkel|hell-hoch|hell)-/)?.[1] || '' }))()`;
 
 async function d1i(s, s3, sOhneBf, ordner) {
   const out = path.resolve(ordner); const werte = {};
@@ -336,7 +342,7 @@ async function d1i(s, s3, sOhneBf, ordner) {
         await b.gehe(s.origin + '/', 800);
         await b.bis(`!!document.querySelector('.stage .orb')`, 20000, '2D-Bühne'); await b.bis(`!!document.querySelector('.o3note')`, 20000, 'Entscheidung der Automatik'); await schlaf(1800);
         v.thema = await b.js(`document.documentElement.dataset.theme`);
-        v.zweiD = { ...(await b.js(SCHEIBEN)), chunk_3d_geladen: await b.js(`performance.getEntriesByType('resource').some((x) => /Orbit3D/.test(x.name))`), himmel_geladen: await b.js(`performance.getEntriesByType('resource').map((x) => /himmel-[a-z-]+?(?=-[A-Za-z0-9_-]{6,}\\.webp)/.exec(x.name)?.[0]).filter(Boolean)`) };
+        v.zweiD = { ...(await b.js(SCHEIBEN)), chunk_3d_geladen: await b.js(`performance.getEntriesByType('resource').some((x) => /Orbit3D/.test(x.name))`), himmel_geladen: await b.js(`performance.getEntriesByType('resource').map((x) => /himmel-(dunkel|hell-hoch|hell)-/.exec(x.name)?.[1]).filter(Boolean)`) };
         await b.bild(`${out}/${w}_heute-2d${e}.png`);
         v.kontrast['heute-2d'] = await kontrast(b); v.unschaerfe['heute-2d'] = await b.js(BLUR);
         await klick(b, '.orb[data-id="designer"]'); await b.bis(`!!document.querySelector('.sheet.is-open')`, 8000, 'Blatt des Agenten'); await schlaf(900);
@@ -373,11 +379,11 @@ async function d1i(s, s3, sOhneBf, ordner) {
         // Fallback: Transparenz reduziert (Einstellung des Geräts). Palette offen, danach Übersicht
         await b.transparenzReduziert(true); await schlaf(700); await fest(b, 200);
         v.fallback_ohne_transparenz = { suche: await b.js(GLAS) };
-        await b.bild(`${out}/${w}_fallback-ohne-transparenz-suche${e}.png`);
+        if (w === 1440) await b.bild(`${out}/${w}_fallback-ohne-transparenz-suche${e}.png`); // Bilder der Fallbacks sparsam (gemessen wird bei jeder Breite)
         v.kontrast['fallback-suche'] = await kontrast(b);
         await b.taste('Escape'); await schlaf(400); await b.taste('Escape'); await schlaf(600); await fest(b, 1500);
         v.fallback_ohne_transparenz.uebersicht = await b.js(GLAS);
-        await b.bild(`${out}/${w}_fallback-ohne-transparenz${e}.png`);
+        if (w !== 1024) await b.bild(`${out}/${w}_fallback-ohne-transparenz${e}.png`);
         v.kontrast['fallback-heute'] = await kontrast(b);
         await b.transparenzReduziert(false);
       } catch (err) { v.fehler_3d = String(err.message || err); console.error('  Fehler 3D:', err.message || err); }
@@ -391,7 +397,7 @@ async function d1i(s, s3, sOhneBf, ordner) {
           await b.gehe(sOhneBf.origin + '/', 800); await b.bis(`!!document.querySelector('.stage .orb')`, 20000, '2D-Bühne'); await schlaf(1500);
           await klick(b, mobile ? '.dock__search' : '.topbar__search'); await b.bis(`!!document.querySelector('.pal__box')`, 20000, 'Suche offen'); await schlaf(800);
           const g = await b.js(GLAS); v.fallback_ohne_backdrop_filter = { regel_greift: true, grund_durchscheinend: g.grund_durchscheinend, flaechen: Object.fromEntries(Object.entries(g.flaechen).map(([n, x]) => [n, { n: x.n, grund_durchscheinend: x.grund_durchscheinend, sichel: x.sichel }])) };
-          await b.bild(`${out}/${w}_fallback-ohne-backdrop-filter${e}.png`);
+          if (w === 390) await b.bild(`${out}/${w}_fallback-ohne-backdrop-filter${e}.png`);
         } catch (err) { v.fehler_ohne_bf = String(err.message || err); console.error('  Fehler Gegenprobe:', err.message || err); }
         await b.ende(); speichere();
       }
@@ -458,7 +464,7 @@ async function lighthouse(url, kopf, name, lauf) {
     fcp: Math.round(a('first-contentful-paint')), lcp: Math.round(a('largest-contentful-paint')), tbt: Math.round(a('total-blocking-time')), cls: Number((a('cumulative-layout-shift') || 0).toFixed(3)), kb: Math.round((a('total-byte-weight') || 0) / 1024),
     orbit3d_geladen: (j.audits['network-requests']?.details?.items || []).some((x) => /Orbit3D/.test(x.url)), angemeldet: (j.audits['network-requests']?.details?.items || []).some((x) => /\/api\/kern$/.test(x.url) && x.statusCode === 200),
     bench: Math.round(j.environment?.benchmarkIndex || 0),
-    himmel: ((j.audits['network-requests']?.details?.items || []).map((x) => /himmel-(dunkel|hell)/.exec(x.url)?.[1]).find(Boolean)) || 'keiner', endadresse: new URL(j.finalDisplayedUrl || j.finalUrl || url).pathname };
+    himmel: ((j.audits['network-requests']?.details?.items || []).map((x) => /himmel-(dunkel|hell-hoch|hell)-/.exec(x.url)?.[1]).find(Boolean)) || 'keiner', endadresse: new URL(j.finalDisplayedUrl || j.finalUrl || url).pathname };
 }
 const median = (l) => [...l].sort((x, y) => x - y)[Math.floor(l.length / 2)];
 
@@ -478,7 +484,8 @@ try {
     // besten Laufs der Reihe liegt (oder unter --bench-min, falls eine ganze Reihe gestört ist), sind durch fremde Last gestört und zählen
     // nicht in den Median; sie werden ersetzt (höchstens LAEUFE zusätzliche Läufe) und mit Punktzahl ausgewiesen. Rohdaten aller Läufe bleiben liegen.
     for (const [name, pfad] of [['heute-auto', '/'], ['inbox', '/inbox']].filter(([n]) => !SEITEN.length || SEITEN.includes(n))) {
-      const alle = []; const gut = () => { const best = Math.max(...alle.map((x) => x.bench)); return alle.filter((x) => x.bench >= Math.max(0.8 * best, BENCH_MIN)); };
+      // Mit --last-max zählt ein Lauf außerdem nur, wenn die Last auch nach dem Lauf unter der Grenze liegt (sonst lief währenddessen etwas Fremdes mit)
+      const alle = []; const gut = () => { const best = Math.max(...alle.map((x) => x.bench)); return alle.filter((x) => x.bench >= Math.max(0.8 * best, BENCH_MIN) && (!LAST_MAX || x.last_nach < LAST_MAX)); };
       for (let i = 1; i <= LAEUFE * 2 && (alle.length < LAEUFE || gut().length < LAEUFE); i++) {
         try { alle.push(await lighthouse(s.origin + pfad, s.kopf, name, i)); console.log(`  Lighthouse ${name} ${i}:`, JSON.stringify(alle.at(-1))); }
         catch (err) { console.error(`  Lighthouse ${name} ${i}: Lauf ohne Ergebnis (${String(err.message || err).slice(0, 160)})`); }
@@ -488,7 +495,7 @@ try {
       bericht.lighthouse[name] = { laeufe: l.length, leistung: median(l.map((x) => x.leistung)), leistung_spanne: [Math.min(...l.map((x) => x.leistung)), Math.max(...l.map((x) => x.leistung))], zugang: median(l.map((x) => x.zugang)), praxis: median(l.map((x) => x.praxis)),
         fcp_ms: median(l.map((x) => x.fcp)), lcp_ms: median(l.map((x) => x.lcp)), tbt_ms: median(l.map((x) => x.tbt)), cls: median(l.map((x) => x.cls)), uebertragen_kb: median(l.map((x) => x.kb)), rechenleistung: median(l.map((x) => x.bench)),
         last_vor_je_lauf: l.map((x) => x.last_vor), last_nach_je_lauf: l.map((x) => x.last_nach), leistung_je_lauf: l.map((x) => x.leistung), tbt_je_lauf: l.map((x) => x.tbt),
-        gestoert_verworfen: weg.map((x) => ({ leistung: x.leistung, rechenleistung: x.bench, last_vor: x.last_vor })),
+        gestoert_verworfen: weg.map((x) => ({ leistung: x.leistung, rechenleistung: x.bench, last_vor: x.last_vor, last_nach: x.last_nach })),
         orbit3d_geladen: l.some((x) => x.orbit3d_geladen), angemeldet: l.every((x) => x.angemeldet), himmel: [...new Set(l.map((x) => x.himmel))].join(','), endadresse: l[0].endadresse };
     }
   }
