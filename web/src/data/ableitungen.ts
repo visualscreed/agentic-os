@@ -2,7 +2,8 @@
 import type { AgentZustand, InboxEintrag, Kern } from '../api/typen';
 
 export const projektName = (k: Kern, slug: string | null | undefined) => (slug ? k.register.projekte.find((p) => p.slug === slug)?.name ?? slug : 'Ohne Projekt');
-export const agentName = (k: Kern, id: string | null | undefined) => { if (!id) return 'unbekannt'; const a = k.agenten.find((l) => l.agent.id === id); return a ? a.agent.name : id.charAt(0).toUpperCase() + id.slice(1); };
+/** Name eines Urhebers: fertig vom Server (kern.urheber, D1j), sonst aus der Agentenliste, sonst die Kennung mit großem Anfangsbuchstaben */
+export const agentName = (k: Kern, id: string | null | undefined) => { if (!id) return 'unbekannt'; const u = k.urheber?.[id]; if (u) return u; const a = k.agenten.find((l) => l.agent.id === id); return a ? a.agent.name : id.charAt(0).toUpperCase() + id.slice(1); };
 export const byId = (k: Kern, id: string) => k.inbox.find((e) => e.id === id);
 
 const fristMs = (e: InboxEintrag) => (e.frist ? Date.parse(e.frist) : NaN);

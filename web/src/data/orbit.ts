@@ -20,9 +20,9 @@ export const deckkraft = (alter: number) => (alter <= ORBIT_TAGE - 1 ? 1 : Math.
 /** Abstand zum Agenten in der Übersicht (eng, ruhig): je neuer, desto näher */
 export const abstandRuhig = (alter: number) => 0.92 + 0.42 * Math.pow(alterNorm(alter), 0.7);
 
-const istText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+export const istText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 /** Nur die drei Detailansichten der Oberfläche (/artefakte, /projekte, /skills): nie eine Datei-Adresse (/f/…), nie etwas Fremdes */
-const istZiel = (v: unknown): v is string => istText(v) && /^\/(artefakte|projekte|skills)(\/[^\\]*)?$/.test(v) && !v.includes('//') && !v.includes('..');
+export const istZiel = (v: unknown): v is string => istText(v) && /^\/(artefakte|projekte|skills)(\/[^\\]*)?$/.test(v) && !v.includes('//') && !v.includes('..');
 
 /**
  * Szene-Objekte aus den Server-Objekten. Übernommen werden genau die Felder der Schnittstelle; ein Objekt mit unbekannter Art,

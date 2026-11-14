@@ -9,10 +9,74 @@ const lies = (p) => fs.readFileSync(p, 'utf8');            // nur absolute Pfade
 const jetzt = Date.now();
 const iso = (stunden) => new Date(jetzt - stunden * 3600000).toISOString();
 const obj = (id, x = {}) => ({ id, art: 'commit', agent: 'coder', gruppe: 'alpha', zeit: iso(2), alter: 2 / 24, titel: 'Titel ' + id, n: 1, projekt: 'alpha', ziel: '/projekte/alpha', ids: ['commit:' + id], ...x });
+const OP = await import('../web/src/data/orbit-projekte.ts');
+const PJ = await import('../web/src/data/projekte.ts');
+const I = await import('../web/src/data/identitaet.ts');
+const A = await import('../web/src/data/ableitungen.ts');
+const IDENT = JSON.parse(lies(path.join(WEB, 'src/config/identitaeten.json')));
+const lage = (slug, x = {}) => ({ slug, name: slug.toUpperCase(), status: 'aktiv', platz: { index: 0, bahn: 0, winkel: -90 }, farbe: ['#aaaaaa', '#222222', '#555555'], zeichen: 'A', gedaempft: false, offen: 0, ueberfaellig: 0, neu: 0, zustand: 'bereit', ...x });
 
 test('Farbsatz liegt beim Server: 12 Einträge, je drei Farben #rrggbb, keine doppelt', () => {
   const satz = JSON.parse(lies(path.join(REPO, 'server/projekt-farben.json'))).satz;
   assert.equal(satz.length, 12);
   for (const s of satz) assert.ok(s.farbe.length === 3 && s.farbe.every((f) => /^#[0-9a-f]{6}$/i.test(f)), s.name);
   assert.equal(new Set(satz.map((s) => s.farbe.join())).size, 12);
+});
+
+test('Abbildung D1j: Gruppe, Sammelobjekt und Rang übernommen, fremde Gruppe und ungültiger Urheber verworfen', () => {
+  const roh = [obj('a', { rang: 0 }), obj('h', { gruppe: 'hq', projekt: null, rang: 1 }), obj('s', { sammel: true, n: 4 }), obj('x', { gruppe: 'weg' }), obj('u', { agent: 'Böse ID' }), obj('k', { sammel: 'ja', rang: 'eins' })];
+  const o = OP.projektObjekte(roh, iso(24), new Set(['alpha']));
+  assert.deepEqual(o.map((x) => [x.id, x.gruppe, x.sammel === true, x.rang]), [['a', 'alpha', false, 0], ['h', 'hq', false, 1], ['s', 'alpha', true, Infinity], ['k', 'alpha', false, Infinity]]);
+  assert.equal(o.find((x) => x.id === 's').neu, false, 'Sammelobjekte sind nie neu');
+  assert.equal(o.find((x) => x.id === 'a').agent, 'coder', 'jeder gültige Urheber bleibt');
+});
+
+test('Punkte je Stufe: nur die Reihenfolge des Servers, keine eigene Regel', () => {
+  const objs = OP.projektObjekte([obj('p0', { rang: 0 }), obj('p1', { rang: 30 }), obj('p2', { rang: 50 }), obj('p3', {}), obj('s', { sammel: true, rang: 2 })], null, new Set(['alpha']));
+  assert.deepEqual(OP.punkteFuerStufe(objs, 60).map((o) => o.id), ['p0', 'p1', 'p2']);
+  assert.deepEqual(OP.punkteFuerStufe(objs, 48).map((o) => o.id), ['p0', 'p1']);
+  assert.deepEqual(OP.punkteFuerStufe(objs, 24).map((o) => o.id), ['p0']);
+});
+
+test('Übersicht und Fokus je Projekt: 4 neue Lichtpunkte bis 10 Projekte, ab 11 nur 2; Sammelobjekte zählen mit ihrem n', () => {
+  assert.equal(OP.uebersichtMax(10), 4); assert.equal(OP.uebersichtMax(11), 2);
+  const objs = OP.projektObjekte([...Array.from({ length: 6 }, (_, i) => obj('n' + i, { zeit: iso(1 + i), alter: (1 + i) / 24, rang: i })), obj('s', { sammel: true, n: 5 })], iso(24), new Set(['alpha']));
+  assert.deepEqual(OP.uebersichtProjekt(objs, 'alpha', 4), { sichtbar: objs.slice(0, 4), neu: 6, rest: 7, gesamt: 11 });
+  assert.equal(OP.FAECHER_MAX_PROJEKT, 8);
+  assert.deepEqual(OP.fokusObjekteProjekt(objs, 'alpha', null, 3).map((o) => o.id), ['n0', 'n1', 'n2']);
+  assert.deepEqual(OP.fokusObjekteProjekt(objs, null, null), []);
+});
+
+test('Suche und Fokus: Projekte leuchten, „Im Orbit zeigen“ führt zum Projekt, verschwundener Fokus wird aufgehoben', () => {
+  const objs = OP.projektObjekte([obj('c1', { ids: ['commit:c1'], rang: 0 }), obj('h1', { gruppe: 'hq', projekt: null, ids: ['skill:x'], rang: 1 })], null, new Set(['alpha']));
+  assert.deepEqual([...OP.trefferProjekte(objs, ['commit:c1', 'skill:x', 'projekt:beta'])].sort(), ['alpha', 'beta']);
+  const p = new Set(['alpha', 'beta']);
+  assert.deepEqual(OP.zeigeZielProjekt(objs, 'commit:c1', p), { projekt: 'alpha', objekt: 'c1' });
+  assert.deepEqual(OP.zeigeZielProjekt(objs, 'projekt:beta', p), { projekt: 'beta', objekt: null });
+  assert.equal(OP.zeigeZielProjekt(objs, 'skill:x', p), null); assert.equal(OP.zeigeZielProjekt(objs, 'projekt:weg', p), null);
+  assert.equal(OP.bereinigeFokus('beta', [lage('alpha')]), null); assert.equal(OP.bereinigeFokus('alpha', [lage('alpha')]), 'alpha'); assert.equal(OP.bereinigeFokus(null, []), null);
+});
+
+test('Etikett: Dichte nach Menge und Breite, H1 keine doppelte Zahl, Zeile, Kurzname, Uhrzeigersinn', () => {
+  assert.deepEqual([[10, 1440], [11, 1440], [6, 390], [7, 390], [10, 390], [11, 390]].map(([n, b]) => PJ.dichte(n, b)), ['voll', 'kompakt', 'voll', 'kompakt', 'kompakt', 'zeichen']);
+  const l = lage('a', { offen: 2, zustand: 'wartet' });
+  assert.equal(PJ.abzeichenSichtbar(l, 'voll', false), false, 'H1: die Zeile zeigt die Zahl schon');
+  assert.equal(PJ.abzeichenSichtbar(l, 'kompakt', false), true);
+  assert.equal(PJ.abzeichenSichtbar(l, 'voll', true), true, 'bewusste Abweichung: Etikett nur mit Marke hat keine Zeile');
+  assert.equal(PJ.abzeichenSichtbar(lage('b'), 'zeichen', true), false, 'ohne Offenes nie');
+  assert.equal(PJ.nurMarke(lage('a', { platz: { index: 10, bahn: 1, winkel: -72 } }), 11, 'kompakt', null), true);
+  assert.equal(PJ.nurMarke(lage('a'), 5, 'voll', 'b'), true); assert.equal(PJ.nurMarke(lage('a'), 5, 'voll', 'a'), false);
+  assert.deepEqual([lage('a', { offen: 1 }), lage('a', { offen: 1, ueberfaellig: 1 }), lage('a'), lage('a', { status: 'pausiert', gedaempft: true, offen: 1 }), lage('a', { status: 'abgeschlossen', gedaempft: true })].map(PJ.zeile), ['1 offen', 'überfällig', 'ruhig', 'pausiert · 1 offen', 'abgeschlossen']);
+  assert.equal(PJ.kurzName('Agentic OS (Cockpit)'), 'Agentic OS');
+  const w = [lage('d', { platz: { index: 10, bahn: 1, winkel: -72 } }), lage('c', { platz: { index: 5, bahn: 0, winkel: -54 } }), lage('b', { platz: { index: 1, bahn: 0, winkel: -18 } }), lage('a', { platz: { index: 0, bahn: 0, winkel: -90 } })];
+  assert.deepEqual(PJ.imUhrzeigersinn(w).map((x) => x.slug), ['a', 'c', 'b', 'd']);
+  assert.deepEqual(PJ.imUhrzeigersinn([]), []); assert.equal(PJ.bahnenVon([]), 1); assert.equal(PJ.bahnenVon(w), 2);
+});
+
+test('Urheber: Name fertig vom Server, Farbe aus der Identität, auch wenn der Agent nicht mehr in der Konfiguration steht', () => {
+  assert.equal(A.agentName({ urheber: { coder: 'Umsetzung' }, agenten: [] }, 'coder'), 'Umsetzung');
+  assert.equal(A.agentName({ agenten: [] }, 'coder'), 'Coder', 'ohne urheber wie bisher');
+  assert.deepEqual(I.urheberAus(IDENT, [{ id: 'hq', name: 'HQ' }], 'coder').farbe, IDENT.rollen.coder.farbe);
+  assert.deepEqual(I.urheberAus(IDENT, [{ id: 'designer', name: 'D', farbe: ['#111111', '#222222'] }], 'designer').farbe, ['#111111', '#222222', '#222222']);
+  assert.equal(I.urheberAus(IDENT, [], 'fremd').form, I.notfallIdentitaet('fremd').form);
 });

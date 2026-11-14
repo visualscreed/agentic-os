@@ -2,10 +2,11 @@
 // Die Marke trägt die Identität im DOM (Listen, Mini-Karte, Karten, 2D-Fassung): Form plus Glyphe plus Farbe, nie nur Farbe.
 import type { CSSProperties } from 'react';
 import { useKern } from '../data/Daten';
-import { identitaetVon } from '../config/identitaeten';
+import { urheberVon } from '../config/identitaeten';
 import { idVariablen, type Identitaet } from '../data/identitaet';
 
-export function useIdentitaet(id: string): Identitaet { return identitaetVon(useKern().agenten, id); }
+/** Identität eines Urhebers (D1j): auch Kennungen, die nicht mehr in der Agentenliste stehen, behalten Form und Farbe ihrer Rolle */
+export function useIdentitaet(id: string): Identitaet { return urheberVon(useKern().agenten, id); }
 /** Setzt --id-d / --id-h (die Klasse .idc wählt je nach Stimmung) und --id-k (Körperton für Flächen: 2D-Scheiben, Rollen-Marke in Hell).
  *  Stile kommen per CSSOM an das Element (CSP ohne Inline-Stile). */
 export const idStyle = (i: Identitaet) => idVariablen(i) as CSSProperties;

@@ -12,7 +12,7 @@ export interface Identitaet {
   farbe: [string, string, string]; glyphe: string; form2d: Form2d;
   bewegung: { art: BewegungArt; tempo: number };
 }
-export interface IdentRoh { form?: string; farbe?: readonly string[]; glyphe?: string; form2d?: string; bewegung?: { art?: string; tempo?: number } }
+export interface IdentRoh { name?: string; form?: string; farbe?: readonly string[]; glyphe?: string; form2d?: string; bewegung?: { art?: string; tempo?: number } }
 export interface IdentKonfig { rollen?: Record<string, IdentRoh>; reserve?: readonly IdentRoh[] }
 /** Agent, wie ihn der Server liefert (nur die Felder, die hier zählen) */
 export interface AgentKurz { id: string; name?: string; rolle?: string; farbe?: readonly string[] | null }
@@ -54,6 +54,18 @@ export function identitaetenAus(cfg: IdentKonfig, agenten: readonly AgentKurz[])
     out.set(a.id, ausRoh(a, r));
   }
   return out;
+}
+/**
+ * D1j: Identität eines Urhebers (Marke an Objekten, Commits, Inbox): Agent aus der Agentenliste (mit Mandanten-Farbe und Reserve wie
+ * identitaetenAus) → Eintrag `rollen[id]` des Standard-Satzes (z. B. ein Urheber, der nicht mehr in der Konfiguration steht) → Notfall.
+ */
+export function urheberAus(cfg: IdentKonfig, agenten: readonly AgentKurz[], id: string): Identitaet {
+  const aus = identitaetenAus(cfg, agenten).get(id);
+  if (aus) return aus;
+  const rollen = cfg.rollen ?? {};
+  if (!Object.prototype.hasOwnProperty.call(rollen, id)) return notfallIdentitaet(id);
+  const r = rollen[id];
+  return ausRoh({ id, name: typeof r?.name === 'string' && r.name ? r.name : id }, r);
 }
 /** Farben einer Identität als CSS-Variablen für das DOM: --id-d (dunkel), --id-h (hell, Text und Glyphe), --id-k (Körperton, nur Flächen) */
 export const idVariablen = (i: Identitaet): Record<'--id-d' | '--id-h' | '--id-k', string> => ({ '--id-d': i.farbe[0], '--id-h': i.farbe[1], '--id-k': i.farbe[2] });
