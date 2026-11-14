@@ -1,0 +1,109 @@
+/* v6.css – D1f „Zurückhaltung“: ruhiger Grund, eine Materialfamilie, kleine Lichtpunkte statt Objekte, Fokus-Ebene als Liste. Lädt zuletzt. */
+
+/* ---------- Grund: Schwarzblau (dunkel) bzw. Porzellan (hell), kein bunter Nebel ---------- */
+:root {
+  --stage-bg: radial-gradient(90% 70% at 50% 40%, #0a1020 0%, #05080f 70%);
+  --sheet: #090d15;
+  --pill: rgba(10, 15, 24, .62);
+  /* Arten sind nur noch Form (Glyphe), nicht Farbe: eine ruhige Neutralfarbe für alle */
+  --k-entwurf: #c3ccd6; --k-pdf: #c3ccd6; --k-bild: #c3ccd6; --k-bericht: #c3ccd6; --k-commit: #c3ccd6; --k-skill: #c3ccd6;
+  --k-entwurf-ink: #c3ccd6; --k-pdf-ink: #c3ccd6; --k-bild-ink: #c3ccd6; --k-bericht-ink: #c3ccd6; --k-commit-ink: #c3ccd6; --k-skill-ink: #c3ccd6;
+  --glas-rand: rgba(255, 255, 255, .10);
+  --o3core-ink: #f4f7fb;
+  --fokus-schatten: inset 0 1px 0 var(--edge), 0 40px 90px -34px rgba(0, 0, 0, .7);
+  --fokus-schatten-blatt: inset 0 1px 0 var(--edge), 0 -30px 60px -24px rgba(0, 0, 0, .65);
+}
+/* Helle Werte: stimmung-hell.css (Token-Schicht) */
+.o3__canvas { background: transparent; }
+.artglyph { filter: none !important; }
+
+/* ---------- Agenten-Beschriftung: leise ---------- */
+.o3tag { width: 132px; margin-left: -66px; }
+.o3tag__pill { gap: 6px; padding: 2px 9px 2px 4px; border-radius: 15px; background: var(--pill); border: 1px solid var(--glas-rand); box-shadow: inset 0 1px 0 var(--edge); }
+.o3tag__name { font-size: 13px; font-weight: 600; letter-spacing: -.005em; }
+.o3tag__state { font-size: 11.5px; color: var(--ink-3); }
+.o3tag.orb--wartet .o3tag__state { color: var(--s-wartet-ink); } .o3tag.orb--fehler .o3tag__state { color: var(--s-fehler-ink); }
+.o3tag__more { margin-left: 1px; padding: 1px 6px; border-radius: 9px; font-family: var(--mono); font-size: 11.5px; font-weight: 560; line-height: 1.35; color: var(--ink-2); background: var(--panel-2); border: 1px solid var(--glas-rand); font-variant-numeric: tabular-nums; }
+.o3tag__badge { background: var(--marke-akzent); }
+.o3.is-focus .o3tag.is-dim { opacity: .5; pointer-events: auto; }
+.o3.is-focus .o3tag.is-dim:hover, .o3.is-focus .o3tag.is-dim:focus-visible { opacity: .95; }
+.o3.is-focus .o3tag:not(.is-on):not(.is-dim), .o3.is-focus .o3core { opacity: 0; }
+.o3.is-focus .o3core { opacity: .5; pointer-events: none; }
+.o3.is-focus .o3core__label, .o3.is-focus .o3core__over { opacity: 0; }
+.o3.is-focus .o3tag.is-dim .o3tag__state, .o3.is-focus .o3tag.is-dim .o3tag__more { display: none; }
+
+/* ---------- Kern: klein, die Zahl liegt auf der Perle, der Satz darunter ---------- */
+.o3core { color: var(--o3core-ink); }
+.o3core::before { display: none !important; }
+.o3core__num { font-size: calc(var(--r, 40px) * 1.0); font-weight: 260; text-shadow: none; }
+.o3core__label { position: absolute; left: 50%; top: calc(100% + 10px); transform: translateX(-50%); width: max-content; max-width: 14ch; margin: 0; font-size: 12px; font-weight: 500; color: var(--ink-2); text-shadow: none; }
+.o3core__over { top: calc(100% + 34px); }
+/* hebt die helle Sonderregel aus v4.css auf (Farbe und Schatten kommen aus den Tokens) */
+:root[data-theme='hell'] .o3core { color: var(--o3core-ink); }
+:root[data-theme='hell'] .o3core__num, :root[data-theme='hell'] .o3core__label { text-shadow: none; }
+
+/* ---------- Mini-Karte (Fokus): wo bin ich ---------- */
+.omini { position: absolute; z-index: 8; left: 24px; bottom: 24px; border-radius: 22px; background: var(--pill); border: 1px solid var(--glas-rand); box-shadow: inset 0 1px 0 var(--edge); -webkit-backdrop-filter: blur(16px) saturate(150%); backdrop-filter: blur(16px) saturate(150%); animation: ominiIn .5s var(--ease) .25s backwards; }
+@keyframes ominiIn { from { opacity: 0; transform: translateY(6px); } }
+.omini__bahn { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; pointer-events: none; }
+.omini__bahn ellipse { stroke: var(--line-strong); stroke-width: 1; opacity: .5; stroke-dasharray: 2 3; }
+.omini__kern { fill: var(--ink-3); stroke: none; }
+.omini__a { position: absolute; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 50%; display: grid; place-items: center; opacity: .62; transition: opacity .2s, transform .2s var(--ease); }
+.omini__a .amark { box-shadow: none; }
+.omini__a.is-on { opacity: 1; } .omini__a.is-on .amark { box-shadow: 0 0 0 2px var(--panel-solid), 0 0 0 3.5px var(--idc); }
+@media (hover: hover) { .omini__a:hover { opacity: 1; } } /* D1g: keine Vergrößerung beim Überfahren */
+.omini__a:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; opacity: 1; }
+@media (max-width: 899.98px) { .omini { left: auto; right: 12px; bottom: auto; top: calc(8px + env(safe-area-inset-top, 0px)); } }
+
+/* ---------- Fokus-Ebene: Liste in Glas (Desktop rechts, Handy als Blatt unten) ---------- */
+.fokus { position: absolute; z-index: 7; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: color-mix(in srgb, var(--glass) 90%, transparent); border: 1px solid var(--glas-rand); box-shadow: var(--fokus-schatten); -webkit-backdrop-filter: blur(30px) saturate(170%); backdrop-filter: blur(30px) saturate(170%); animation: fokusIn .5s var(--ease) backwards; }
+@keyframes fokusIn { from { opacity: 0; transform: translateY(14px); } }
+.fokus__grip { display: none; }
+.fokus__kopf { display: flex; align-items: center; gap: 12px; padding: 16px 12px 10px 16px; }
+.fokus__text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.fokus__name { font-size: 20px; line-height: 1.15; font-weight: 620; letter-spacing: -.025em; }
+.fokus__state { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+.fokus__state b { flex: none; font-weight: 600; color: var(--ink); } .fokus__detail { overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); }
+.fokus[data-z='wartet'] .fokus__state .dot { background: var(--s-wartet); } .fokus[data-z='fehler'] .fokus__state .dot { background: var(--s-fehler); } .fokus[data-z='arbeitet'] .fokus__state .dot { background: var(--idc, var(--ink-2)); }
+.fokus[data-z='bereit'] .fokus__state .dot, .fokus[data-z='still'] .fokus__state .dot { background: var(--ink-3); }
+.fokus__details { flex: none; display: inline-flex; align-items: center; gap: 1px; min-height: 44px; padding: 0 6px 0 10px; border-radius: 12px; font-size: 13px; font-weight: 560; color: var(--ink-2); }
+.fokus__x { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); }
+@media (hover: hover) { .fokus__details:hover, .fokus__x:hover { background: var(--panel-2); color: var(--ink); } }
+.fokus__offen { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0 12px 6px; padding: 0 12px; border-radius: 14px; font-size: 13px; color: var(--ink); background: color-mix(in srgb, var(--s-wartet) 14%, transparent); border: 1px solid color-mix(in srgb, var(--s-wartet) 34%, transparent); }
+.fokus__offen span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fokus__offen b { font-weight: 640; }
+.fokus__liste { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 8px 16px; scrollbar-width: thin; }
+.fokus__h { display: flex; align-items: center; gap: 8px; margin: 12px 8px 4px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.fokus__h span { font-family: var(--mono); letter-spacing: 0; padding: 0 6px; border-radius: 8px; background: var(--panel-2); color: var(--ink-2); }
+.fokus__leer { margin: 20px 12px; font-size: 14px; color: var(--ink-3); }
+.fliste { display: grid; gap: 1px; }
+.frow { border-radius: 14px; }
+.frow__main { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 10px; border-radius: 14px; text-align: left; transition: background-color .15s; }
+.frow__g { flex: none; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; color: var(--ink-2); background: var(--panel-2); }
+.frow__body { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.frow__t { font-size: 14.5px; font-weight: 540; line-height: 1.3; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.frow__m { font-size: 12px; line-height: 1.35; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.frow__neu { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--idc, var(--ink)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--idc, var(--ink)) 22%, transparent); }
+.frow__go { flex: none; display: inline-flex; align-items: center; gap: 1px; font-size: 13px; font-weight: 600; color: var(--marke-akzent-ink); }
+.frow:not(.is-sel) .frow__go svg { color: var(--ink-3); opacity: .6; }
+@media (hover: hover) { .frow__main:hover { background: var(--panel); } }
+.frow.is-sel .frow__main { background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.frow__main:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+@media (min-width: 900px) {
+  .fokus { top: 78px; right: 24px; bottom: 24px; left: auto; width: 372px; max-width: none; margin: 0; transform: none; border-radius: 28px; }
+  .fokus__zu { display: none; }
+  .heute[data-fokus='1'] .nav { opacity: .0; pointer-events: none; }
+}
+@media (min-width: 1200px) { .fokus { width: 400px; } }
+@media (max-width: 899.98px) {
+  .fokus { left: 0; right: 0; bottom: 0; top: auto; width: auto; height: 47%; max-width: none; margin: 0; border-radius: 28px 28px 0 0; box-shadow: var(--fokus-schatten-blatt); padding-bottom: var(--safe-b); }
+  .fokus__grip { display: block; width: 40px; height: 5px; border-radius: 3px; background: var(--line-strong); opacity: .5; margin: 8px auto 0; }
+  .fokus__kopf { padding-top: 6px; }
+  .fokus__details { display: none; }
+  .fokus__x { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .omini, .fokus { animation: none; } }
+
+/* ---------- 2D-Rückfall in derselben Ruhe: kein Lichtkegel, Kern ohne Glühen, nur eine dünne Zustandslinie ---------- */
+.stage__sweep { display: none; }
+.core__glow { opacity: .35 !important; }

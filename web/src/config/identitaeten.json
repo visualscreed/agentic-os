@@ -1,0 +1,43 @@
+{
+  "schema": "cockpit.identitaeten/1",
+  "hinweis": "Standard-Satz der Agenten-Identitäten (Form, Glyphe, Bewegung, Farbe). Schlüssel unter 'rollen' = Agenten-Kennung aus der Konfiguration des Mandanten. Unbekannte Agenten bekommen der Reihe nach einen Eintrag aus 'reserve'. Farben als [dunkel, hell, Körper]: Index 0 = Akzent der dunklen Fassung; Index 1 = dunkler Ton für Glyphen und Text auf hellem Glas (mindestens 4,5 : 1); Index 2 = satter Körperton (nur Fläche, nie Text): farbiges Glas der hellen Fassung und, ab D1i, Tönung, Innenleuchten und Lichtkante des dunklen Glases sowie die 2D-Scheiben. Fehlt Index 2, gilt Index 1. Ein Mandant überschreibt die Farben je Agent in seiner Konfiguration (agenten[].farbe, zwei oder drei Farben). Glyphe = SVG-Pfad (24 x 24, Linie 1,75).",
+  "formen": ["kreisel", "knoten", "kubus", "linse", "stapel", "kapsel", "kristall"],
+  "bewegungen": ["kreisel", "schweben", "puls", "scan", "kreisen", "ruhig"],
+  "rollen": {
+    "hq": {
+      "form": "kreisel", "material": "Platin, gebürstet",
+      "farbe": ["#dfe8f5", "#3b4a66", "#2c3c6e"], "glyphe": "M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z",
+      "form2d": "rund", "bewegung": { "art": "kreisel", "tempo": 1 }
+    },
+    "designer": {
+      "form": "knoten", "material": "Irisierendes Glas",
+      "farbe": ["#e08bd6", "#9a2f8c", "#e03bc3"], "glyphe": "M8 3h8l2 9-6 9-6-9z M12 9v5",
+      "form2d": "blatt", "bewegung": { "art": "schweben", "tempo": 1 }
+    },
+    "coder": {
+      "form": "kubus", "material": "Graphit mit Leiterbahnen",
+      "farbe": ["#5b9bff", "#1f55c7", "#2f6bff"], "glyphe": "M8 7l-5 5 5 5 M16 7l5 5-5 5 M13.5 5l-3 14",
+      "form2d": "quadrat", "bewegung": { "art": "puls", "tempo": 1 }
+    },
+    "researcher": {
+      "form": "linse", "material": "Klares Glas, Abtastlinie",
+      "farbe": ["#2fd0a8", "#0b7a60", "#08a984"], "glyphe": "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z M15.5 15.5L21 21",
+      "form2d": "sechseck", "bewegung": { "art": "scan", "tempo": 1 }
+    },
+    "librarian": {
+      "form": "stapel", "material": "Pergament und Messing",
+      "farbe": ["#f0d79a", "#8a5d0e", "#f5b320"], "glyphe": "M12 6c-2-1.5-5-2-8-1.5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5v-13c-3-.5-6 0-8 1.5z M12 6v13",
+      "form2d": "pille", "bewegung": { "art": "kreisen", "tempo": 1 }
+    }
+  },
+  "reserve": [
+    {
+      "form": "kapsel", "material": "Satiniertes Glas", "farbe": ["#ff9f6b", "#b8470f", "#f26a1f"], "glyphe": "M12 3v6 M12 15v6 M3 12h6 M15 12h6",
+      "form2d": "tropfen", "bewegung": { "art": "ruhig", "tempo": 1 }
+    },
+    {
+      "form": "kristall", "material": "Facettierter Kristall", "farbe": ["#b4f06a", "#4a7a10", "#7ac90f"], "glyphe": "M12 3l8 6-3 11H7L4 9z M4 9h16",
+      "form2d": "raute", "bewegung": { "art": "schweben", "tempo": 0.8 }
+    }
+  ]
+}

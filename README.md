@@ -3,7 +3,7 @@
 Weboberfläche über ein Agenten-Setup: was wartet auf eine Antwort, was haben die Agenten erzeugt, wie stehen die Projekte, welche Skills sind neu. Phase 1 zeigt nur an. Ohne Geheimnisse, ohne Finanzen. Eine Instanz je Mandant.
 
 Grundlage: `~/research/2026-11-12_agentic-os-cockpit/PLAN.md` (Abschnitte 1, 3.2 bis 3.8, 7.2, 7.3) und der Entwurf D1d in `design-v4/`.
-Stand: Fundament (13.11.2026). Der Orbit ist noch ein Platzhalter. Nichts ist veröffentlicht, kein Dienst läuft.
+Stand: Fundament (13.11.2026) und Orbit (D1g, `design-v7/`) auf dem Zweig `feat/orbit`: 2D sofort, 3D nachgeladen (`docs/orbit-schnittstelle.md` Abschnitt 5, Belege in `docs/belege/orbit/`). Dazu der Feinschliff D1i (`design-v9/`, 14.11.2026): beide Stimmungen freigegeben, Körper in Agentenfarbe, Liquid Glass für alle Menüs (Belege und Abnahmeliste in `docs/belege/orbit-d1i/`). Nichts ist veröffentlicht, kein Dienst läuft.
 
 ## Aufbau
 
@@ -21,7 +21,7 @@ Stand: Fundament (13.11.2026). Der Orbit ist noch ein Platzhalter. Nichts ist ve
 ## Befehle
 
 ```sh
-npm ci --ignore-scripts && npm --prefix web ci --ignore-scripts     # Abhängigkeiten (Server: 2, Oberfläche: 3 plus Bauwerkzeug)
+npm ci --ignore-scripts && npm --prefix web ci --ignore-scripts     # Abhängigkeiten (Server: 2, Oberfläche: 4 plus Bauwerkzeug)
 npm run build                     # Oberfläche prüfen (TypeScript) und nach web/dist bauen
 npm test                          # alle Tests
 node server/cli.mjs pruefe <mandant>      # Konfiguration prüfen, alle Quellen einmal lesen, nur Zahlen ausgeben

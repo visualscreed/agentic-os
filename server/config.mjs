@@ -7,6 +7,9 @@ export class ConfigFehler extends Error {}
 
 const istText = (v) => typeof v === 'string' && v.length > 0;
 const liste = (v) => (Array.isArray(v) ? v.filter(istText) : []);
+/** Farbidentität eines Agenten: zwei oder drei Farben als #rrggbb ([dunkel, hell] oder [dunkel, hell, Körper]); alles andere entfällt
+ *  (dann gilt der Standard-Satz der Oberfläche). Ohne dritte Farbe nimmt die Oberfläche den hellen Ton auch als Körperton. */
+const farbSatz = (v) => (Array.isArray(v) && (v.length === 2 || v.length === 3) && v.every((w) => typeof w === 'string' && /^#[0-9a-f]{6}$/i.test(w)) ? v.map((w) => w.toLowerCase()) : null);
 
 /** Standardort der Konfigurationsdatei: $XDG_CONFIG_HOME/agentic-os/<mandant>.json bzw. ~/.config/… */
 export function configPfad(mandant, env = process.env) {
@@ -96,6 +99,7 @@ export function pruefeConfig(roh, datei = '') {
     sperrworte: liste(c.sperrworte).map((w) => w.toLowerCase()),
     agenten: (Array.isArray(c.agenten) ? c.agenten : []).filter((x) => x && /^[a-z0-9][a-z0-9_-]{0,39}$/.test(x.id || '')).map((x) => ({
       id: x.id, name: istText(x.name) ? x.name.slice(0, 40) : x.id, rolle: istText(x.rolle) ? x.rolle.slice(0, 60) : '', kuerzel: (istText(x.kuerzel) ? x.kuerzel : x.id).slice(0, 2).toUpperCase(),
+      ...(farbSatz(x.farbe) ? { farbe: farbSatz(x.farbe) } : {}),
     })),
     agent_regeln: {
       autoren: (Array.isArray(regeln.autoren) ? regeln.autoren : []).filter((r) => r && istText(r.enthaelt) && istText(r.agent)).map((r) => ({ enthaelt: r.enthaelt.toLowerCase(), agent: r.agent })),

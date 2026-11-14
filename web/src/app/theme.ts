@@ -11,5 +11,5 @@ export const wirksam = (t: Theme): 'hell' | 'dunkel' => (t === 'system' ? (match
 export function wendeThemeAn(t: Theme) {
   const eff = wirksam(t);
   document.documentElement.dataset.theme = eff;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', eff === 'hell' ? '#EBE7E0' : '#05070C');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', eff === 'hell' ? '#E9E4EE' : '#05070C');
 }

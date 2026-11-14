@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import type { OrbitArt } from '../api/typen';
 import { go } from '../lib/router';
 import { leseTheme, merkeTheme, wendeThemeAn, type Theme } from './theme';
+import { vergissZuLangsam, type OrbitModus } from '../orbit/fallback';
 
 interface Ctx {
   theme: Theme; setTheme: (t: Theme) => void; toggleMood: () => void;
@@ -13,6 +14,14 @@ interface Ctx {
   orbitHits: readonly string[] | null; setOrbitHits: (ids: readonly string[] | null) => void;
   orbitZeige: { key: string; n: number } | null; zeigeImOrbit: (key: string) => void;
   orbitHover: string | null; setOrbitHover: (id: string | null) => void;
+  /** Orbit: Darstellung (Automatik, 3D von Hand, 2D von Hand). Gilt bis zum Neuladen; es wird nichts im Browser gespeichert. */
+  orbitModus: OrbitModus; setOrbitModus: (m: OrbitModus) => void;
+  /** Die 3D-Szene steht gerade (nur dann gibt es Kamerafahrt, Fokus-Ebene und Mini-Karte) */
+  orbit3d: boolean; setOrbit3d: (b: boolean) => void;
+  /** Die Bühne auf „Heute“ ist ganz verdeckt (am Handy liegt das Blatt darüber): der Orbit ruht so lange */
+  buehneVerdeckt: boolean; setBuehneVerdeckt: (b: boolean) => void;
+  /** Details-Blatt eines Agenten (in der 2D-Fassung die Antwort auf das Antippen) */
+  agentSheet: string | null; setAgentSheet: (id: string | null) => void;
   /** Orbit: Agent im Fokus und gewähltes Objekt */
   fokusAgent: string | null; setFokusAgent: (id: string | null) => void;
   fokusSel: string | null; setFokusSel: (id: string | null) => void;
@@ -33,6 +42,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const zeigeN = useRef(0);
   const zeigeImOrbit = useCallback((key: string) => setZeige({ key, n: ++zeigeN.current }), []);
   const [orbitHover, setOrbitHover] = useState<string | null>(null);
+  const [orbitModus, setOrbitModusState] = useState<OrbitModus>('auto');
+  const setOrbitModus = useCallback((m: OrbitModus) => { vergissZuLangsam(); setOrbitModusState(m); }, []);
+  const [orbit3d, setOrbit3d] = useState(false);
+  const [buehneVerdeckt, setBuehneVerdeckt] = useState(false);
+  const [agentSheet, setAgentSheet] = useState<string | null>(null);
   const [fokusAgent, setFokusAgentState] = useState<string | null>(null);
   const [fokusSel, setFokusSel] = useState<string | null>(null);
   const setFokusAgent = useCallback((id: string | null) => { setFokusAgentState(id); if (!id) setFokusSel(null); }, []);
@@ -58,7 +72,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void t.finished.finally(() => { delete el.dataset.vt; });
   }, [setTheme]);
 
-  const value = useMemo(() => ({ theme, setTheme, toggleMood, palette, setPalette, orbitKinds, toggleKind, clearKinds, orbitHits, setOrbitHits, orbitZeige, zeigeImOrbit, orbitHover, setOrbitHover, fokusAgent, setFokusAgent, fokusSel, setFokusSel, openObj }),
-    [theme, setTheme, toggleMood, palette, orbitKinds, toggleKind, clearKinds, orbitHits, orbitZeige, zeigeImOrbit, orbitHover, fokusAgent, setFokusAgent, fokusSel, openObj]);
+  const value = useMemo(() => ({ theme, setTheme, toggleMood, palette, setPalette, orbitKinds, toggleKind, clearKinds, orbitHits, setOrbitHits, orbitZeige, zeigeImOrbit, orbitHover, setOrbitHover, orbitModus, setOrbitModus, orbit3d, setOrbit3d, buehneVerdeckt, setBuehneVerdeckt, agentSheet, setAgentSheet, fokusAgent, setFokusAgent, fokusSel, setFokusSel, openObj }),
+    [theme, setTheme, toggleMood, palette, orbitKinds, toggleKind, clearKinds, orbitHits, orbitZeige, zeigeImOrbit, orbitHover, orbitModus, setOrbitModus, orbit3d, buehneVerdeckt, agentSheet, fokusAgent, setFokusAgent, fokusSel, openObj]);
   return <C.Provider value={value}>{children}</C.Provider>;
 }

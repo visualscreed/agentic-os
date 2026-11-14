@@ -1,5 +1,5 @@
 // Orbit als Liste: die zugängliche Entsprechung der Bühne (Tastatur, Screenreader) und zugleich Legende und Filter.
-import { useState } from 'react';
+import { useState, type HTMLAttributes } from 'react';
 import { useApp } from '../app/AppContext';
 import { useKern } from '../data/Daten';
 import { agentName, projektName } from '../data/ableitungen';
@@ -28,7 +28,7 @@ export function ArtGlyph({ art, size = 20 }: { art: OrbitArt; size?: number }) {
   );
 }
 
-export function OrbitListe({ objs, neuText }: { objs: readonly OrbitObjekt[]; neuText?: string }) {
+export function OrbitListe({ objs, neuText, lauf }: { objs: readonly OrbitObjekt[]; neuText?: string; lauf?: HTMLAttributes<HTMLElement> }) {
   const k = useKern();
   const { orbitKinds, toggleKind, clearKinds, setOrbitHover, fokusAgent, setFokusAgent, orbitHits } = useApp();
   const [alle, setAlle] = useState(false);
@@ -39,7 +39,7 @@ export function OrbitListe({ objs, neuText }: { objs: readonly OrbitObjekt[]; ne
   const gefiltert = objs.filter((o) => (!orbitKinds || orbitKinds.has(o.art)) && (!fokusAgent || o.agent === fokusAgent)).slice().sort((a, b) => a.alter - b.alter);
   const gezeigt = alle ? gefiltert : gefiltert.slice(0, 6);
   return (
-    <section className={`panel panel-orbit${liste ? ' is-liste' : ''}`} aria-labelledby="orb-t">
+    <section className={`panel panel-orbit${liste ? ' is-liste' : ''}`} id="lay-orbit" tabIndex={-1} aria-labelledby="orb-t" {...lauf}>
       <div className="panel__head">
         <h2 id="orb-t" className="panel__h">Im Orbit<span className="count count--soft">{objs.length}</span><span className="panel__sub">letzte {k.orbit.tage} Tage{neuText ? ` · ${neuText}` : ''}</span></h2>
         <button type="button" className="orbit__schalter" aria-expanded={liste} aria-controls="orbit-liste" onClick={() => setListe(!liste)}>{liste ? 'Liste schließen' : 'Liste zeigen'}<Icon name={liste ? 'chev-down' : 'chev'} size={16} /></button>

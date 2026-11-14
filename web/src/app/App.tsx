@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { AppProvider } from './AppContext';
+import { AppProvider, useApp } from './AppContext';
 import { DatenProvider, useDaten, useKern } from '../data/Daten';
 import { Dock, Nav, Overlays, TopBar } from '../components/Chrome';
 import { Icon } from '../components/Icon';
@@ -19,6 +19,7 @@ const BEKANNT = new Set(Object.keys(TITEL));
 
 function Shell({ r }: { r: Route }) {
   const k = useKern();
+  const { fokusAgent, orbit3d } = useApp();
   const key = r.path[0] && BEKANNT.has(r.path[0]) ? r.path[0] : 'heute';
   const detail = r.path.length > 1 && ['inbox', 'artefakte', 'projekte', 'skills'].includes(key);
   const n = wartet(k).length;
@@ -39,7 +40,7 @@ function Shell({ r }: { r: Route }) {
     }
   })();
   return (
-    <div className="app" data-lage={lageVon(k)} data-detail={detail ? 'true' : 'false'} data-view={key} data-fokus="0">
+    <div className="app" data-lage={lageVon(k)} data-detail={detail ? 'true' : 'false'} data-view={key} data-fokus={key === 'heute' && fokusAgent && orbit3d ? '1' : '0'}>
       <div className="atmo" aria-hidden="true"><i className="atmo__a atmo__a--ruhig" /><i className="atmo__a atmo__a--wartet" /><i className="atmo__a atmo__a--dringend" /><i className="atmo__grain" /></div>
       <a className="skip" href="#main">Zum Inhalt springen</a>
       <Nav active={key} />

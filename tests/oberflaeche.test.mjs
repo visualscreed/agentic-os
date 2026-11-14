@@ -83,7 +83,7 @@ test('Quelltext der Oberfläche: kein style-Attribut als Text, kein rohes HTML a
   const mitFetch = dateien.filter((p) => /\bfetch\(/.test(lies(p))).map((p) => path.relative(WEB, p));
   assert.deepEqual(mitFetch, ['src/api/client.ts']);
   const pkg = JSON.parse(lies(path.join(WEB, 'package.json')));
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@simplewebauthn/browser', 'react', 'react-dom']);
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@simplewebauthn/browser', 'react', 'react-dom', 'three']); // three: 3D-Orbit (D1g), nur im nachgeladenen Chunk
   for (const v of Object.values({ ...pkg.dependencies, ...pkg.devDependencies })) assert.match(v, /^\d+\.\d+\.\d+$/, 'fest versioniert');
 });
 

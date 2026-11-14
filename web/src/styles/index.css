@@ -1,5 +1,7 @@
-/* Reihenfolge wie im Entwurf D1d (design-v4/prototype). Die Dateien tokens bis v4 sind unverändert übernommen;
-   Ergänzungen des Fundaments stehen nur in fundament.css. */
+/* Reihenfolge wie im Entwurf (D1d bis D1i): tokens bis v4 unverändert aus D1d, v5 bis v7 aus D1e bis D1g (Orbit),
+   glas.css aus D1i (Liquid Glass, 2D-Scheiben in Agentenfarbe; entspricht v9.css des Entwurfs, ohne helle Werte).
+   Helle Werte des Orbits stehen nur in stimmung-hell.css (Token-Schicht; D1h/D1i, entspricht v8.css und den hellen Teilen von v9.css).
+   Ergänzungen des Cockpits stehen in fundament.css und orbit-einbau.css. */
 @import './tokens.css';
 @import './base.css';
 @import './orbit.css';
@@ -8,4 +10,10 @@
 @import './orbit3d.css';
 @import './suche.css';
 @import './v4.css';
+@import './v5.css';
+@import './v6.css';
+@import './v7.css';
+@import './glas.css';
+@import './stimmung-hell.css';
+@import './orbit-einbau.css';
 @import './fundament.css';

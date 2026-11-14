@@ -40,7 +40,11 @@ export interface Commit { hash: string; zeit: string; autor: string; agent: stri
 export interface CommitInfo { haupt?: string; main: Commit[]; branches: { name: string; neu: number; zeit: string; autor: string; agent: string | null; text: string }[]; gesamt_main?: number; ausfall?: boolean }
 
 export interface Quelle { id: string; label: string; ok: boolean; detail: string; hinweis?: string }
-export interface Agent { id: string; name: string; rolle: string; kuerzel: string }
+export interface Agent {
+  id: string; name: string; rolle: string; kuerzel: string;
+  /** Farbidentität aus der Konfiguration des Mandanten: [dunkel, hell] oder [dunkel, hell, Körper] als #rrggbb. Fehlt sie, gilt der Standard-Satz. */
+  farbe?: [string, string] | [string, string, string];
+}
 export type AgentZustand = 'arbeitet' | 'wartet' | 'bereit' | 'still' | 'fehler';
 export interface AgentLage { agent: Agent; zustand: AgentZustand; offen: number; detail: string; lebenszeichen: string | null }
 

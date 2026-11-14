@@ -99,10 +99,11 @@ export function Dock() {
   const { setPalette } = useApp();
   const [kompakt, setKompakt] = useState(false);
   useEffect(() => {
-    let last = window.scrollY;
+    let last = 0;
     const on = () => { const y = window.scrollY; document.documentElement.dataset.scrolled = y > 24 ? '1' : '0'; if (Math.abs(y - last) > 6) { setKompakt(y > 80 && y > last); last = y; } };
-    on();
-    window.addEventListener('scroll', on, { passive: true }); return () => window.removeEventListener('scroll', on);
+    // Erste Abfrage im nächsten Bild: direkt nach dem Aufbau erzwingt das Lesen der Scroll-Lage ein vorgezogenes Layout der ganzen Seite
+    const erst = requestAnimationFrame(() => { last = window.scrollY; on(); });
+    window.addEventListener('scroll', on, { passive: true }); return () => { cancelAnimationFrame(erst); window.removeEventListener('scroll', on); };
   }, []);
   return (
     <div className={`dock${kompakt ? ' is-kompakt' : ''}`}>

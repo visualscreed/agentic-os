@@ -1,16 +1,16 @@
 # Orbit-Bühne: Schnittstelle
 
-Stand: 13.11.2026. Gilt für das Fundament (Server C1 und Oberflächen-Gerüst).
-Zweck: Der 2D- bzw. 3D-Orbit aus dem Entwurf D1d (`design-v4/SPEC.md`) wird später eingehängt, ohne dass Server, Datenschicht oder die übrigen Ansichten geändert werden. Dieses Dokument legt fest, welche Daten die Bühne bekommt, was sie melden darf und was sie nicht tun darf.
+Stand: 13.11.2026. Gilt für das Fundament (Server C1 und Oberflächen-Gerüst) und den eingebauten Orbit (D1g, `design-v7/SPEC.md` Abschnitt 10; siehe Abschnitt 5 unten).
+Zweck: Der 2D- bzw. 3D-Orbit hängt an einer Stelle, ohne dass Server, Datenschicht oder die übrigen Ansichten davon wissen. Dieses Dokument legt fest, welche Daten die Bühne bekommt, was sie melden darf und was sie nicht tun darf.
 
 Maßgeblich im Code:
 
 | Datei | Inhalt |
 |---|---|
 | `web/src/orbit/schnittstelle.ts` | Typen `OrbitProps`, `OrbitDaten`, `OrbitZustand`, `OrbitAktionen` (verbindlich) |
-| `web/src/orbit/buehne.ts` | Einhängepunkt: exportiert `OrbitBuehne`. Heute der Platzhalter |
+| `web/src/orbit/buehne.ts` | Einhängepunkt: exportiert `OrbitBuehne`. Eingehängt ist `OrbitStage` (2D sofort, 3D nachgeladen) |
 | `web/src/orbit/OrbitSlot.tsx` | Slot auf „Heute“: baut die Props, fängt Fehler der Bühne ab |
-| `web/src/orbit/OrbitPlatzhalter.tsx` | Platzhalter und Rückfall (Zahl am Kern, Agenten mit Zustand, ohne Bewegung) |
+| `web/src/orbit/OrbitPlatzhalter.tsx` | Platzhalter: Rückfall im Slot, falls die Bühne beim Rendern einen Fehler wirft (Zahl am Kern, Agenten mit Zustand, ohne Bewegung) |
 | `web/src/components/OrbitListe.tsx` | Liste „Im Orbit“: die zugängliche Entsprechung der Bühne, zugleich Legende und Art-Filter |
 | `server/orbit.mjs` | Erzeugt die Objekte (Bündeln, Grenzen) und die Lage je Agent |
 
@@ -92,13 +92,82 @@ Die Bühne hält diesen Zustand nicht selbst. Sie zeigt ihn an und meldet Wünsc
 
 - **Übergang Karte → Detail:** `oeffne` setzt `data-morph="obj"` am `<html>` und navigiert mit `document.startViewTransition`. Trägt die Vorschau-Karte der Bühne die Klasse `fokus__karte`, verwandelt der Browser sie in den Detailkopf (Regeln in `v4.css`).
 - **Stile:** Alle Klassen aus D1d liegen unverändert bereit (`web/src/styles/orbit3d.css`, `v4.css`): `o3wrap`, `o3slot`, `o3tag`, `o3sat`, `o3core`, `o3note`, `fokus`, `pg`. Farben nur über Tokens (`--k-*`, `--s-*`).
-- **Fokus-Zustand der Hülle:** D1d blendet im Fokus Dock und Tabs aus (`data-fokus="1"` an `.app` und `.heute`). Das Fundament setzt den Wert fest auf `0`, weil der Platzhalter keinen Fokus mit Kamerafahrt hat. Die Orbit-Bühne schaltet das beim Einbau frei (eine Zeile in `App.tsx` und `Heute.tsx`: `fokusAgent ? '1' : '0'`).
+- **Fokus-Zustand der Hülle:** Im Fokus treten Dock, Tabs und Kapseln zurück (`data-fokus="1"` an `.app` und `.heute`). Gesetzt wird der Wert nur, solange die 3D-Szene steht (`fokusAgent && orbit3d` in `App.tsx` und `Heute.tsx`); die 2D-Fassung hat keine Kamerafahrt.
 
 ## 4. Grenzen und offene Punkte
 
 1. **Kein Live-Status (Annahme A1 aus D1c):** `daten.live` ist `false`. Der Server leitet je Agent nur `wartet` (offene Frage dieses Agenten) oder `bereit` ab. `arbeitet`, `still` und `fehler` gibt es erst, wenn Sitzungs-Dateien aus Hooks als Quelle dazukommen (Phase 1b). Die Typen und Farben dafür sind schon da; die Bühne muss alle fünf Zustände zeichnen können.
 2. **Aktualisierung:** Neue Daten kommen als neue Props, höchstens alle 30 Sekunden (Scan des Servers) und nur, wenn sich etwas geändert hat (sonst behalten die Props ihre Identität). Neue Objekte erkennt die Bühne an einer neuen `id`.
 3. **Kein eigener Netzzugriff:** Die Bühne ruft keine Adressen auf. Texturen und Schriften kommen aus dem Bündel (CSP: `default-src 'none'`, `img-src 'self' data:`, `connect-src 'self'`, keine Inline-Stile im HTML; Stile per CSSOM sind erlaubt).
-4. **Ruhefassung:** Bei `prefers-reduced-motion` keine Bewegung. D1d lädt 3D dann gar nicht. Der Platzhalter bewegt sich nie und bleibt der Rückfall.
+4. **Ruhefassung:** Bei `prefers-reduced-motion` keine Bewegung. Die eingebaute Bühne lädt 3D dann gar nicht und zeigt die 2D-Fassung ohne Animation (Abschnitt 5.3). Der Platzhalter bewegt sich nie und bleibt der Rückfall bei einem Fehler der Bühne.
 5. **Zugänglichkeit:** Agenten, Kern und Objekte sind echte `<button>`. Die Liste „Im Orbit“ bleibt immer im DOM und zeigt dieselben Objekte.
-6. **Nicht entschieden (Design nicht final):** ob 2D oder 3D Standard ist, die Zahl der Objekte im Fächer (A7), Standardstimmung. Nichts davon ändert die Schnittstelle.
+6. **Mit D1g entschieden (dunkle Fassung freigegeben):** Standard ist die Automatik (2D sofort, 3D nur, wenn das Gerät es trägt), im Fächer stehen höchstens zwölf Objekte, in der Übersicht höchstens vier neue je Agent. **Mit D1i entschieden (beide Fassungen freigegeben):** die helle Fassung „Tageslicht“, mehr Farbe an den Körpern auch in Dunkel, Liquid Glass für alle Menüs (Abschnitte 5.4 bis 5.6). Nichts davon ändert die Schnittstelle.
+
+## 5. Eingebaute Bühne (D1g, Feinschliff D1i)
+
+Eingehängt ist `OrbitStage` (`web/src/orbit/OrbitStage.tsx`). Vorlage: `design-v7/` (D1g, SPEC Abschnitt 10) und `design-v9/` (D1i: Nachtrag mit Übergabe-Diff gegen D1g; der Prüfzugang aus `Orbit3D.tsx` des Entwurfs ist nicht übernommen). An Slot und Props hat sich nichts geändert.
+
+| Datei | Inhalt |
+|---|---|
+| `web/src/orbit/OrbitStage.tsx` | Zeigt sofort die 2D-Fassung, entscheidet über 3D und lädt die Szene mit `import()` nach |
+| `web/src/orbit/Stage.tsx` | 2D-Fassung (kein Canvas): Kern, Agenten als Schaltflächen, Standbild des Himmels als Grund |
+| `web/src/orbit/fallback.ts` | Entscheidung 2D oder 3D und die Stufe, als reine Funktion über die „Umgebung“ |
+| `web/src/orbit/orbit3d/` | Nachgeladener Chunk: `Orbit3D.tsx` (Hülle mit echten Schaltflächen über dem Canvas), `OrbitMini.tsx` (Mini-Karte), `scene.ts`, `sky.ts`, `agenten.ts`, `post.ts` (Szene, ohne React), `stimmung.ts` (Werte je Stimmung) |
+| `web/src/data/orbit.ts` | Abbildung Index → Orbit: Szene-Objekte, „neu seit dem letzten Besuch“, Übersicht, Fächer, Aufleuchten, „Im Orbit zeigen“ |
+| `web/src/data/identitaet.ts`, `web/src/config/identitaeten.json` | Identität je Agent (Form, Glyphe, Bewegung, Farbe) aus der Konfiguration |
+| `web/src/components/FokusKarte.tsx`, `AgentSheet.tsx`, `AgentGlyph.tsx` | Fokus-Ebene (Liste bzw. Blatt), Blatt des Agenten, Marke |
+| `web/src/styles/v5.css` bis `v7.css`, `glas.css`, `stimmung-hell.css`, `orbit-einbau.css` | Stile aus D1e bis D1g, Liquid Glass und 2D-Scheiben aus D1i (nur Tokens), Token-Schicht der hellen Fassung, Ergänzungen beim Einbau |
+| `web/src/assets/himmel-dunkel.webp`, `himmel-hell.webp`, `himmel-hell-hoch.webp` | Standbilder des Himmels für die 2D-Fassung (dunkel unverändert aus D1g; hell quer und, nur im Hochformat geladen, hoch) |
+
+### 5.1 Was die Bühne außer den Props liest
+
+- Aus den Kern-Daten (nur lesen): `system.letzter_besuch` für „neu seit dem letzten Besuch“ (E1) und die Fristen der Inbox für „überfällig“ je Agent. Beides steht nicht in `OrbitDaten`; die Schnittstelle bleibt, wie sie ist.
+- Aus dem Zustand der Oberfläche: Darstellung (`orbitModus`: Automatik, 3D, 2D; gilt bis zum Neuladen, nichts wird im Browser gespeichert), das Blatt des Agenten (`agentSheet`), ob die Suche offen ist (dann ruhen die Tasten der Bühne) und ob das Blatt die Bühne am Handy ganz verdeckt (`buehneVerdeckt`, gemeldet von „Heute“). Die Bühne meldet zurück, ob die 3D-Szene steht (`orbit3d`).
+
+### 5.2 Abbildung Index → Orbit
+
+- Satelliten sind die Objekte aus `daten.objekte` (Artefakte, Commits, Skills). Die Oberfläche übernimmt genau die beschriebenen Felder, verwirft Unbekanntes (Art, Agent, Adresse außerhalb von `/artefakte`, `/projekte`, `/skills`, Alter außerhalb des Fensters) und fügt nichts hinzu. Gefiltert (Geheimnisse, gesperrte Themen) hat der Server.
+- Die Inbox erscheint nicht als Satellit: Sie speist die Zahl am Kern (`wartet`, `ueberfaellig`), Zustand und Zähler je Agent (`offen`), die Verbindung zum Kern, „überfällig“ je Agent und den Hinweis „Eine Frage wartet“ in der Fokus-Ebene.
+- „Neu“ heißt überall „seit dem letzten Besuch“ (`zeit > system.letzter_besuch`). In der Übersicht sind höchstens vier neue Objekte je Agent als Lichtpunkt sichtbar, der Rest steht als Zähler am Etikett; im Fokus höchstens zwölf Punkte, die Liste zeigt alle.
+- Suche: Kennungen aus `treffer` lassen Punkte und Agenten aufleuchten (2D: Ring am Agenten). `zeige` führt in 3D zum Agenten und wählt das Objekt, in 2D öffnet es das Blatt des Agenten.
+
+### 5.3 2D oder 3D
+
+Die 2D-Fassung steht sofort. 3D wird nachgeladen, wenn die Seite fertig ist und nichts dagegen spricht. Es bleibt bei 2D bei: reduzierter Bewegung, Datensparen, fehlendem WebGL, Software-Grafik, Akku unter 20 % (nicht am Netz), zu geringer Bildrate (bis zum Neuladen), verlorenem Grafikkontext, nicht ladbarem Chunk. „3D“ von Hand (Hinweis unter der Bühne oder „System“) übergeht alles außer fehlendem WebGL; bei reduzierter Bewegung steht die Szene dann still. Die Szene pausiert, wenn der Tab im Hintergrund liegt, die Bühne nicht im Bild ist oder das Blatt sie am Handy ganz verdeckt (die 2D-Fassung hält dann ihre Animationen an).
+
+Antippen eines Agenten: in 3D Kamerafahrt mit Fokus-Ebene (Desktop: Liste rechts, Handy: Blatt unten) und Mini-Karte; in 2D das Blatt des Agenten mit denselben Inhalten.
+
+### 5.4 Farbidentität je Mandant
+
+Form, Glyphe und Bewegung kommen aus dem Standard-Satz `web/src/config/identitaeten.json` (Schlüssel = Agenten-Kennung, unbekannte Agenten der Reihe nach aus `reserve`). Jede Identität trägt drei Farben, `farbe: [dunkel, hell, Körper]`:
+
+| Index | Wofür | Regel |
+|---|---|---|
+| 0 „dunkel“ | Akzent der dunklen Fassung: Marke, kleine leuchtende Einlagen der 3D-Körper, Lichtkante der 2D-Scheibe | heller Ton |
+| 1 „hell“ | Glyphe und Text auf hellem Glas | dunkler Ton, mindestens 4,5 : 1 auf Glas |
+| 2 „Körper“ | Fläche, nie Text: farbiges Glas der 3D-Körper in Hell; in Dunkel Tönung, Innenleuchten und Lichtkante des Nachtglases; die 2D-Scheiben und die Rollen-Marke in Hell | satter Ton; fehlt er, gilt Index 1 |
+
+Die Farben kann jeder Mandant in seiner Konfiguration setzen: `agenten[].farbe: ["#rrggbb", "#rrggbb"]` oder mit Körperton `["#rrggbb", "#rrggbb", "#rrggbb"]`. Der Server prüft die Angabe (zwei oder drei Farben als `#rrggbb`, sonst entfällt sie ganz) und liefert sie mit dem Agenten aus (`agent.farbe`); fehlt sie oder ist sie ungültig, gilt der Standard-Satz. Zwei Farben eines Mandanten ersetzen dunkel und hell, der Körper folgt dann seinem hellen Ton. Ins DOM gelangen die drei Farben als `--id-d`, `--id-h`, `--id-k` am Element (CSSOM, keine Inline-Stile); im CSS und in den Shadern steht keine Agentenfarbe.
+
+### 5.5 Beide Fassungen über eine Token-Schicht
+
+Dunkel (D1g mit getöntem Nachtglas aus D1i) und Hell (D1h „Tageslicht“ mit D1i) sind freigegeben. Was sich zwischen den Fassungen unterscheidet, steht an genau zwei Stellen:
+
+- Szene: `web/src/orbit/orbit3d/stimmung.ts` mit den Blöcken `DUNKEL` und `HELL` (gleiche Felder). Szene, Himmel und Körper lesen nur diese Werte und blenden stetig über. Felder ohne Wirkung in einer Fassung stehen dort auf 0 (Dunkel: Verlauf, Lichtbänder, Hochformat, Innenlicht des Kerns; Hell: Innenleuchten und farbige Kante der Körper).
+- DOM: `web/src/styles/stimmung-hell.css`. Teil 1 ist ein Block mit Tokens (gespiegelt für „Wie das Gerät“ vor dem ersten Skript), Teil 2 sind wenige Bausteine, deren helle Werte mit der Farbe des einzelnen Agenten rechnen (2D-Scheibe, Rollen-Marke, Kern in 2D) und sich deshalb nicht als Token am `:root` ausdrücken lassen. Alle anderen Stildateien des Orbits kennen keine Hell-Bedingung (Test).
+
+Nicht in der Token-Schicht: Formwerte in den Shadern (Lage des Kontaktschattens, Breite der Punktkontur, Lage der Lichtbänder) und die Standbilder des Himmels. Im Hochformat (Seitenverhältnis unter 4 : 5) zeigt die helle 2D-Fassung ein eigenes Standbild ohne Pfirsich; die 3D-Szene senkt dort den Pfirsichschleier nach dem Seitenverhältnis.
+
+### 5.6 Liquid Glass (D1i)
+
+`web/src/styles/glas.css` macht Leisten, Suchfelder, Kapseln, Ebenen, Blätter, Ablage und Befehlspalette in beiden Fassungen zu leichtem Flüssigglas: Durchsicht mit Unschärfe, zarte Lichtfläche, Lichtsichel am Rand, weiche Tiefe. Die Datei liest nur Tokens (`--lg-…`); dunkle Werte stehen in ihrem `:root`-Block, helle in `stimmung-hell.css`. Das Glas bringt keine Bewegung, keine Bilder und keinen SVG-Filter mit.
+
+- **Lesbarkeit zuerst:** textlastige Ebenen sind dichter (`--lg-fill-hi`), Ebenen über anderem Glas am dichtesten (`--lg-fill-top`, .88); keine Füllung unter .44.
+- **Unschärfe-Budget:** Am Handy (unter 900 px oder grober Zeiger) tragen nur große Flächen `backdrop-filter`, höchstens vier gleichzeitig; kleine Kapseln über der 3D-Szene bekommen dort dichtere Füllung ohne Unschärfe. Am Desktop höchstens 13. Neue Flächen mit Unschärfe erst nach Messung (`tests/orbit-belege.mjs --d1i`).
+- **Fallbacks:** Ohne `backdrop-filter`, bei `prefers-reduced-transparency`, `prefers-contrast: more` und `prefers-reduced-data` wird jede Glasfläche sattes, getöntes Glas (`--lg-solid`); Kanten, Lichtsichel und Tiefe bleiben. Wer eine Fläche mit Durchsicht ergänzt, trägt sie in beide Fallback-Listen ein (Test).
+
+### 5.7 Prüfen
+
+- Tests: `tests/orbit.test.mjs` (Abbildung, Rückfall, nichts Gesperrtes im Orbit, Identität und Farbkonfiguration, Token-Schicht, Glas-Tokens, Unschärfe-Budget, Glas-Fallbacks, Chunk-Größe).
+- Belege: `tests/orbit-belege.mjs` (Screenshots, Pausieren und Lighthouse mit Testdaten; nur 127.0.0.1, endet von selbst). Ergebnisse und Einordnung: `docs/belege/orbit/README.md` (D1g) und `docs/belege/orbit-d1i/README.md` (D1i: beide Fassungen, Abnahmeliste, Kontrast, Unschärfe, Fallbacks, Lighthouse mit Last je Lauf).
+- Prüfschalter der Szene (feste Stufe, Automatik aus, Zugang für die Aufnahme) gibt es nur im Belege-Build (`ORBIT_PRUEF=1 npm run build` → `.tmp/dist-pruef`) und im Entwicklungsserver, nie im ausgelieferten Paket.
