@@ -6,6 +6,7 @@ import { agentName, projektName } from '../data/ableitungen';
 import type { OrbitArt, OrbitObjekt } from '../api/typen';
 import { alterText } from '../lib/time';
 import { Icon } from './Icon';
+import { AgentMark } from './AgentGlyph';
 
 export const ART_META: Record<OrbitArt, { label: string; plural: string }> = {
   entwurf: { label: 'Entwurf', plural: 'Entwürfe' }, pdf: { label: 'PDF', plural: 'PDFs' }, bild: { label: 'Screenshots', plural: 'Screenshots' },
@@ -67,7 +68,7 @@ export function OrbitListe({ objs, neuText, lauf }: { objs: readonly OrbitObjekt
                 <span className="orow__g"><ArtGlyph art={o.art} size={22} /></span>
                 <span className="orow__body">
                   <span className="orow__t">{o.titel}</span>
-                  <span className="orow__m">{o.n > 1 && o.art !== 'entwurf' && o.art !== 'bericht' ? `${o.n} ${ART_META[o.art].plural}` : ART_META[o.art].label}{o.status ? ` ${o.status}` : ''} · {agentName(k, o.agent)}{o.projekt ? ` · ${projektName(k, o.projekt)}` : ''} · {alterText(o.alter)}</span>
+                  <span className="orow__m">{o.n > 1 && o.art !== 'entwurf' && o.art !== 'bericht' ? `${o.n} ${ART_META[o.art].plural}` : ART_META[o.art].label}{o.status ? ` ${o.status}` : ''} · <AgentMark id={o.agent} size={14} className="urheber" />{agentName(k, o.agent)}{o.projekt ? ` · ${projektName(k, o.projekt)}` : ''} · {alterText(o.alter)}</span>
                 </span>
                 <Icon name="chev" size={18} className="orow__c" />
               </a>

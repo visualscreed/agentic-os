@@ -472,7 +472,9 @@ test('Hell (D1i) steht nur in der Token-Schicht: 3D-Werte in stimmung.ts, DOM-We
   }
   assert.ok(!/data-theme|prefers-color-scheme/.test(stil('glas.css')), 'glas.css kennt keine Stimmung: nur Tokens');
   // Teil 1 der Token-Schicht: ein Block mit Tokens, derselbe für „Wie das Gerät“
-  const hell = stil('stimmung-hell.css');
+  // D1j hängt einen eigenen Abschnitt „Teil 2 (D1j)“ an (Projekte im Orbit); die D1i-Prüfung unten gilt dem Teil davor
+  const [hellD1i, hellD1j] = lies(path.join(WEB, 'src/styles/stimmung-hell.css')).split('/* ===== Teil 2 (D1j)');
+  const hell = hellD1i.replace(/\/\*[\s\S]*?\*\//g, '');
   const bloecke = [...hell.matchAll(/:root\[data-theme='(hell|system)'\]\s*\{([^}]*)\}/g)];
   assert.deepEqual(bloecke.map((m) => m[1]), ['hell', 'system']);
   const werte = (t) => t.split(';').map((x) => x.trim()).filter(Boolean).sort();
@@ -487,6 +489,15 @@ test('Hell (D1i) steht nur in der Token-Schicht: 3D-Werte in stimmung.ts, DOM-We
     assert.deepEqual(r.bedingungen, [], r.selektor);
     for (const t of r.selektor.split(',')) assert.match(t.trim(), /^:root\[data-theme='hell'\] (\.orb__disc|\.orb-mini|\.stage--dringend \.core|\.core|\.core--ruhig|\.core__glow|\.amark)( \.amark)?(::before)?$/, 'Baustein außerhalb der Liste: ' + t);
     assert.ok(Object.keys(r.werte).every((e) => e === 'background' || e === 'box-shadow'), r.selektor + ': nur Fläche und Schatten');
+  }
+  // Teil 2 (D1j): Projekt-Marke und Projekt-Bausteine, nur unter der Hell-Bedingung, nur Farbe, Fläche, Schatten und --idc
+  assert.ok(hellD1j, 'Abschnitt „Teil 2 (D1j)“ fehlt');
+  const d1j = cssRegeln(('/*' + hellD1j).replace(/\/\*[\s\S]*?\*\//g, ''));
+  assert.ok(d1j.some((r) => /\.pmark/.test(r.selektor)), 'helle Projekt-Marke');
+  for (const r of d1j) {
+    assert.deepEqual(r.bedingungen, [], r.selektor);
+    for (const t of r.selektor.split(',')) assert.match(t.trim(), /^:root\[data-theme='hell'\] \S/, 'D1j-Baustein ohne Hell-Bedingung: ' + t);
+    assert.ok(Object.keys(r.werte).every((e) => ['color', 'background', 'box-shadow', '--idc'].includes(e)), r.selektor + ': nur Farbe, Fläche, Schatten, --idc');
   }
   // Das Hochformat-Standbild wird nur dort benutzt, wo eine Stimmung eines nennt (Dunkel: keins, also der bisherige Grund)
   const hoch = cssRegeln(stil('glas.css')).find((r) => r.selektor === '.buehne');

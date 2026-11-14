@@ -80,3 +80,17 @@ test('Urheber: Name fertig vom Server, Farbe aus der Identität, auch wenn der A
   assert.deepEqual(I.urheberAus(IDENT, [{ id: 'designer', name: 'D', farbe: ['#111111', '#222222'] }], 'designer').farbe, ['#111111', '#222222', '#222222']);
   assert.equal(I.urheberAus(IDENT, [], 'fremd').form, I.notfallIdentitaet('fremd').form);
 });
+
+test('Bausteine: ProjektAbschnitte kommt aus Projekte.tsx und wird nur nachgeladen benutzt', () => {
+  const pj = lies(path.join(WEB, 'src/views/Projekte.tsx'));
+  assert.match(pj, /export function ProjektAbschnitte\(/); assert.match(pj, /export interface SatLink/);
+  assert.match(pj, /<ProjektAbschnitte k=\{k\} p=\{p\}/, 'die Projektseite nutzt denselben Baustein');
+  for (const f of ['src/components/ProjektSheet.tsx']) { const t = lies(path.join(WEB, f)); assert.match(t, /import\('\.\.\/views\/Projekte'\)/); assert.doesNotMatch(t, /from '\.\.\/views\/Projekte'/, f + ': kein statischer Import'); }
+});
+test('Bausteine: Projektmarke ohne Verlauf und Deckkraft, Hell nur in der Token-Schicht, keine neue Unschärfe', () => {
+  const css = lies(path.join(WEB, 'src/styles/projekte-orbit.css'));
+  assert.doesNotMatch(css, /backdrop-filter/); assert.doesNotMatch(css, /data-theme="?hell/, 'Hell-Werte stehen in stimmung-hell.css');
+  assert.doesNotMatch(css, /data-theme|prefers-color-scheme/, 'auch nicht in einfachen Anführungszeichen oder als „Wie das Gerät“');
+  assert.doesNotMatch(css.match(/\.pmark[^{]*\{[^}]*\}/g).join(''), /gradient|opacity/);
+  assert.match(lies(path.join(WEB, 'src/styles/stimmung-hell.css')), /\.pmark/);
+});
