@@ -59,8 +59,8 @@ export interface OrbitObjekt {
   ziel: string; status?: 'neu' | 'geändert';
   /** Kennungen, unter denen die Suche dieses Objekt findet */
   ids: string[];
-  /** D1j: woran das Objekt kreist: Projekt-Slug oder 'hq' (ohne Projekt). Wird mit Aufgabe 5 Pflicht. */
-  gruppe?: string;
+  /** D1j: woran das Objekt kreist: Projekt-Slug oder 'hq' (ohne Projekt) */
+  gruppe: string;
   /** D1j: Sammelobjekt „N ältere …“ (kein Punkt, nur Liste und Zähler) */
   sammel?: boolean;
   /** D1j: Reihenfolge der Aufnahme beim Server (gerechte Verteilung); eine Stufe mit Budget b zeigt die Punkte mit rang < b */

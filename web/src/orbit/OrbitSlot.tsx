@@ -3,7 +3,6 @@ import { Component, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useApp } from '../app/AppContext';
 import { useKern } from '../data/Daten';
 import { lageVon, ueberfaellig, wartet } from '../data/ableitungen';
-import { go, href } from '../lib/router';
 import { OrbitBuehne } from './buehne';
 import { OrbitPlatzhalter } from './OrbitPlatzhalter';
 import type { OrbitProps } from './schnittstelle';
@@ -23,12 +22,12 @@ function useStimmung(): 'dunkel' | 'hell' {
 
 export function OrbitSlot() {
   const k = useKern();
-  const { orbitKinds, orbitHits, orbitZeige, orbitHover, fokusAgent, setFokusAgent, fokusSel, setFokusSel, openObj } = useApp();
+  const { orbitKinds, orbitHits, orbitZeige, orbitHover, fokusProjekt, setFokusProjekt, fokusSel, setFokusSel, openObj, rufeInbox, setProjektSheet } = useApp();
   const stimmung = useStimmung();
   const props = useMemo<OrbitProps>(() => ({
-    daten: { agenten: k.agenten, objekte: k.orbit.objekte, tage: k.orbit.tage, wartet: wartet(k).length, ueberfaellig: ueberfaellig(k).length, lage: lageVon(k), live: k.system.agenten_live },
-    zustand: { artFilter: orbitKinds, treffer: orbitHits, fokusAgent, auswahl: fokusSel, hover: orbitHover, zeige: orbitZeige, stimmung },
-    aktionen: { setzeFokusAgent: setFokusAgent, setzeAuswahl: setFokusSel, oeffne: (o) => openObj(o.ziel), oeffneInbox: () => go(href('inbox')) },
-  }), [k, orbitKinds, orbitHits, fokusAgent, fokusSel, orbitHover, orbitZeige, stimmung, setFokusAgent, setFokusSel, openObj]);
+    daten: { projekte: k.orbit.projekte, objekte: k.orbit.objekte, tage: k.orbit.tage, wartet: wartet(k).length, ueberfaellig: ueberfaellig(k).length, lage: lageVon(k), live: k.system.agenten_live },
+    zustand: { artFilter: orbitKinds, treffer: orbitHits, fokusProjekt, auswahl: fokusSel, hover: orbitHover, zeige: orbitZeige, stimmung },
+    aktionen: { setzeFokusProjekt: setFokusProjekt, setzeAuswahl: setFokusSel, oeffne: (o) => openObj(o.ziel), oeffneInbox: rufeInbox, oeffneProjekt: setProjektSheet },
+  }), [k, orbitKinds, orbitHits, fokusProjekt, fokusSel, orbitHover, orbitZeige, stimmung, setFokusProjekt, setFokusSel, openObj, rufeInbox, setProjektSheet]);
   return <div className="o3wrap"><Fang ersatz={<OrbitPlatzhalter {...props} />}><OrbitBuehne {...props} /></Fang></div>;
 }

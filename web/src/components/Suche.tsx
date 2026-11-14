@@ -96,7 +96,12 @@ export default function Suche({ onClose }: { onClose: () => void }) {
   }, [t, chip, mitGedaechtnis, nochmal]);
 
   // ---- Was im Orbit liegt (für „im Orbit zeigen“ und das Aufleuchten) ----
-  const imOrbit = useMemo(() => { const s = new Set<string>(k.agenten.map((a) => 'agent:' + a.agent.id)); for (const o of k.orbit.objekte) { o.ids.forEach((i) => s.add(i)); if (o.projekt) s.add('projekt:' + o.projekt); } return s; }, [k]);
+  // Projekte, die im Orbit stehen, und die Objekte, die an ihnen kreisen (Objekte im HQ-Ring führen zu keinem Projekt)
+  const imOrbit = useMemo(() => {
+    const slugs = new Set(k.orbit.projekte.map((p) => p.slug)); const s = new Set([...slugs].map((x) => 'projekt:' + x));
+    for (const o of k.orbit.objekte) if (slugs.has(o.gruppe)) o.ids.forEach((i) => s.add(i));
+    return s;
+  }, [k]);
   const lokal = useMemo(() => (chip === 'gedaechtnis' ? [] : chip === 'alle' ? alle?.gruppen ?? [] : gruppe?.gruppen ?? []), [chip, alle, gruppe]);
   const memGezeigt = chip === 'gedaechtnis' ? mem.items : mem.items.slice(0, 3);
   const trefferIds = useMemo(() => { const ids = new Set<string>(); for (const g of lokal) for (const x of g.treffer) x.orbit_ids.forEach((i) => imOrbit.has(i) && ids.add(i)); for (const x of memGezeigt) x.orbit_ids.forEach((i) => imOrbit.has(i) && ids.add(i)); return [...ids]; }, [lokal, memGezeigt, imOrbit]);
@@ -130,8 +135,9 @@ export default function Suche({ onClose }: { onClose: () => void }) {
     l.push({ id: 'cmd:dunkel', label: 'Dunkle Ansicht', icon: 'moon', meta: 'Ansicht', fn: () => setTheme('dunkel'), kw: 'ansicht dunkel nacht deep space' });
     l.push({ id: 'cmd:hell', label: 'Helle Ansicht (bei Sonne)', icon: 'sun', meta: 'Ansicht', fn: () => setTheme('hell'), kw: 'ansicht hell sonne premium' });
     l.push({ id: 'cmd:geraet', label: 'Ansicht wie das Gerät', icon: 'layers', meta: 'Ansicht', fn: () => setTheme('system'), kw: 'ansicht system automatisch geraet' });
+    for (const p of k.orbit.projekte) l.push({ id: 'cmd:projekt:' + p.slug, label: p.name, icon: 'folder', meta: 'Projekt · im Orbit zeigen', fn: () => { go('/'); zeigeImOrbit('projekt:' + p.slug); }, kw: `projekt orbit ${p.name} ${p.slug}` });
     return l;
-  }, [setTheme]);
+  }, [setTheme, k.orbit.projekte, zeigeImOrbit]);
   const befehleTreffer = useMemo(() => { if (!hatQ) return befehle; const toks = flach(t).split(/\s+/).filter(Boolean); return befehle.filter((b) => { const s = flach(b.kw + ' ' + b.label); return toks.every((x) => s.includes(x)); }).slice(0, 4); }, [befehle, t, hatQ]);
 
   // ---- Abschnitte und flache Zeilenliste (für die Tastatur) ----
@@ -178,7 +184,7 @@ export default function Suche({ onClose }: { onClose: () => void }) {
       nach: <button type="button" className="pal__clearall" onClick={() => { try { localStorage.removeItem(ZULETZT); } catch { /* egal */ } setZuletzt([]); }}><Icon name="trash" size={16} />Verlauf löschen</button> });
     const w = wartet(k).slice(0, 3);
     if (w.length) abschnitte.push({ key: 'wartet', kopf: 'Wartet auf dich', zeilen: w.map((e) => ({ id: 'w:' + e.id, waehle: () => schliesse(() => go(href('inbox', e.id))), inhalt: <><span className="hit__ico hit__ico--inbox"><Icon name={e.art === 'freigabe' ? 'seal' : 'msg'} size={20} /></span><span className="hit__body"><span className="hit__t">{e.titel}</span><span className="hit__m">{projektName(k, e.projekt)}</span></span></> })) });
-    abschnitte.push({ key: 'befehle', kopf: 'Befehle', zeilen: befehle.map(befehlZeile) });
+    abschnitte.push({ key: 'befehle', kopf: 'Befehle', zeilen: befehle.filter((b) => !b.id.startsWith('cmd:projekt:')).map(befehlZeile) }); // Projekte erst beim Suchen
   }
   const zeilen = abschnitte.flatMap((a) => a.zeilen);
   const aktivIdx = Math.min(aktiv, Math.max(0, zeilen.length - 1));

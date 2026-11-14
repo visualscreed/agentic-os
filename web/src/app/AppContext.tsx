@@ -20,13 +20,15 @@ interface Ctx {
   orbit3d: boolean; setOrbit3d: (b: boolean) => void;
   /** Die Bühne auf „Heute“ ist ganz verdeckt (am Handy liegt das Blatt darüber): der Orbit ruht so lange */
   buehneVerdeckt: boolean; setBuehneVerdeckt: (b: boolean) => void;
-  /** Details-Blatt eines Agenten (in der 2D-Fassung die Antwort auf das Antippen) */
-  agentSheet: string | null; setAgentSheet: (id: string | null) => void;
-  /** Orbit: Agent im Fokus und gewähltes Objekt */
-  fokusAgent: string | null; setFokusAgent: (id: string | null) => void;
+  /** Blatt eines Projekts (2D: Antippen; 3D: zweites Tippen auf das Projekt im Fokus) */
+  projektSheet: string | null; setProjektSheet: (slug: string | null) => void;
+  /** Orbit: Projekt im Fokus und gewähltes Objekt */
+  fokusProjekt: string | null; setFokusProjekt: (slug: string | null) => void;
   fokusSel: string | null; setFokusSel: (id: string | null) => void;
   /** Objekt öffnen: die Karte wird zum Kopf der Detailansicht (View Transition, gemeinsames Element „obj“) */
   openObj: (ziel: string) => void;
+  /** HQ angetippt: Zähler, auf den „Heute“ reagiert (Desktop: Ebene „Als Nächstes“, Handy: dorthin scrollen) */
+  inboxRuf: number; rufeInbox: () => void;
 }
 const C = createContext<Ctx>(null as unknown as Ctx);
 export const useApp = () => useContext(C);
@@ -46,10 +48,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setOrbitModus = useCallback((m: OrbitModus) => { vergissZuLangsam(); setOrbitModusState(m); }, []);
   const [orbit3d, setOrbit3d] = useState(false);
   const [buehneVerdeckt, setBuehneVerdeckt] = useState(false);
-  const [agentSheet, setAgentSheet] = useState<string | null>(null);
-  const [fokusAgent, setFokusAgentState] = useState<string | null>(null);
+  const [projektSheet, setProjektSheet] = useState<string | null>(null);
+  const [fokusProjekt, setFokusProjektState] = useState<string | null>(null);
   const [fokusSel, setFokusSel] = useState<string | null>(null);
-  const setFokusAgent = useCallback((id: string | null) => { setFokusAgentState(id); if (!id) setFokusSel(null); }, []);
+  const setFokusProjekt = useCallback((slug: string | null) => { setFokusProjektState(slug); if (!slug) setFokusSel(null); }, []);
+  const [inboxRuf, setInboxRuf] = useState(0);
+  const rufeInbox = useCallback(() => setInboxRuf((n) => n + 1), []);
   const openObj = useCallback((ziel: string) => {
     document.documentElement.dataset.morph = 'obj';
     go(ziel);
@@ -72,7 +76,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void t.finished.finally(() => { delete el.dataset.vt; });
   }, [setTheme]);
 
-  const value = useMemo(() => ({ theme, setTheme, toggleMood, palette, setPalette, orbitKinds, toggleKind, clearKinds, orbitHits, setOrbitHits, orbitZeige, zeigeImOrbit, orbitHover, setOrbitHover, orbitModus, setOrbitModus, orbit3d, setOrbit3d, buehneVerdeckt, setBuehneVerdeckt, agentSheet, setAgentSheet, fokusAgent, setFokusAgent, fokusSel, setFokusSel, openObj }),
-    [theme, setTheme, toggleMood, palette, orbitKinds, toggleKind, clearKinds, orbitHits, orbitZeige, zeigeImOrbit, orbitHover, orbitModus, setOrbitModus, orbit3d, buehneVerdeckt, agentSheet, fokusAgent, setFokusAgent, fokusSel, openObj]);
+  const value = useMemo(() => ({ theme, setTheme, toggleMood, palette, setPalette, orbitKinds, toggleKind, clearKinds, orbitHits, setOrbitHits, orbitZeige, zeigeImOrbit, orbitHover, setOrbitHover, orbitModus, setOrbitModus, orbit3d, setOrbit3d, buehneVerdeckt, setBuehneVerdeckt, projektSheet, setProjektSheet, fokusProjekt, setFokusProjekt, fokusSel, setFokusSel, openObj, inboxRuf, rufeInbox }),
+    [theme, setTheme, toggleMood, palette, orbitKinds, toggleKind, clearKinds, orbitHits, orbitZeige, zeigeImOrbit, orbitHover, orbitModus, setOrbitModus, orbit3d, buehneVerdeckt, projektSheet, fokusProjekt, setFokusProjekt, fokusSel, openObj, inboxRuf, rufeInbox]);
   return <C.Provider value={value}>{children}</C.Provider>;
 }

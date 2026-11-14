@@ -239,4 +239,8 @@ test('Handy: Griff statt Kapsel „Lage und Inbox“, Desktop unverändert', () 
   assert.match(v4, /\.griff\.is-weg \{[^}]*visibility: hidden/, 'verborgen auch für Screenreader');
   // Desktop: weder Griff noch „Orbit“-Knopf
   assert.match(v4, /@media \(min-width: 900px\) \{[\s\S]*?\.zurueck, \.griff \{ display: none; \}/);
+  // Desktop-Kapseln am Rand (D1j): Projekte (P) links, Als Nächstes (N) rechts, Im Orbit (O) unten; keine Team-Kapsel (T) mehr
+  const kapseln = [...heute.matchAll(/className=\{?[`"]hdl hdl--[^>]*aria-keyshortcuts="(\w)"/g)].map((m) => m[1]);
+  assert.deepEqual(kapseln, ['P', 'N', 'O']);
+  assert.match(heute, /className="hdl hdl--team hdl--projekte"/, 'Lage links mittig aus den Regeln der bisherigen Kapsel');
 });

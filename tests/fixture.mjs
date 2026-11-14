@@ -47,7 +47,9 @@ export function starteHindsight() {
   })));
 }
 
-export function baueHeim(name = 'cockpit') {
+/** Wegwerf-Home mit Testdaten. `opts.registerProjekte` ersetzt am Ende die Projektliste des Registers (z. B. [] für „Register leer“);
+ *  die Inbox-Einträge entstehen vorher gegen das vollständige Register. */
+export function baueHeim(name = 'cockpit', opts = {}) {
   const heim = neuesHeim(name);
   const hq = neuesHq(heim);
   const p = (...t) => path.join(heim, ...t);
@@ -164,6 +166,8 @@ export function baueHeim(name = 'cockpit') {
   inboxKommando(heim, ['antwort', erledigt, '--text', 'Ja', '--kanal', 'app']);
   schreibe(path.join(hq.inbox, '20261112-090000_alpha_kaputt.json'), '{ "schema": "cockpit.inbox/1", ');
   schreibe(path.join(hq.inbox, '20261112-090001_alpha_geheim.json'), JSON.stringify({ schema: 'cockpit.inbox/1', id: '20261112-090001_alpha_geheim', version: 1, erstellt: isoHer(1), aktualisiert: isoHer(1), projekt: 'alpha', art: 'frage', titel: 'Von Hand geschrieben', frage: 'Nimm ' + GEHEIM.anthropic, status: 'offen', von: { agent: 'coder' }, verlauf: [{ zeit: isoHer(1), status: 'offen', von: 'coder' }] }));
+
+  if (opts.registerProjekte) neuesHq(heim, { projekte: opts.registerProjekte });
 
   return { heim, hq, p, ids: { frage, freigabe, info, erledigt } };
 }

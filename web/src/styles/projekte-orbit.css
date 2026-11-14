@@ -153,6 +153,11 @@
 .stage[data-dichte='zeichen'] .orbslot { transform: translate(-50%, -18px); }
 .stage--projekte .core { width: 29%; }
 .stage[data-bahnen='2'] .core { width: 24%; }
+/* 2D: Zahl (oben rechts) und Lichtpunkte (links oben) sitzen an der Scheibe selbst, nicht am Rand der Schaltfläche (sonst lägen sie
+   bei Projekten in der oberen Hälfte auf Name und Zeile) */
+.orb__koerper { position: relative; display: grid; }
+.stage--projekte .orb__koerper .orb__badge { top: -8px; right: -10px; }
+.stage--projekte .orb__koerper .orb__neu { top: -4px; left: -4px; }
 /* 2D: Projekte in der oberen Hälfte tragen Name und Zeile ÜBER der Scheibe (sonst stoßen sie an den HQ-Kern) */
 .stage--projekte .orb--oben { flex-direction: column-reverse; }
 .stage--projekte .orb--oben .orb__name { margin-top: 0; }

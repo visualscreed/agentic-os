@@ -31,6 +31,15 @@ export const imUhrzeigersinn = (l: readonly ProjektLage[]): ProjektLage[] =>
 /** Zahl der Bahnen: größte Bahn + 1, mindestens 1 */
 export const bahnenVon = (l: readonly ProjektLage[]): number => l.reduce((m, x) => Math.max(m, x.platz.bahn + 1), 1);
 
+/** 2D: Platz einer Scheibe in Prozent der Bühne. Eine Bahn als Ellipse RX 37 / RY 33 wie D1i; zwei Bahnen innen 27 / 24, außen 42,5 / 38,5 (SPEC 5) */
+export const CY_2D = 47;
+const BAHN_2D = { eine: { rx: 37, ry: 33 }, zwei: [{ rx: 27, ry: 24 }, { rx: 42.5, ry: 38.5 }] } as const;
+export const bahn2d = (bahn: number, bahnen: number): { rx: number; ry: number } => (bahnen > 1 ? BAHN_2D.zwei[Math.min(1, Math.max(0, bahn))] : BAHN_2D.eine);
+export const pos2d = (platz: ProjektLage['platz'], bahnen: number): { x: number; y: number } => {
+  const a = (platz.winkel * Math.PI) / 180; const b = bahn2d(platz.bahn, bahnen);
+  return { x: 50 + b.rx * Math.cos(a), y: CY_2D + b.ry * Math.sin(a) };
+};
+
 /** Farben eines Projekts als CSS-Variablen (gleiche Namen wie bei den Agenten): --id-d dunkel, --id-h hell, --id-k Körper */
 export const projVariablen = (l: Pick<ProjektLage, 'farbe'>): Record<'--id-d' | '--id-h' | '--id-k', string> =>
   ({ '--id-d': l.farbe[0], '--id-h': l.farbe[1], '--id-k': l.farbe[2] });

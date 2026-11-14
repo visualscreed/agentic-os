@@ -1,14 +1,14 @@
-// Orbit in 3D: React-Hülle um die Szene (nachgeladener Chunk). Echte Schaltflächen (Agenten, Kern) liegen als DOM über dem Canvas,
+// Orbit in 3D: React-Hülle um die Szene (nachgeladener Chunk). Echte Schaltflächen (Projekte, HQ) liegen als DOM über dem Canvas,
 // damit Tastatur, Screenreader und Fokus wie in der 2D-Fassung funktionieren; die Szene liefert nur die Bildschirmpositionen.
 // Alles kommt über die Props der Schnittstelle (docs/orbit-schnittstelle.md); die Szene selbst kennt weder React noch die App.
+// D1j, Übergang (Aufgabe 5): Projekte stehen als Körper der bisherigen Szene im Orbit; Szene, Etiketten und Mini-Karte folgen in Aufgabe 6 und 7.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../app/AppContext';
-import type { AgentLage } from '../../api/typen';
-import { ZUSTAND_KURZ } from '../../data/ableitungen';
-import { FAECHER_MAX, fokusObjekte, uebersicht, type OrbitObj } from '../../data/orbit';
-import { identitaetenVon } from '../../config/identitaeten';
-import { notfallIdentitaet } from '../../data/identitaet';
-import { AgentMark } from '../../components/AgentGlyph';
+import type { ProjektLage } from '../../api/typen';
+import { FAECHER_MAX_PROJEKT, fokusObjekteProjekt, punkteFuerStufe, uebersichtMax, uebersichtProjekt, type ProjektObj } from '../../data/orbit-projekte';
+import { imUhrzeigersinn, kurzName, zeile } from '../../data/projekte';
+import { notfallIdentitaet, type Identitaet } from '../../data/identitaet';
+import { ProjektMark } from '../../components/ProjektMark';
 import { Zaehler } from '../Stage';
 import type { OrbitProps } from '../schnittstelle';
 import { OrbitScene, type LabelPos, type SceneAgent, type Tier, type Tokens } from './scene';
@@ -42,21 +42,24 @@ function readTokens(stimmung: 'dunkel' | 'hell'): Tokens {
     kinds: { entwurf: k('entwurf'), pdf: k('pdf'), bild: k('bild'), bericht: k('bericht'), commit: k('commit'), skill: k('skill') } };
 }
 
+/** Punkte je Gerätestufe: so viel vom Rang des Servers wird gezeichnet (einziger Ort dieser Zahlen in der Oberfläche) */
+const BUDGET: Record<Tier, number> = { hoch: 60, mittel: 48, niedrig: 24 };
+/** Übergang: ein Projekt als Körper der Szene (Kapsel in der Projektfarbe); Aufgabe 6 ersetzt das durch die Glaskugel mit Zeichen */
+const projektIdentitaet = (l: ProjektLage): Identitaet => ({ ...notfallIdentitaet(l.slug), name: l.name, form: 'kapsel', farbe: [...l.farbe] });
+
 interface Props extends OrbitProps {
   /** Szene-Objekte (aus daten.objekte, mit „neu seit dem letzten Besuch“) */
-  objs: OrbitObj[];
-  /** Agenten mit überfälliger Frage (aus der Inbox) */
-  ueberAgenten: ReadonlySet<string>;
+  objs: ProjektObj[];
   /** Die Bühne ist ganz verdeckt (am Handy liegt das Blatt darüber): die Schleife steht so lange */
   verdeckt: boolean;
   tier: Tier; onReady: () => void; onFallback: (g: string) => void; onZuLangsam: (g: string) => void;
 }
 
-export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, verdeckt, tier, onReady, onFallback, onZuLangsam }: Props) {
-  const { palette, setAgentSheet } = useApp();
-  const lage = daten.agenten; const wartet = daten.wartet; const ueber = daten.ueberfaellig;
-  const { fokusAgent, auswahl: fokusSel, artFilter, treffer, hover, stimmung } = zustand;
-  const { setzeFokusAgent, setzeAuswahl } = aktionen;
+export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier, onReady, onFallback, onZuLangsam }: Props) {
+  const { palette } = useApp();
+  const lage = daten.projekte; const wartet = daten.wartet; const ueber = daten.ueberfaellig;
+  const { fokusProjekt, auswahl: fokusSel, artFilter, treffer, hover, stimmung } = zustand;
+  const { setzeFokusProjekt, setzeAuswahl, oeffneProjekt } = aktionen;
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const sc = useRef<OrbitScene | null>(null);
@@ -66,8 +69,9 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   const [tierNow, setTierNow] = useState<Tier>(tier);
   const [hint, setHint] = useState(false);
   const ruhig = wartet === 0;
-  const objsRef = useRef(objs); objsRef.current = objs;
-  const fokusRef = useRef(fokusAgent); fokusRef.current = fokusAgent;
+  const punkte = useMemo(() => punkteFuerStufe(objs, BUDGET[tierNow]), [objs, tierNow]);
+  const objsRef = useRef(punkte); objsRef.current = punkte;
+  const fokusRef = useRef(fokusProjekt); fokusRef.current = fokusProjekt;
   const selRef = useRef(fokusSel); selRef.current = fokusSel;
   const oeffneRef = useRef(aktionen.oeffne); oeffneRef.current = aktionen.oeffne;
   const stimmungRef = useRef(stimmung); stimmungRef.current = stimmung;
@@ -75,15 +79,13 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   const sichtRef = useRef<() => void>(() => {});
   const cb = useRef({ onReady, onFallback, onZuLangsam }); cb.current = { onReady, onFallback, onZuLangsam };
 
-  const sceneAgents = useMemo<SceneAgent[]>(() => {
-    const idt = identitaetenVon(lage);
-    return lage.map((l) => ({ id: l.agent.id, kuerzel: l.agent.kuerzel, zustand: l.zustand, offen: l.offen, idt: idt.get(l.agent.id) ?? notfallIdentitaet(l.agent.id), ueber: ueberAgenten.has(l.agent.id) }));
-  }, [lage, ueberAgenten]);
+  const sceneAgents = useMemo<SceneAgent[]>(() => lage.map((l) => ({ id: l.slug, kuerzel: l.zeichen, zustand: l.zustand, offen: l.offen, idt: projektIdentitaet(l), ueber: l.ueberfaellig > 0 })), [lage]);
+  const reihe = useMemo(() => imUhrzeigersinn(lage), [lage]); // Pfeiltasten: im Uhrzeigersinn wie im Bild
 
-  // Satelliten des Agenten im Fokus, neueste zuerst: Reihenfolge des Fächers (entspricht der Liste in der Fokus-Ebene)
-  const fan = useMemo(() => fokusObjekte(objs, fokusAgent, artFilter, FAECHER_MAX), [objs, fokusAgent, artFilter]);
+  // Punkte des Projekts im Fokus, neueste zuerst: Reihenfolge des Fächers (entspricht den Zeilen in der Fokus-Ebene)
+  const fan = useMemo(() => fokusObjekteProjekt(punkte, fokusProjekt, artFilter, FAECHER_MAX_PROJEKT), [punkte, fokusProjekt, artFilter]);
   const fanRef = useRef<string[]>([]); fanRef.current = fan.map((x) => x.id);
-  const fanRest = fokusAgent ? objs.filter((o) => o.agent === fokusAgent).length - fan.length : 0;
+  const fanRest = fokusProjekt ? objs.filter((o) => o.gruppe === fokusProjekt).length - fan.length : 0;
 
   const applyInsets = useCallback(() => {
     const s = sc.current; if (!s) return;
@@ -167,7 +169,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   }, []);
 
   // ---- Größe der Etikett-Kapseln merken (ändert sich mit Name, Zustand, Zähler): die Platzierung rechnet damit, ohne je Bild zu messen ----
-  const agentIds = lage.map((l) => l.agent.id).join(' ');
+  const agentIds = lage.map((l) => l.slug).join(' ');
   useEffect(() => {
     const h = host.current; if (!h) return;
     const ro = new ResizeObserver((es) => { for (const e of es) { const q = e.target as HTMLElement; const id = q.closest<HTMLElement>('.o3tag')?.dataset.id; if (id) mass.current.set(id, { w: q.offsetWidth, h: q.offsetHeight }); } sc.current?.kick(.2); });
@@ -176,23 +178,23 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   }, [agentIds]);
 
   // ---- Daten, Stimmung, Filter, Treffer, Fokus ----
-  useEffect(() => { sc.current?.setData(sceneAgents, objs, { wartet, ueber }); }, [sceneAgents, objs, wartet, ueber]);
+  useEffect(() => { sc.current?.setData(sceneAgents, punkte, { wartet, ueber }); }, [sceneAgents, punkte, wartet, ueber]);
   useEffect(() => { const id = requestAnimationFrame(() => sc.current?.applyTokens(readTokens(stimmung))); return () => cancelAnimationFrame(id); }, [stimmung]);
   useEffect(() => { sc.current?.setKinds(artFilter ? new Set(artFilter) : null); }, [artFilter]);
   useEffect(() => { sc.current?.setHighlight(treffer ? new Set(treffer) : null); }, [treffer]);
   useEffect(() => { sc.current?.hoverSet(hover); }, [hover]);
-  useEffect(() => { sc.current?.setFocus(fokusAgent, fan.map((o) => o.id)); }, [fokusAgent, fan]);
+  useEffect(() => { sc.current?.setFocus(fokusProjekt, fan.map((o) => o.id)); }, [fokusProjekt, fan]);
   useEffect(() => { sc.current?.select(fokusSel); }, [fokusSel]);
   useEffect(() => { sichtRef.current(); }, [verdeckt]);
-  useEffect(() => { // Tastatur: Esc zurück, Pfeile wechseln den Agenten. Ruht, solange die Suche offen ist.
+  useEffect(() => { // Tastatur: Esc zurück, Pfeile wechseln das Projekt (im Uhrzeigersinn). Ruht, solange die Suche offen ist.
     const on = (e: KeyboardEvent) => {
       if (!fokusRef.current || palette || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-      if (e.key === 'Escape') { if (selRef.current) setzeAuswahl(null); else setzeFokusAgent(null); }
-      else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const i = lage.findIndex((l) => l.agent.id === fokusRef.current); if (i < 0) return; const j = (i + (e.key === 'ArrowRight' ? 1 : -1) + lage.length) % lage.length; setzeAuswahl(null); setzeFokusAgent(lage[j].agent.id); }
+      if (e.key === 'Escape') { if (selRef.current) setzeAuswahl(null); else setzeFokusProjekt(null); }
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const i = reihe.findIndex((l) => l.slug === fokusRef.current); if (i < 0) return; const j = (i + (e.key === 'ArrowRight' ? 1 : -1) + reihe.length) % reihe.length; setzeAuswahl(null); setzeFokusProjekt(reihe[j].slug); }
     };
     window.addEventListener('keydown', on); return () => window.removeEventListener('keydown', on);
-  }, [lage, palette, setzeFokusAgent, setzeAuswahl]);
+  }, [reihe, palette, setzeFokusProjekt, setzeAuswahl]);
 
   // ---- Zeiger: Drehen mit Trägheit, Tippen, Mausrad ----
   const st = useRef<{ x: number; y: number; lx: number; ly: number; lt: number; drag: boolean; id: number; touch: boolean } | null>(null);
@@ -201,8 +203,8 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   const tap = (x: number, y: number, touch: boolean) => {
     const id = sc.current?.pick(x, y, touch ? 34 : 20) ?? null;
     const o = id ? objsRef.current.find((q) => q.id === id) ?? null : null;
-    if (o) { if (fokusRef.current !== o.agent) { setzeFokusAgent(o.agent); setzeAuswahl(o.id); } else if (selRef.current === o.id) oeffneRef.current(o); else setzeAuswahl(o.id); return; }
-    if (fokusRef.current) { if (selRef.current) setzeAuswahl(null); else setzeFokusAgent(null); }
+    if (o) { if (fokusRef.current !== o.gruppe) { setzeFokusProjekt(o.gruppe); setzeAuswahl(o.id); } else if (selRef.current === o.id) oeffneRef.current(o); else setzeAuswahl(o.id); return; }
+    if (fokusRef.current) { if (selRef.current) setzeAuswahl(null); else setzeFokusProjekt(null); }
   };
   const onDown = (e: React.PointerEvent) => { if (interactive(e)) return; const p = rel(e); st.current = { x: p.x, y: p.y, lx: p.x, ly: p.y, lt: e.timeStamp, drag: false, id: e.pointerId, touch: e.pointerType !== 'mouse' }; };
   const onMove = (e: React.PointerEvent) => {
@@ -219,31 +221,33 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   const onWheel = (e: React.WheelEvent) => { if (!fokusRef.current) sc.current?.wheel(e.deltaY); };
   const setTag = (id: string) => (el: HTMLElement | null) => { if (el) tags.current.set(id, el); else tags.current.delete(id); };
 
-  const agentClick = (e: React.MouseEvent, id: string) => {
+  // Erstes Tippen: Kamera fliegt zum Projekt; zweites Tippen auf das Projekt im Fokus öffnet sein Blatt
+  const projektClick = (e: React.MouseEvent, slug: string) => {
     if (e.detail > 0) { const p = rel(e); if (!fokusRef.current && sc.current?.pick(p.x, p.y, 22)) { tap(p.x, p.y, true); return; } }
-    if (fokusRef.current === id) setAgentSheet(id); else { setzeAuswahl(null); setzeFokusAgent(id); }
+    if (fokusRef.current === slug) oeffneProjekt(slug); else { setzeAuswahl(null); setzeFokusProjekt(slug); }
   };
-  const extra = (l: AgentLage) => `${l.offen ? `${l.offen} ${l.offen === 1 ? 'Frage' : 'Fragen'} offen. ` : ''}${fokusAgent === l.agent.id ? 'Details öffnen' : 'Fliegt zu diesem Agenten'}`;
+  const extra = (l: ProjektLage) => `${zeile(l)}. ${fokusProjekt === l.slug ? 'Projekt öffnen' : 'Fliegt zu diesem Projekt'}`;
+  const nMax = uebersichtMax(lage.length);
   return (
-    <div className={`o3${ueber ? ' o3--dringend' : ''}${ruhig ? ' o3--ruhig' : ''}${fokusAgent ? ' is-focus' : ''}`} ref={host} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { st.current = null; host.current?.classList.remove('is-drag'); }} onPointerLeave={onLeave} onWheel={onWheel} data-tier={tierNow}>
+    <div className={`o3${ueber ? ' o3--dringend' : ''}${ruhig ? ' o3--ruhig' : ''}${fokusProjekt ? ' is-focus' : ''}`} ref={host} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { st.current = null; host.current?.classList.remove('is-drag'); }} onPointerLeave={onLeave} onWheel={onWheel} data-tier={tierNow}>
       <canvas ref={canvas} className="o3__canvas" aria-hidden="true" />
-      <div className="o3__layer" role="group" aria-label="Agenten-Team, Zustand auf einen Blick">
-        <button type="button" ref={setTag('core')} className={`o3core${ruhig ? ' o3core--ruhig' : ''}`} onClick={aktionen.oeffneInbox} tabIndex={fokusAgent ? -1 : 0}>
+      <div className="o3__layer" role="group" aria-label="HQ und Projekte, Lage auf einen Blick">
+        <button type="button" ref={setTag('core')} className={`o3core${ruhig ? ' o3core--ruhig' : ''}`} onClick={aktionen.oeffneInbox} tabIndex={fokusProjekt ? -1 : 0}>
           <span className="o3core__num">{ruhig ? <svg viewBox="0 0 24 24" width="40" height="40" className="ic" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg> : <Zaehler ziel={wartet} />}</span>
           <span className="o3core__label">{ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}</span>
           {ueber > 0 && <span className="o3core__over" aria-hidden="true">{ueber === 1 ? '1 überfällig' : `${ueber} überfällig`}</span>}
-          <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}. Zur Inbox</span>
+          <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}. HQ: Inbox zeigen</span>
         </button>
-        {lage.map((l) => { const u = uebersicht(objs, l.agent.id); return (
-          <button key={l.agent.id} ref={setTag(l.agent.id)} type="button" className={`o3tag orb--${l.zustand}${fokusAgent === l.agent.id ? ' is-on' : ''}${fokusAgent && fokusAgent !== l.agent.id ? ' is-dim' : ''}`} data-id={l.agent.id} onClick={(e) => agentClick(e, l.agent.id)} aria-pressed={fokusAgent === l.agent.id}>
+        {lage.map((l) => { const u = uebersichtProjekt(punkte, l.slug, nMax); return (
+          <button key={l.slug} ref={setTag(l.slug)} type="button" className={`o3tag o3tag--projekt orb--${l.zustand}${l.ueberfaellig ? ' orb--ueber' : ''}${l.gedaempft ? ' o3tag--ged' : ''}${fokusProjekt === l.slug ? ' is-on' : ''}${fokusProjekt && fokusProjekt !== l.slug ? ' is-dim' : ''}`} data-id={l.slug} onClick={(e) => projektClick(e, l.slug)} aria-pressed={fokusProjekt === l.slug}>
             <span className="o3tag__hit" aria-hidden="true">{l.offen > 0 && <span className="o3tag__badge">{l.offen}</span>}</span>
-            <span className="o3tag__pill"><AgentMark id={l.agent.id} size={22} className="o3tag__mark" /><span className="o3tag__txt"><span className="o3tag__name">{l.agent.name}</span><span className="o3tag__state">{ZUSTAND_KURZ[l.zustand]}</span></span>{u.rest > 0 && <span className="o3tag__more" aria-hidden="true">+{u.rest}</span>}</span>
+            <span className="o3tag__pill"><ProjektMark l={l} size={22} className="o3tag__mark" /><span className="o3tag__txt"><span className="o3tag__name">{kurzName(l.name)}</span><span className="o3tag__state">{zeile(l)}</span></span>{u.rest > 0 && <span className="o3tag__more" aria-hidden="true">+{u.rest}</span>}</span>
             <span className="sr-only">, {extra(l)}{u.gesamt ? `, ${u.gesamt} Objekte im Orbit` : ''}</span>
           </button>); })}
-        {fokusAgent && fanRest > 0 && <span className="sr-only">Weitere {fanRest} Objekte stehen in der Liste Im Orbit.</span>}
+        {fokusProjekt && fanRest > 0 && <span className="sr-only">Weitere {fanRest} Objekte stehen in der Liste Im Orbit.</span>}
       </div>
-      {fokusAgent && <OrbitMini lage={lage} aktiv={fokusAgent} onPick={(id) => { setzeAuswahl(null); setzeFokusAgent(id); }} onBack={() => { setzeAuswahl(null); setzeFokusAgent(null); }} />}
-      {hint && !fokusAgent && <p className="o3__hint" aria-hidden="true">{matchMedia('(pointer: coarse)').matches ? 'Agent antippen · Kamera fliegt hin' : 'Agent anklicken: Kamera fliegt hin · Ziehen dreht'}</p>}
+      {fokusProjekt && <OrbitMini lage={lage} aktiv={fokusProjekt} onPick={(slug) => { setzeAuswahl(null); setzeFokusProjekt(slug); }} onBack={() => { setzeAuswahl(null); setzeFokusProjekt(null); }} />}
+      {hint && !fokusProjekt && <p className="o3__hint" aria-hidden="true">{matchMedia('(pointer: coarse)').matches ? 'Projekt antippen · Kamera fliegt hin' : 'Projekt anklicken: Kamera fliegt hin · Ziehen dreht'}</p>}
     </div>
   );
 }

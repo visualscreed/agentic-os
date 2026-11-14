@@ -1,6 +1,8 @@
-// Platzhalter für die Orbit-Bühne: zeigt dieselben Daten schlicht und bedienbar (Zahl am Kern, Agenten mit Zustand).
-// Keine Animation, kein Canvas. Dient zugleich als Rückfall, falls eine spätere Bühne nicht lädt.
-import { ZUSTAND_KURZ } from '../data/ableitungen';
+// Platzhalter für die Orbit-Bühne: zeigt dieselben Daten schlicht und bedienbar (Zahl am HQ, Projekte mit Zustand).
+// Keine Animation, kein Canvas. Rückfall im Slot, falls die eingehängte Bühne beim Rendern einen Fehler wirft.
+import type { CSSProperties } from 'react';
+import { imUhrzeigersinn, projVariablen, zeile } from '../data/projekte';
+import { ProjektMark } from '../components/ProjektMark';
 import type { OrbitProps } from './schnittstelle';
 
 export function OrbitPlatzhalter({ daten, zustand, aktionen }: OrbitProps) {
@@ -9,20 +11,19 @@ export function OrbitPlatzhalter({ daten, zustand, aktionen }: OrbitProps) {
   return (
     <div className="oslot" data-lage={daten.lage}>
       <div className="oslot__in">
-        <button type="button" className="oslot__kern" onClick={aktionen.oeffneInbox} aria-label={`${daten.wartet} offene Fragen und Freigaben${daten.ueberfaellig ? `, ${daten.ueberfaellig} überfällig` : ''}. Zur Inbox`}>
+        <button type="button" className="oslot__kern" onClick={aktionen.oeffneInbox} aria-label={`HQ: ${daten.wartet} offene Fragen und Freigaben${daten.ueberfaellig ? `, ${daten.ueberfaellig} überfällig` : ''}. Inbox zeigen`}>
           <span className="oslot__zahl" aria-hidden="true">{daten.wartet}</span>
-          <span className="oslot__label" aria-hidden="true">{label}</span>
+          <span className="oslot__label" aria-hidden="true">HQ · {label}</span>
         </button>
         {daten.ueberfaellig > 0 && <span className="oslot__ueber">{daten.ueberfaellig} überfällig</span>}
-        <ul className="oslot__team" aria-label="Agenten">
-          {daten.agenten.map((l) => (
-            <li key={l.agent.id}>
-              <button type="button" className="oslot__agent" data-z={l.zustand} data-treffer={treffer.has('agent:' + l.agent.id) ? 'true' : undefined}
-                aria-pressed={zustand.fokusAgent === l.agent.id} onClick={() => aktionen.setzeFokusAgent(zustand.fokusAgent === l.agent.id ? null : l.agent.id)}>
-                <span className="oslot__dot" aria-hidden="true">{l.agent.kuerzel}</span>
-                <span>{l.agent.name}</span>
-                <span className="oslot__z">{ZUSTAND_KURZ[l.zustand]}</span>
-                {l.offen > 0 && <span className="oslot__n" aria-label={`${l.offen} offen`}>{l.offen}</span>}
+        <ul className="oslot__team" aria-label="Projekte">
+          {imUhrzeigersinn(daten.projekte).map((l) => (
+            <li key={l.slug}>
+              <button type="button" className="oslot__agent" data-z={l.zustand} data-treffer={treffer.has('projekt:' + l.slug) ? 'true' : undefined}
+                style={projVariablen(l) as CSSProperties} onClick={() => aktionen.oeffneProjekt(l.slug)}>
+                <ProjektMark l={l} size={24} />
+                <span>{l.name}</span>
+                <span className="oslot__z">{zeile(l)}</span>
               </button>
             </li>
           ))}

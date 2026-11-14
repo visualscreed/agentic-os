@@ -37,62 +37,89 @@ interface OrbitProps { daten: OrbitDaten; zustand: OrbitZustand; aktionen: Orbit
 
 ### 2.1 `daten` (vom Server, nur lesen)
 
+Seit D1j (HQ in der Mitte, Projekte im Orbit) kreisen Projekte statt Agenten; Agenten bleiben nur als Urheber-Marke an den Objekten.
+
 | Feld | Typ | Bedeutung |
 |---|---|---|
-| `agenten` | `AgentLage[]` | Agenten in der Reihenfolge der Konfiguration. Je Agent: `agent` (`id`, `name`, `rolle`, `kuerzel`), `zustand`, `offen` (offene Fragen und Freigaben dieses Agenten), `detail` (kurzer Text), `lebenszeichen` (Zeit des letzten Ereignisses oder `null`) |
-| `objekte` | `OrbitObjekt[]` | Objekte der letzten `tage` Tage, bereits gebündelt und begrenzt, neueste zuerst |
+| `projekte` | `ProjektLage[]` | Projekte im Orbit (nur sichtbare Teilnehmer, siehe unten) in Register-Reihenfolge, mit Platz, Farbe, Zeichen und Zahlen. Ersetzt `agenten` |
+| `objekte` | `OrbitObjekt[]` | Objekte der letzten `tage` Tage, gebündelt, je Gruppe verteilt und mit Rang (Budget 60), neueste zuerst |
 | `tage` | `number` | Fenster des Orbits (heute 7) |
-| `wartet` | `number` | Zahl am Kern: offene Fragen und Freigaben. Infos zählen nicht |
+| `wartet` | `number` | Zahl am HQ: alle offenen Fragen und Freigaben (auch an `projekt: hq` und an Projekten, die nicht kreisen). Infos zählen nicht |
 | `ueberfaellig` | `number` | Davon mit abgelaufener Frist |
-| `lage` | `'ruhig' \| 'wartet' \| 'dringend'` | Farbe des Kerns: nichts offen, etwas offen, etwas überfällig |
+| `lage` | `'ruhig' \| 'wartet' \| 'dringend'` | Farbe des HQ: nichts offen, etwas offen, etwas überfällig |
 | `live` | `boolean` | `false`: Zustände stammen nur aus den fünf Quellen (siehe 4) |
+
+`ProjektLage` (Server: `server/projekte.mjs`; Typ in `web/src/api/typen.ts`):
+
+| Feld | Typ | Bedeutung |
+|---|---|---|
+| `slug` | `string` | Kennung aus dem Register; Abgleich von Körpern, Fokus und Blatt läuft nur über sie |
+| `name` | `string` | Voller Name aus dem Register. Etiketten zeigen den Kurznamen ohne Klammerzusatz (`kurzName`) |
+| `status` | `'aktiv' \| 'pausiert' \| 'abgeschlossen'` | Status aus dem Register |
+| `platz` | `{ index, bahn, winkel }` | `index` = Position unter den Teilnehmern (Register-Reihenfolge), `bahn` 0 = innen (ab 11 Teilnehmern 1 = außen), `winkel` in Grad (−90 = oben). Rechnet der Server mit `platz(i, n)` |
+| `farbe` | `[dunkel, hell, Körper]` | Drei `#rrggbb`: aus dem Register (geprüft wie `agenten[].farbe`), sonst `server/projekt-farben.json` nach `platz.index`. Eigene Farben vorher mit `werkzeuge/farbsatz.py` prüfen |
+| `zeichen` | `string` | Ein oder zwei Zeichen auf Kugel und Marke: aus dem Register (geprüft) oder aus dem Namen abgeleitet |
+| `gedaempft` | `boolean` | `status` ist nicht `aktiv` (pausiert oder abgeschlossen mit Offenem): Körper und Marke gedämpft, Zeile „pausiert · N offen“ |
+| `offen` | `number` | Offene Fragen und Freigaben dieses Projekts (Infos zählen nicht) |
+| `ueberfaellig` | `number` | Davon mit abgelaufener Frist |
+| `neu` | `number` | Objekte dieses Projekts mit `zeit > system.letzter_besuch` (zählt alle neuen Objekte, auch solche ohne Punkt) |
+| `zustand` | `'wartet' \| 'bereit'` | `wartet` bei offenen Fragen, sonst `bereit` |
+
+Teilnehmer sind alle Projekte des Registers außer abgeschlossenen ohne Bewegung (Bewegung = offene Frage oder ein Objekt aus den letzten `tage` Tagen); sichtbar sind davon die aktiven und die mit Bewegung. Pausierte ohne Bewegung halten ihren Platz frei, abgeschlossene geben ihn frei. Ein Register ohne Projekte ergibt `projekte: []`: Das HQ steht allein in der Mitte.
 
 `OrbitObjekt`:
 
 | Feld | Typ | Bedeutung |
 |---|---|---|
-| `id` | `string` | Eindeutig und stabil über Scans (`o-<artefakt>`, `o-c-<hash>`, `o-s-<skill>`, `sammel-<agent>-<art>`) |
+| `id` | `string` | Eindeutig und stabil über Scans (`o-<artefakt>`, `o-c-<hash>`, `o-s-<skill>`, `sammel-<gruppe>-<art>`) |
 | `art` | `'entwurf' \| 'pdf' \| 'bild' \| 'bericht' \| 'commit' \| 'skill'` | Bestimmt Form und Farbe (`--k-<art>`). Immer Form plus Farbe plus Text, nie nur Farbe |
-| `agent` | `string` | Kennung des Agenten, an dem das Objekt hängt. Unbekannte Urheber hängen am ersten Agenten |
+| `agent` | `string` | Urheber (jede gültige Kennung, auch eine, die nicht mehr in der Konfiguration steht). Nur noch Marke am Objekt; Name aus `urheber` im Kern |
+| `gruppe` | `string` | Woran das Objekt kreist: Slug eines Projekts aus dem Register oder `hq` (Skills, Recherchen und Artefakte ohne Projekt; HQ-Ring) |
+| `sammel` | `true` (optional) | Sammelobjekt „N ältere …“ je Gruppe und Art: kein Punkt in der Szene, nie neu, steht in der Liste und zählt am Etikett mit `n` |
+| `rang` | `number` (optional) | Reihenfolge der Aufnahme beim Server (0, 1, 2 …). Eine Stufe mit Budget `b` zeichnet die Punkte mit `rang < b`. Sammelobjekte haben keinen Rang |
 | `zeit` | ISO-Zeit | Zeitpunkt des Objekts |
-| `alter` | `number` | Alter in Tagen (Bruchteil) zum Zeitpunkt des Scans. Neuer = näher am Agenten und heller |
+| `alter` | `number` | Alter in Tagen (Bruchteil) zum Zeitpunkt des Scans. Neuer = näher am Projekt und heller |
 | `titel` | `string` | Bereits gefiltert (keine Geheimnisse, keine gesperrten Themen) |
 | `n` | `number` | Anzahl gebündelter Dateien oder Commits. 1 = Einzelobjekt |
-| `projekt` | `string \| null` | Slug aus dem Register |
+| `projekt` | `string \| null` | Slug aus dem Register (bei `gruppe: 'hq'` meist `null`) |
 | `ziel` | `string` | Adresse der Detailansicht (`/artefakte/<id>`, `/projekte/<slug>`, `/skills/<name>`) |
 | `status` | `'neu' \| 'geändert'` (optional) | Nur bei Skills |
 | `ids` | `string[]` | Kennungen, unter denen die Suche das Objekt findet (Artefakt-Kennung, `commit:<hash>`, `skill:<name>`) |
 
-Regeln, die der Server schon anwendet (`server/orbit.mjs`): 7 Tage, Commits desselben Agenten und Projekts innerhalb von 60 Minuten sind ein Objekt, höchstens 12 je Agent (der Rest als Sammelobjekt je Art) und 48 insgesamt. Die Bühne darf weiter kürzen (D1d: 60 / 48 / 24 je Stufe), aber nichts hinzufügen.
+Verteilung (`server/orbit.mjs`, `verteile`): 7 Tage, Bündeln wie bisher (Art, Urheber und Projekt im 60-Minuten-Fenster). Jede Gruppe mit Neuem bekommt zuerst ihre neuesten neuen Objekte (höchstens 2), dann wird nach Alter über alle Gruppen aufgefüllt; je Projekt höchstens 8 Punkte, im HQ-Ring höchstens 6, der Rest je Gruppe und Art als Sammelobjekt. Der Server liefert das Höchstbudget **60** mit `rang`; die Bühne kürzt für die Stufen **48** und **24** nur nach `rang` (`punkteFuerStufe` in `web/src/data/orbit-projekte.ts`), ohne eigene Regel, und fügt nichts hinzu. In der Übersicht leuchten je Projekt höchstens vier neue Punkte (ab 11 Projekten zwei), im Fokus stehen höchstens acht im Fächer.
+
+Außerhalb von `OrbitDaten` liefert der Kern (`/api/kern`) dazu `urheber`: Anzeigename je Urheber-Kennung, die in der Antwort vorkommt (`server/urheber.mjs`). Die Oberfläche zeigt Urheber-Namen nur aus dieser Liste (eigene Einträge mit Text; sonst die Kennung).
 
 ### 2.2 `zustand` (Oberfläche, von außen gesteuert)
 
 | Feld | Typ | Bedeutung |
 |---|---|---|
 | `artFilter` | `ReadonlySet<OrbitArt> \| null` | Art-Filter aus der Liste. `null` = alle. Gefilterte Arten ausblenden oder abdunkeln |
-| `treffer` | `string[] \| null` | Kennungen, die wegen der Suche aufleuchten: `agent:<id>`, `projekt:<slug>` oder ein Eintrag aus `OrbitObjekt.ids` |
-| `fokusAgent` | `string \| null` | Agent im Fokus (Kamerafahrt, Fächer). `null` = Überblick |
+| `treffer` | `string[] \| null` | Kennungen, die wegen der Suche aufleuchten: `projekt:<slug>` (auch für Treffer aus der Inbox) oder ein Eintrag aus `OrbitObjekt.ids`. Der HQ-Ring leuchtet nicht |
+| `fokusProjekt` | `string \| null` | Projekt im Fokus (Slug; Kamerafahrt, Fächer, Fokus-Ebene). `null` = Überblick. Ersetzt `fokusAgent`. Steht das Projekt nach neuen Daten nicht mehr im Orbit, hebt die Bühne den Fokus auf (`bereinigeFokus`) |
 | `auswahl` | `string \| null` | Gewähltes Objekt (`OrbitObjekt.id`) im Fokus |
-| `hover` | `string \| null` | Objekt, über dem der Zeiger in der Liste steht (in der Szene hervorheben) |
-| `zeige` | `{ key: string; n: number } \| null` | „Im Orbit zeigen“ aus der Suche. `key` wie bei `treffer`; `n` zählt hoch, damit dieselbe Kennung erneut auslöst |
-| `stimmung` | `'dunkel' \| 'hell'` | Deep Space oder Premium hell. Wechselt mit dem Umschalter |
+| `hover` | `string \| null` | Objekt, über dem der Zeiger in der Liste oder in der Fokus-Ebene steht (in der Szene hervorheben) |
+| `zeige` | `{ key: string; n: number } \| null` | „Im Orbit zeigen“ aus der Suche. `key` wie bei `treffer`; `n` zählt hoch, damit dieselbe Kennung erneut auslöst. 3D: Fokus auf das Projekt und Auswahl des Punkts; 2D: Blatt des Projekts |
+| `stimmung` | `'dunkel' \| 'hell'` | Deep Space oder Tageslicht. Wechselt mit dem Umschalter |
 
-Die Bühne hält diesen Zustand nicht selbst. Sie zeigt ihn an und meldet Wünsche über `aktionen`. So bleiben Liste, Team-Ebene, Suche und Bühne immer gleich, und „Zurück“ im Browser landet im selben Fokus.
+Die Bühne hält diesen Zustand nicht selbst. Sie zeigt ihn an und meldet Wünsche über `aktionen`. So bleiben Liste, Projekt-Leiste, Suche und Bühne immer gleich.
 
 ### 2.3 `aktionen` (Bühne → Oberfläche)
 
 | Funktion | Wann |
 |---|---|
-| `setzeFokusAgent(id \| null)` | Tippen auf einen Agenten, Pfeiltasten, Esc, Tippen ins Leere |
-| `setzeAuswahl(id \| null)` | Erstes Tippen auf ein Objekt im Fächer (Vorschau) |
+| `setzeFokusProjekt(slug \| null)` | Tippen auf ein Projekt (3D), Pfeiltasten (im Uhrzeigersinn wie im Bild), Mini-Karte, Esc, Tippen ins Leere. Ersetzt `setzeFokusAgent` |
+| `setzeAuswahl(id \| null)` | Erstes Tippen auf einen Punkt im Fächer (Vorschau) |
 | `oeffne(objekt)` | Zweites Tippen oder „Öffnen“. Navigiert zu `objekt.ziel` mit Übergang (gemeinsames Element `obj`, siehe 3) |
-| `oeffneInbox()` | Tippen auf den Kern |
+| `oeffneInbox()` | Tippen auf das HQ. Kein Seitenwechsel mehr: Desktop öffnet die Ebene „Als Nächstes“ (bleibt stehen, Fokus auf `#lay-next`), Handy scrollt zu „Als Nächstes“ (Ruhefassung ohne Animation). Die Hülle zählt dafür `inboxRuf` hoch (`rufeInbox()`) |
+| `oeffneProjekt(slug)` | Blatt des Projekts öffnen (`ProjektSheet`, Zustand `projektSheet` der Hülle): 2D beim Antippen, 3D beim zweiten Tippen auf das Projekt im Fokus |
 
 ## 3. Was die Bühne zusätzlich nutzen darf
 
 - **Übergang Karte → Detail:** `oeffne` setzt `data-morph="obj"` am `<html>` und navigiert mit `document.startViewTransition`. Trägt die Vorschau-Karte der Bühne die Klasse `fokus__karte`, verwandelt der Browser sie in den Detailkopf (Regeln in `v4.css`).
-- **Stile:** Alle Klassen aus D1d liegen unverändert bereit (`web/src/styles/orbit3d.css`, `v4.css`): `o3wrap`, `o3slot`, `o3tag`, `o3sat`, `o3core`, `o3note`, `fokus`, `pg`. Farben nur über Tokens (`--k-*`, `--s-*`).
-- **Fokus-Zustand der Hülle:** Im Fokus treten Dock, Tabs und Kapseln zurück (`data-fokus="1"` an `.app` und `.heute`). Gesetzt wird der Wert nur, solange die 3D-Szene steht (`fokusAgent && orbit3d` in `App.tsx` und `Heute.tsx`); die 2D-Fassung hat keine Kamerafahrt.
+- **Stile:** Alle Klassen aus D1d liegen unverändert bereit (`web/src/styles/orbit3d.css`, `v4.css`): `o3wrap`, `o3slot`, `o3tag`, `o3sat`, `o3core`, `o3note`, `fokus`, `pg`. D1j ergänzt in `projekte-orbit.css` (helle Werte in `stimmung-hell.css`): `pmark` (Projektmarke), `o3tag--projekt`, `core--hq`, `stage--projekte`, `hdl--projekte`, `panel-projekte`, `pz` (Zeile der Projekt-Leiste), `fokus--projekt`, `sheet--projekt`. Farben nur über Tokens (`--k-*`, `--s-*`) und je Projekt über `--id-d`, `--id-h`, `--id-k` (`projVariablen`).
+- **Bausteine:** `ProjektMark` (Marke mit Zeichen), `ProjektKopf` und `ProjektSheet` (Blatt), `ProjektAbschnitte` aus `views/Projekte.tsx` (nur nachgeladen, mit eigenem `idSuffix` je Ort: Seite, Fokus-Ebene, Blatt).
+- **Fokus-Zustand der Hülle:** Im Fokus treten Dock, Tabs und Kapseln zurück (`data-fokus="1"` an `.app` und `.heute`). Gesetzt wird der Wert nur, solange die 3D-Szene steht (`fokusProjekt && orbit3d` in `App.tsx` und `Heute.tsx`); die 2D-Fassung hat keine Kamerafahrt.
 
 ## 4. Grenzen und offene Punkte
 

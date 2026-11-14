@@ -7,7 +7,8 @@ import {
   Points, QuadraticBezierCurve3, Scene, ShaderChunk, ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial, SRGBColorSpace, TorusGeometry, TubeGeometry,
   Vector2, Vector3, Vector4, WebGLRenderer, type Material, type Texture, type WebGLRenderTarget,
 } from 'three';
-import { abstandRuhig, deckkraft, helligkeit, UEBERSICHT_MAX, type OrbitArt, type OrbitObj } from '../../data/orbit';
+import { abstandRuhig, deckkraft, helligkeit, type OrbitArt } from '../../data/orbit';
+import { uebersichtMax, type ProjektObj as OrbitObj } from '../../data/orbit-projekte';
 import { buildEnv, buildNoiseTile, pointLayer, skyDome, SKY_DUNKEL, SKY_HELL, type PointLayer } from './sky';
 import { STIMMUNG } from './stimmung';
 import { makePost, type Post } from './post';
@@ -193,6 +194,8 @@ export class OrbitScene {
   private lamps: { key: DirectionalLight; hemi: HemisphereLight; rim: DirectionalLight };
   private additive: (SpriteMaterial | ShaderMaterial | MeshBasicMaterial)[] = [];
   private lage: { wartet: number; ueber: number } = { wartet: 0, ueber: 0 };
+  /** Neue Lichtpunkte je Projekt in der Übersicht (J7) */
+  private get nMax() { return uebersichtMax(this.agents.length); }
   private hl: Set<string> | null = null;
   private kinds: Set<OrbitArt> | null = null;
   private selId: string | null = null; private hoverId: string | null = null;
@@ -425,11 +428,13 @@ export class OrbitScene {
     const want = new Set(list.map((o) => o.id));
     for (const [id, s] of this.sats) if (!want.has(id)) s.weg = true;
     const rank = new Map<string, number>(); const cnt = new Map<string, number>();
-    for (const o of [...list].sort((a, b) => a.alter - b.alter)) { if (!o.neu) continue; const c = cnt.get(o.agent) ?? 0; rank.set(o.id, c); cnt.set(o.agent, c + 1); }
+    // D1j-Übergang: Punkte kreisen um ihr Projekt (gruppe); der HQ-Ring kommt mit Aufgabe 6, bis dahin bleiben Punkte ohne Projekt nur in der Liste
+    for (const o of [...list].sort((a, b) => a.alter - b.alter)) { if (!o.neu) continue; const c = cnt.get(o.gruppe) ?? 0; rank.set(o.id, c); cnt.set(o.gruppe, c + 1); }
     for (const o of list) {
+      const ai = idx.get(o.gruppe); if (ai === undefined) { const alt = this.sats.get(o.id); if (alt) alt.weg = true; continue; }
       const ex = this.sats.get(o.id);
-      if (ex) { ex.o = o; ex.weg = false; ex.rankNeu = rank.get(o.id) ?? 99; this.placeSat(ex); continue; }
-      this.addSat(o, idx.get(o.agent) ?? 0, rank.get(o.id) ?? 99);
+      if (ex) { ex.o = o; ex.weg = false; ex.agentIdx = ai; ex.rankNeu = rank.get(o.id) ?? 99; this.placeSat(ex); continue; }
+      this.addSat(o, ai, rank.get(o.id) ?? 99);
     }
     this.kick(1.2);
   }
@@ -818,7 +823,7 @@ export class OrbitScene {
       ao.slow = damp(ao.slow, swarmSlow, 5, dt);
       ao.dim = damp(ao.dim, this.fcs.agent >= 0 && !isF ? 1 - .66 * e : 1, 5, dt);
       ao.pulse = Math.max(0, ao.pulse - dt);
-      const hit = this.hl?.has('agent:' + ao.a.id) ? 1 : 0; ao.hl = damp(ao.hl, hit, 6, dt);
+      const hit = this.hl?.has('projekt:' + ao.a.id) ? 1 : 0; ao.hl = damp(ao.hl, hit, 6, dt);
       rm.uniforms.uSpin.value = z === 'arbeitet' ? -(t * .42) % 1 : 0;
       ao.ring.rotation.z = z === 'arbeitet' ? 0 : t * (z === 'wartet' ? .15 : .03);
       const flick = z === 'fehler' ? .7 + .3 * Math.sin(t * 13) * Math.sin(t * 5.3) : 1;
@@ -850,7 +855,7 @@ export class OrbitScene {
     for (const b of this.beams) {
       b.mat.uniforms.uTime.value = t; const ao = this.agents[b.agent];
       (b.mat.uniforms.uC.value as Color).set(ao.a.ueber ? this.tok.fehler : this.tok.wartet);
-      b.mat.uniforms.uA.value = (dark ? .6 : .6) * (hlOn ? (this.hl!.has('agent:' + ao.a.id) ? 1.6 : .45) : 1) * (1 - e * .6);
+      b.mat.uniforms.uA.value = (dark ? .6 : .6) * (hlOn ? (this.hl!.has('projekt:' + ao.a.id) ? 1.6 : .45) : 1) * (1 - e * .6);
       b.sparks.forEach((s, i) => { const u = (t * .22 + i / 3) % 1; s.position.copy(b.curve.getPoint(u, this.vA)); (s.material as SpriteMaterial).opacity = Math.sin(u * Math.PI) * .75 * (1 - e * .6) * (dark ? 1 : .8); (s.material as SpriteMaterial).color.set(ao.a.ueber ? this.tok.fehler : this.tok.wartet); s.scale.setScalar(.2 + Math.sin(u * Math.PI) * .1); });
     }
     // Fächer: Basis der Zielpose (Kamera schaut dorthin, auch während der Fahrt stabil)
@@ -875,11 +880,11 @@ export class OrbitScene {
       const lx = x0 * cn + z1 * sn, lz = -x0 * sn + z1 * cn;
       s.spawn = s.spawn > 0 && s.spawn < 1 ? Math.min(1, s.spawn + dt / .9) : s.spawn;
       const ez = s.spawn >= 1 ? 1 : 1 - Math.pow(1 - s.spawn, 3);
-      const isHit = hlOn && (s.o.ids.some((i) => this.hl!.has(i)) || (s.o.projekt && this.hl!.has('projekt:' + s.o.projekt)) || this.hl!.has('agent:' + s.o.agent));
+      const isHit = hlOn && (s.o.ids.some((i) => this.hl!.has(i)) || this.hl!.has('projekt:' + s.o.gruppe));
       const isExact = hlOn && s.o.ids.some((i) => this.hl!.has(i));
-      // Sichtbarkeit: Übersicht nur Neues (höchstens UEBERSICHT_MAX je Agent); im Fokus alle Objekte des Agenten; Suchtreffer immer
+      // Sichtbarkeit: Übersicht nur Neues (höchstens nMax je Projekt: 4, ab 11 Projekten 2); im Fokus alle Punkte des Projekts; Suchtreffer immer
       const ownFocus = !!fa && fa.idx === s.agentIdx;
-      const basisVis = ownFocus ? 1 - (1 - (s.o.neu && s.rankNeu < UEBERSICHT_MAX ? 1 : 0)) * (1 - this.smooth(e)) : (s.o.neu && s.rankNeu < UEBERSICHT_MAX ? 1 : 0);
+      const basisVis = ownFocus ? 1 - (1 - (s.o.neu && s.rankNeu < this.nMax ? 1 : 0)) * (1 - this.smooth(e)) : (s.o.neu && s.rankNeu < this.nMax ? 1 : 0);
       s.zielVis = s.weg ? 0 : Math.max(basisVis, isExact ? 1 : 0) * deckkraft(s.o.alter) * (this.kinds && !this.kinds.has(s.o.art) ? .12 : 1);
       const dimT = (hlOn ? (isExact ? 1 : isHit ? .6 : .2) : 1) * (this.fcs.agent >= 0 && !ownFocus ? 1 - .7 * e : 1);
       s.dim = damp(s.dim, dimT, 6, dt); s.vis = damp(s.vis, s.zielVis, 4, dt);

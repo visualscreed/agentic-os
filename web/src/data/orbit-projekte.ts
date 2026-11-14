@@ -1,4 +1,4 @@
-// D1j: Abbildung Index → Orbit nach PROJEKT (bis D1i: nach Agent, siehe data/orbit.ts). Objekte kreisen um ihr Projekt (`gruppe`)
+// D1j: Abbildung Index → Orbit nach PROJEKT (bis D1i: nach Agent). Objekte kreisen um ihr Projekt (`gruppe`)
 // oder im HQ-Ring (`gruppe` = 'hq'); der Urheber (`agent`) bleibt nur als Marke am Objekt. Reine Funktionen ohne Browser-Zugriff.
 // Grundregel wie bisher: Die Oberfläche fügt nichts hinzu. Welche Objekte Punkte sind (`rang`) und was zu „N ältere …“ (`sammel`)
 // zusammengefasst ist, hat der Server entschieden (server/orbit.mjs, verteile); hier wird nur geprüft, übernommen und gekürzt.
@@ -19,7 +19,8 @@ const istPunkt = (o: ProjektObj) => !o.sammel && Number.isFinite(o.rang);
 const neuesteZuerst = (a: ProjektObj, b: ProjektObj) => a.alter - b.alter;
 
 /**
- * Szene-Objekte nach Projekt. Prüfung wie szeneObjekte (Art, Adresse, Alter, Doppeltes), dazu: `gruppe` ist 'hq' oder ein Projekt
+ * Szene-Objekte nach Projekt (die einzige Stelle, die die Felder der Server-Objekte übernimmt). Verworfen wird ein Objekt mit unbekannter
+ * Art, Adresse außerhalb der Oberfläche, Alter außerhalb des Fensters oder doppelter Kennung, dazu: `gruppe` ist 'hq' oder ein Projekt
  * aus `gruppen`, der Urheber ist eine gültige Kennung (jede, nicht nur Agenten der Konfiguration), `sammel` gilt nur bei true,
  * Sammelobjekte sind nie neu, `rang` kommt vom Server (ungültig oder fehlend: Infinity, dann kein Punkt, aber in der Liste).
  */

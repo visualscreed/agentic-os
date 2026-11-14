@@ -1,6 +1,6 @@
 // Orbit im Cockpit: Abbildung Index → Orbit, Rückfall-Logik (2D statt 3D), Identitäten aus der Konfiguration, Token-Schicht der hellen Fassung
 // und die Regel, dass nichts Gesperrtes (Finanzen, gesperrte Themen, Geheimnisse) in den Orbit-Daten landet.
-// Die Logik der Oberfläche liegt dafür in reinen Modulen (web/src/data/orbit.ts, data/identitaet.ts, orbit/fallback.ts, orbit/orbit3d/stimmung.ts).
+// Die Logik der Oberfläche liegt dafür in reinen Modulen (web/src/data/orbit.ts, data/orbit-projekte.ts, data/identitaet.ts, orbit/fallback.ts, orbit/orbit3d/stimmung.ts).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,6 +11,7 @@ import { REPO, aufraeumen, git, GEHEIM, MUSTER } from './hilfen.mjs';
 import { baueHeim, testConfig, starteApp, starteHindsight } from './fixture.mjs';
 
 const O = await import('../web/src/data/orbit.ts');
+const OP = await import('../web/src/data/orbit-projekte.ts');
 const I = await import('../web/src/data/identitaet.ts');
 const F = await import('../web/src/orbit/fallback.ts');
 const { STIMMUNG } = await import('../web/src/orbit/orbit3d/stimmung.ts');
@@ -20,30 +21,31 @@ const IDENT = JSON.parse(lies(path.join(WEB, 'src/config/identitaeten.json')));
 
 const jetzt = Date.now();
 const iso = (stunden) => new Date(jetzt - stunden * 3600000).toISOString();
-const obj = (id, x = {}) => ({ id, art: 'commit', agent: 'coder', zeit: iso(2), alter: 2 / 24, titel: 'Titel ' + id, n: 1, projekt: 'alpha', ziel: '/projekte/alpha', ids: ['commit:' + id], ...x });
+const obj = (id, x = {}) => ({ id, art: 'commit', agent: 'coder', gruppe: 'alpha', zeit: iso(2), alter: 2 / 24, titel: 'Titel ' + id, n: 1, projekt: 'alpha', ziel: '/projekte/alpha', ids: ['commit:' + id], rang: 0, ...x });
+const ALPHA = new Set(['alpha']);
 
 // ───────────────────────── Abbildung Index → Orbit ─────────────────────────
 
 test('Abbildung: übernimmt genau die Felder der Schnittstelle, „neu“ heißt „seit dem letzten Besuch“ (E1)', () => {
   const seit = iso(24);
-  const roh = [obj('a', { zeit: iso(2), alter: 2 / 24 }), obj('b', { zeit: iso(30), alter: 30 / 24, art: 'skill', status: 'geändert', ziel: '/skills/x', projekt: null, ids: ['skill:x'] }), obj('c', { zeit: iso(24), alter: 1 })];
-  const o = O.szeneObjekte(roh, seit);
+  const roh = [obj('a', { zeit: iso(2), alter: 2 / 24 }), obj('b', { zeit: iso(30), alter: 30 / 24, art: 'skill', status: 'geändert', ziel: '/skills/x', projekt: null, gruppe: 'hq', ids: ['skill:x'] }), obj('c', { zeit: iso(24), alter: 1 })];
+  const o = OP.projektObjekte(roh, seit, ALPHA);
   assert.deepEqual(o.map((x) => [x.id, x.neu]), [['a', true], ['b', false], ['c', false]], 'genau zum Zeitpunkt des Besuchs ist nicht neu');
-  for (const x of o) assert.deepEqual(Object.keys(x).filter((k) => k !== 'status').sort(), ['agent', 'alter', 'art', 'id', 'ids', 'n', 'neu', 'projekt', 'titel', 'zeit', 'ziel']);
+  for (const x of o) assert.deepEqual(Object.keys(x).filter((k) => k !== 'status').sort(), ['agent', 'alter', 'art', 'gruppe', 'id', 'ids', 'n', 'neu', 'projekt', 'rang', 'titel', 'zeit', 'ziel']);
   assert.equal(o[1].status, 'geändert'); assert.equal('status' in o[0], false);
-  assert.deepEqual(O.szeneObjekte(roh, null).map((x) => x.neu), [false, false, false], 'ohne Besuchszeit ist nichts neu');
-  assert.deepEqual(O.szeneObjekte(roh, 'kaputt').map((x) => x.neu), [false, false, false]);
+  assert.deepEqual(OP.projektObjekte(roh, null, ALPHA).map((x) => x.neu), [false, false, false], 'ohne Besuchszeit ist nichts neu');
+  assert.deepEqual(OP.projektObjekte(roh, 'kaputt', ALPHA).map((x) => x.neu), [false, false, false]);
   assert.notEqual(o[0], roh[0], 'neue Objekte, die Server-Daten bleiben unberührt');
-  assert.deepEqual(O.szeneObjekte(undefined, seit), []); assert.deepEqual(O.szeneObjekte([], seit), []);
+  assert.deepEqual(OP.projektObjekte(undefined, seit, ALPHA), []); assert.deepEqual(OP.projektObjekte([], seit, ALPHA), []);
 });
 
-test('Abbildung: fügt nichts hinzu, verwirft Unbekanntes (Art, Agent, Adresse, Alter, Doppeltes, fremde Felder)', () => {
-  const agenten = new Set(['hq', 'coder']);
+test('Abbildung: fügt nichts hinzu, verwirft Unbekanntes (Art, Gruppe, Urheber, Adresse, Alter, Doppeltes, fremde Felder)', () => {
   const roh = [
     obj('gut'),
     obj('gut'), // doppelte Kennung
     obj('art', { art: 'finanzen' }),
-    obj('agent', { agent: 'fremd' }),
+    obj('gruppe', { gruppe: 'fremd' }),
+    obj('urheber', { agent: '../hq' }),
     obj('datei', { ziel: '/f/f0123456789' }),
     obj('fremd', { ziel: 'https://fremd.example/x' }),
     obj('doppel', { ziel: '//fremd.example/x' }),
@@ -54,49 +56,16 @@ test('Abbildung: fügt nichts hinzu, verwirft Unbekanntes (Art, Agent, Adresse, 
     obj('felder', { geheim: 'x', pfad: '/home/beispiel/finanzen/ledger.md', n: 'viele', ids: ['commit:1', 7, null], projekt: 5 }),
     null, 'text', { id: '' },
   ];
-  const o = O.szeneObjekte(roh, iso(1), agenten);
+  const o = OP.projektObjekte(roh, iso(1), ALPHA);
   assert.deepEqual(o.map((x) => x.id), ['gut', 'felder']);
   const f = o[1];
   assert.equal('geheim' in f, false); assert.equal('pfad' in f, false);
   assert.equal(f.n, 1); assert.deepEqual(f.ids, ['commit:1']); assert.equal(f.projekt, null);
   assert.ok(o.length <= roh.length);
-  for (const z of ['/artefakte/a1', '/projekte/alpha', '/skills/alpha%3Adeploy', '/artefakte', '/skills']) assert.equal(O.szeneObjekte([obj('z', { ziel: z })], null).length, 1, z);
+  for (const z of ['/artefakte/a1', '/projekte/alpha', '/skills/alpha%3Adeploy', '/artefakte', '/skills']) assert.equal(OP.projektObjekte([obj('z', { ziel: z })], null, ALPHA).length, 1, z);
 });
 
-test('Übersicht: höchstens vier neue Lichtpunkte je Agent, der Rest als Zähler; Fächer im Fokus neueste zuerst und gekürzt', () => {
-  const liste = [];
-  for (let i = 0; i < 7; i++) liste.push(obj('n' + i, { zeit: iso(1 + i), alter: (1 + i) / 24 }));
-  for (let i = 0; i < 9; i++) liste.push(obj('a' + i, { zeit: iso(60 + i), alter: (60 + i) / 24, art: i % 2 ? 'bild' : 'commit' }));
-  liste.push(obj('anderer', { agent: 'designer', zeit: iso(1), alter: 1 / 24 }));
-  const o = O.szeneObjekte(liste.reverse(), iso(24));
-  const u = O.uebersicht(o, 'coder');
-  assert.equal(O.UEBERSICHT_MAX, 4);
-  assert.deepEqual(u.sichtbar.map((x) => x.id), ['n0', 'n1', 'n2', 'n3'], 'die neuesten neuen');
-  assert.equal(u.gesamt, 16); assert.equal(u.rest, 12);
-  assert.deepEqual(O.uebersicht(o, 'niemand'), { sichtbar: [], rest: 0, gesamt: 0 });
-  assert.deepEqual(O.fokusObjekte(o, null, null), []);
-  const fan = O.fokusObjekte(o, 'coder', null, O.FAECHER_MAX);
-  assert.equal(fan.length, 12); assert.equal(fan[0].id, 'n0');
-  assert.ok(fan.every((x, i) => i === 0 || fan[i - 1].alter <= x.alter), 'nach Alter sortiert');
-  assert.deepEqual(O.fokusObjekte(o, 'coder', new Set(['bild'])).map((x) => x.art).filter((a) => a !== 'bild'), [], 'Art-Filter gilt');
-  assert.equal(O.fokusObjekte(o, 'coder', null).length, 16, 'die Liste zeigt alle');
-});
-
-test('Inbox im Orbit: überfällige Fragen je Agent; Suche lässt Agenten aufleuchten und führt „Im Orbit zeigen“ zum richtigen Ziel', () => {
-  const e = (agent, x = {}) => ({ von: { agent }, status: 'offen', art: 'frage', frist: iso(2), ...x });
-  const u = O.ueberfaelligeAgenten([e('designer'), e('coder', { frist: iso(-5) }), e('hq', { art: 'info' }), e('researcher', { status: 'beantwortet' }), e('librarian', { frist: null }), e('x', { frist: 'kaputt' })], jetzt);
-  assert.deepEqual([...u], ['designer'], 'nur offene Fragen und Freigaben mit abgelaufener Frist');
-  const o = O.szeneObjekte([obj('c1', { ids: ['commit:c1', 'commit:c2'] }), obj('a1', { agent: 'designer', art: 'bild', ziel: '/artefakte/a1', ids: ['a1'], projekt: 'beta' })], null);
-  assert.deepEqual([...O.trefferAgenten(o, null)], []); assert.deepEqual([...O.trefferAgenten(o, [])], []);
-  assert.deepEqual([...O.trefferAgenten(o, ['commit:c2'])], ['coder']);
-  assert.deepEqual([...O.trefferAgenten(o, ['agent:hq', 'a1'])].sort(), ['designer', 'hq']);
-  assert.deepEqual([...O.trefferAgenten(o, ['projekt:beta'])], ['designer']);
-  const ag = new Set(['hq', 'coder', 'designer']);
-  assert.deepEqual(O.zeigeZiel(o, 'commit:c2', ag), { agent: 'coder', objekt: 'c1' });
-  assert.deepEqual(O.zeigeZiel(o, 'agent:hq', ag), { agent: 'hq', objekt: null });
-  assert.deepEqual(O.zeigeZiel(o, 'projekt:beta', ag), { agent: 'designer', objekt: null });
-  assert.equal(O.zeigeZiel(o, 'agent:fremd', ag), null); assert.equal(O.zeigeZiel(o, 'gibt-es-nicht', ag), null);
-});
+// Übersicht, Fächer, Aufleuchten und „Im Orbit zeigen“ nach Projekt: tests/hq-mitte.test.mjs (D1j; die Fassungen je Agent sind entfallen)
 
 test('Lage im Orbit: Helligkeit, Abstand und Ausblenden folgen dem Alter (neu = nah und hell)', () => {
   assert.equal(O.alterNorm(-1), 0); assert.equal(O.alterNorm(3.5), 0.5); assert.equal(O.alterNorm(70), 1);
@@ -157,17 +126,18 @@ before(async () => {
 after(async () => { await a.stopp(); await hs.stopp(); aufraeumen(f.heim); });
 
 test('Echter Index: Satelliten aus Artefakten, Commits und Skills; die Abbildung verliert nichts und erfindet nichts', () => {
-  const agenten = new Set(kern.agenten.map((l) => l.agent.id));
-  const o = O.szeneObjekte(kern.orbit.objekte, kern.system.letzter_besuch, agenten);
+  const slugs = new Set(kern.orbit.projekte.map((p) => p.slug));
+  const o = OP.projektObjekte(kern.orbit.objekte, kern.system.letzter_besuch, slugs);
   assert.ok(kern.orbit.objekte.length >= 8, 'Testdaten füllen den Orbit: ' + kern.orbit.objekte.length);
   assert.deepEqual(o.map((x) => x.id), kern.orbit.objekte.map((x) => x.id), 'jedes Server-Objekt erscheint, in derselben Reihenfolge');
   const arten = new Set(o.map((x) => x.art));
   for (const art of ['bild', 'commit', 'skill', 'bericht']) assert.ok(arten.has(art), 'Art im Orbit: ' + art);
   for (const x of o) {
     const quelle = kern.orbit.objekte.find((y) => y.id === x.id);
-    for (const feld of ['art', 'agent', 'zeit', 'alter', 'titel', 'n', 'projekt', 'ziel']) assert.deepEqual(x[feld], quelle[feld], `${x.id}.${feld}`);
+    for (const feld of ['art', 'agent', 'gruppe', 'zeit', 'alter', 'titel', 'n', 'projekt', 'ziel']) assert.deepEqual(x[feld], quelle[feld], `${x.id}.${feld}`);
     assert.deepEqual(x.ids, quelle.ids);
-    assert.ok(agenten.has(x.agent));
+    assert.ok(slugs.has(x.gruppe) || x.gruppe === 'hq', x.id + ': kreist an einem Projekt im Orbit oder am HQ');
+    assert.equal(typeof kern.urheber[x.agent], 'string', x.id + ': Urheber mit Namen vom Server');
   }
   // Skills hängen am Agenten, der sie geändert hat; Artefakte am Urheber aus dem Ordner
   assert.equal(o.find((x) => x.id === 'o-s-neu-skill').agent, 'coder'); assert.equal(o.find((x) => x.id === 'o-s-neu-skill').status, 'neu');
@@ -175,9 +145,9 @@ test('Echter Index: Satelliten aus Artefakten, Commits und Skills; die Abbildung
   assert.ok(o.filter((x) => x.art === 'bild').every((x) => x.agent === 'designer'));
   // Frischer Besuch: nichts ist neu. Liegt der letzte Besuch zurück, ist genau das danach Entstandene neu.
   assert.ok(o.every((x) => !x.neu), 'erster Besuch: nichts gilt als neu');
-  const vorTagen = O.szeneObjekte(kern.orbit.objekte, iso(36), agenten);
+  const vorTagen = OP.projektObjekte(kern.orbit.objekte, iso(36), slugs);
   assert.ok(vorTagen.some((x) => x.neu) && vorTagen.some((x) => !x.neu));
-  for (const x of vorTagen) assert.equal(x.neu, Date.parse(x.zeit) > jetzt - 36 * 3600000, x.id);
+  for (const x of vorTagen) assert.equal(x.neu, !x.sammel && Date.parse(x.zeit) > jetzt - 36 * 3600000, x.id);
 });
 
 test('Echter Index: Inbox speist Kern-Zahl, Zustand und offene Fragen je Agent; alle fünf Zustände lassen sich abbilden', () => {
@@ -186,10 +156,8 @@ test('Echter Index: Inbox speist Kern-Zahl, Zustand und offene Fragen je Agent; 
   assert.equal(lage.coder.offen, 1); assert.equal(lage.hq.offen, 0, 'Infos zählen nicht');
   const offen = kern.inbox.filter((e) => e.status === 'offen' && e.art !== 'info');
   assert.equal(offen.length, kern.agenten.reduce((n, l) => n + l.offen, 0), 'Zahl am Kern = Summe der offenen Fragen je Agent');
-  const ueber = offen.filter((e) => e.frist && Date.parse(e.frist) < Date.now()).map((e) => e.von.agent).sort();
-  assert.deepEqual([...O.ueberfaelligeAgenten(kern.inbox)].sort(), [...new Set(ueber)], 'überfällig je Agent = offene Einträge mit abgelaufener Frist');
-  assert.deepEqual([...O.ueberfaelligeAgenten(kern.inbox.map((e) => ({ ...e, frist: iso(-5) })))], [], 'Frist in der Zukunft: niemand überfällig');
-  assert.deepEqual([...O.ueberfaelligeAgenten(kern.inbox.map((e) => ({ ...e, frist: iso(1) })))].sort(), ['coder', 'designer'], 'Beantwortetes und Infos zählen nie');
+  // D1j: „überfällig“ steht je Projekt (offene Fragen und Freigaben mit abgelaufener Frist), nicht mehr je Agent
+  for (const p of kern.orbit.projekte) assert.equal(p.ueberfaellig, offen.filter((e) => e.projekt === p.slug && e.frist && Date.parse(e.frist) < Date.now()).length, p.slug);
   const idt = I.identitaetenAus(IDENT, kern.agenten.map((l) => l.agent));
   assert.equal(idt.size, 5);
   for (const z of ['arbeitet', 'wartet', 'bereit', 'still', 'fehler']) assert.match(lies(path.join(WEB, 'src/orbit/orbit3d/scene.ts')), new RegExp(`'${z}'`), 'Szene kennt den Zustand ' + z);
@@ -203,12 +171,12 @@ test('Keine Finanzen, keine gesperrten Themen, keine Geheimnisse in den Orbit-Da
   assert.match(log, /Trading-Auswertung verlinkt/); assert.ok(log.includes(GEHEIM.github));
   for (const p of ['finanzen/trading/ledger.md', 'finanzen/trading/.claude/skills/buchhaltung/SKILL.md', 'research/2026-11-12_finanzen-auswertung/BERICHT.md', 'projects/alpha/design/trading-uebersicht.png', 'projects/alpha/design/chart.png']) assert.ok(fs.existsSync(f.p(p)) || fs.lstatSync(f.p(p)), p);
 
-  const agenten = new Set(kern.agenten.map((l) => l.agent.id));
-  const szene = O.szeneObjekte(kern.orbit.objekte, iso(72), agenten);
-  const fokus = Object.fromEntries([...agenten].map((id) => [id, { liste: O.fokusObjekte(szene, id, null), uebersicht: O.uebersicht(szene, id) }]));
+  const slugs = new Set(kern.orbit.projekte.map((p) => p.slug));
+  const szene = OP.projektObjekte(kern.orbit.objekte, iso(72), slugs);
+  const fokus = Object.fromEntries([...slugs, 'hq'].map((g) => [g, { liste: OP.fokusObjekteProjekt(szene, g, null), uebersicht: OP.uebersichtProjekt(szene, g, OP.uebersichtMax(slugs.size)) }]));
   const suche = {};
   for (const q of ['trading', 'finanzen', 'ledger', 'buchhaltung', 'kalender', 'zugang']) suche[q] = (await a.hole('/api/suche?q=' + q, { als })).json;
-  const alles = JSON.stringify({ server: kern.orbit, agenten: kern.agenten, szene, fokus, neu: kern.neu, sucheOrbit: Object.values(suche).flatMap((s) => s.gruppen.flatMap((g) => g.treffer.map((t) => [t.titel, t.meta, t.orbit_ids, t.ziel, t.snippet]))) });
+  const alles = JSON.stringify({ server: kern.orbit, agenten: kern.agenten, urheber: kern.urheber, szene, fokus, neu: kern.neu, sucheOrbit: Object.values(suche).flatMap((s) => s.gruppen.flatMap((g) => g.treffer.map((t) => [t.titel, t.meta, t.orbit_ids, t.ziel, t.snippet]))) });
 
   for (const wort of [/finanz/i, /trading/i, /ledger/i, /buchhaltung/i, /depot/i, /steuer/i, /chart\.png/i]) assert.ok(!wort.test(alles), 'gesperrtes Thema in den Orbit-Daten: ' + wort);
   for (const m of MUSTER) assert.ok(!m.test(alles), 'Geheimnis-Muster in den Orbit-Daten: ' + m);
@@ -396,10 +364,11 @@ test('Farbkonfiguration D1i: Körperton (Index 2) je Rolle und je Mandant, Rück
     assert.deepEqual(Object.keys(v), ['--id-d', '--id-h', '--id-k']); assert.deepEqual(Object.values(v), i.farbe);
     for (const w of Object.values(v)) assert.match(w, /^#[0-9a-f]{6}$/);
   }
-  // Die Flächen, die den Körperton tragen, bekommen die Variablen am Element: 2D-Scheibe, Blatt des Agenten, Fokus-Liste, Marke
-  assert.match(lies(path.join(WEB, 'src/orbit/Stage.tsx')), /className=\{`orb orb--.*style=\{idStyle\(identitaetVon\(lage, l\.agent\.id\)\)\}/);
-  assert.match(lies(path.join(WEB, 'src/components/AgentSheet.tsx')), /className=\{`orb-mini orb-mini--\$\{l\.zustand\}`\} style=\{idStyle\(idt\)\}/);
-  assert.match(lies(path.join(WEB, 'src/components/FokusKarte.tsx')), /className="fokus idc" style=\{idStyle\(idt\)\}/);
+  // Die Flächen, die den Körperton tragen, bekommen die Variablen am Element: Urheber-Marke (Agent); D1j: 2D-Scheibe, Kopf von Blatt
+  // und Fokus-Ebene sowie die Fokus-Ebene selbst in der Farbe des Projekts
+  assert.match(lies(path.join(WEB, 'src/orbit/Stage.tsx')), /className=\{`orb orb--projekt[\s\S]*?style=\{projVariablen\(l\) as CSSProperties\}/);
+  assert.match(lies(path.join(WEB, 'src/components/ProjektSheet.tsx')), /className=\{`orb-mini orb-mini--\$\{l\.zustand\}`\} style=\{projVariablen\(l\) as CSSProperties\}/);
+  assert.match(lies(path.join(WEB, 'src/components/FokusKarte.tsx')), /className="fokus fokus--projekt idc" style=\{projVariablen\(l\) as CSSProperties\}/);
   assert.match(lies(path.join(WEB, 'src/components/AgentGlyph.tsx')), /idStyle = \(i: Identitaet\) => idVariablen\(i\) as CSSProperties/);
   // Die 3D-Körper lesen den Körperton aus der Identität (nicht aus einer eigenen Tabelle)
   const ag = lies(path.join(WEB, 'src/orbit/orbit3d/agenten.ts'));

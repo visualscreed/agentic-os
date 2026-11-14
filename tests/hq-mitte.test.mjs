@@ -106,3 +106,37 @@ test('Bausteine: Abschnitts-Kennungen hängen am Ort, nicht an „dichter“ –
   assert.doesNotMatch(pj, /dichter \? '-e'/, 'kein Suffix aus „dichter“');
   assert.match(lies(path.join(WEB, 'src/components/ProjektSheet.tsx')), /<Abschnitte k=\{k\} p=\{p\} dichter idSuffix=\{ABSCHNITT_SUFFIX\.blatt\} \/>/);
 });
+
+test('Hülle D1j: keine Agenten im Orbit, keine Agent-Leiste, kein Agent-Blatt, Taste P, alte Agent-Funktionen weg', () => {
+  assert.equal(fs.existsSync(path.join(WEB, 'src/components/AgentSheet.tsx')), false);
+  const h = lies(path.join(WEB, 'src/views/Heute.tsx'));
+  assert.match(h, /p: 'projekte'/); assert.doesNotMatch(h, /t: 'team'/); assert.match(h, /aria-keyshortcuts="P"/); assert.match(h, /Alle Projekte/);
+  for (const f of ['src/views/Heute.tsx', 'src/orbit/OrbitStage.tsx', 'src/orbit/Stage.tsx', 'src/components/FokusKarte.tsx', 'src/components/OrbitListe.tsx', 'src/components/Suche.tsx', 'src/app/App.tsx']) assert.doesNotMatch(lies(path.join(WEB, f)), /fokusAgent|agentSheet|'agent:'/, f);
+  assert.doesNotMatch(h, /Prototyp · Testdaten|menge__|leseMenge/);
+  assert.doesNotMatch(lies(path.join(WEB, 'src/data/orbit.ts')), /export function (szeneObjekte|uebersicht|fokusObjekte|zeigeZiel|trefferAgenten|ueberfaelligeAgenten)\b/);
+});
+
+test('Hülle D1j: Fokus-Ebene mit eigenem Abschnitts-Suffix, Kopf aus dem Projekt-Blatt, Inhalt nur nachgeladen', () => {
+  const fk = lies(path.join(WEB, 'src/components/FokusKarte.tsx'));
+  assert.match(fk, /<Abschnitte k=\{k\} p=\{p\} dichter idSuffix=\{ABSCHNITT_SUFFIX\.fokus\}/, 'ohne eigenes Suffix kollidieren die IDs mit Blatt und Projektseite');
+  assert.match(fk, /import \{ ProjektKopf \} from '\.\/ProjektSheet'/); assert.match(fk, /<ProjektKopf /); assert.doesNotMatch(fk, /className="fokus__kopf"/, 'kein zweiter Kopf');
+  assert.match(fk, /import\('\.\.\/views\/Projekte'\)/); assert.doesNotMatch(fk, /from '\.\.\/views\/Projekte'/);
+  // Nur eine Stelle normalisiert die Felder der Server-Objekte
+  const normalisiert = (t) => /ids: Array\.isArray\(o\.ids\)/.test(t);
+  const lauf = (o) => fs.readdirSync(o, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? lauf(path.join(o, d.name)) : /\.tsx?$/.test(d.name) && normalisiert(lies(path.join(o, d.name))) ? [path.relative(WEB, path.join(o, d.name))] : []));
+  assert.deepEqual(lauf(path.join(WEB, 'src')), ['src/data/orbit-projekte.ts']);
+});
+
+test('2D D1j: Plätze auf einer oder zwei Bahnen (Prozent der Bühne)', () => {
+  const nah = (a, b) => Math.abs(a - b) < 1e-9;
+  const p = (bahn, winkel) => ({ index: 0, bahn, winkel });
+  let q = PJ.pos2d(p(0, -90), 1); assert.ok(nah(q.x, 50) && nah(q.y, 47 - 33), 'eine Bahn: RX 37 / RY 33, CY 47');
+  q = PJ.pos2d(p(0, 0), 1); assert.ok(nah(q.x, 87) && nah(q.y, 47));
+  q = PJ.pos2d(p(0, 0), 2); assert.ok(nah(q.x, 77), 'zwei Bahnen innen 27 / 24');
+  q = PJ.pos2d(p(1, 90), 2); assert.ok(nah(q.x, 50) && nah(q.y, 47 + 38.5), 'außen 42,5 / 38,5');
+});
+
+test('Urheber: geerbte Eigenschaften sind keine Namen (constructor, toString)', () => {
+  for (const id of ['constructor', 'toString', '__proto__']) assert.equal(A.agentName({ urheber: {}, agenten: [] }, id), id.charAt(0).toUpperCase() + id.slice(1), id);
+  assert.equal(A.agentName({ urheber: { coder: 42 }, agenten: [] }, 'coder'), 'Coder', 'nur Text gilt als Name');
+});

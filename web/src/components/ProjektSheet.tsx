@@ -1,4 +1,4 @@
-// D1j: Blatt eines Projekts (ersetzt mit Aufgabe 5 das Blatt des Agenten). Öffnet im 2D-Rückfall beim Antippen eines Projekts und am Handy
+// D1j: Blatt eines Projekts (ersetzt das Blatt des Agenten). Öffnet im 2D-Rückfall beim Antippen eines Projekts und am Handy
 // beim zweiten Tippen im Fokus. Inhalt = Projekte → Detail (derselbe Baustein wie die Fokus-Ebene, nachgeladen mit dem Projekte-Chunk).
 // Handy: untere Ablage, Desktop: seitliche Ablage. Wischen nach unten, Esc, X und Tippen auf den Hintergrund schließen. SPEC 7.
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -18,7 +18,7 @@ const Abschnitte = lazy(() => import('../views/Projekte').then((m) => ({ default
 const zahlen = (l: ProjektLage | undefined, neu: number) =>
   `${!l || !l.offen ? 'nichts offen' : `${l.offen} offen${l.ueberfaellig ? ` · ${l.ueberfaellig} überfällig` : ''}`}${neu ? ` · ${neu} neu` : ''}`;
 
-/** Kopf eines Projekts (Blatt; Aufgabe 5 nutzt ihn in der Fokus-Ebene): Marke in der 2D-Scheibe, Name, Status-Chip, Zahlen, rechts `children` (X).
+/** Kopf eines Projekts (Blatt und Fokus-Ebene): Marke in der 2D-Scheibe, Name, Status-Chip, Zahlen, rechts `children` (X).
  *  „Vorschau öffnen ↗“ als ruhiger Glas-Knopf nur, wenn im Stand eine Vorschau-Adresse steht. */
 export function ProjektKopf({ p, l, neu, size, idName, children }: { p: Projekt; l: ProjektLage | undefined; neu: number; size: number; idName: string; children?: ReactNode }) {
   const k = useKern();
@@ -60,7 +60,7 @@ export function ProjektSheet({ objs, slug, onClose }: { objs: ProjektObj[]; slug
     return () => { cancelAnimationFrame(id); document.removeEventListener('keydown', key, true); (opener.current as HTMLElement | null)?.focus?.(); };
   }, [offen, slug]);
 
-  // Wischen: nur am Griff-Bereich, damit der Inhalt scrollbar bleibt (wie AgentSheet)
+  // Wischen: nur am Griff-Bereich, damit der Inhalt scrollbar bleibt
   const drag = useRef<{ y0: number; t0: number; dy: number } | null>(null);
   const onDown = (e: React.PointerEvent) => { drag.current = { y0: e.clientY, t0: e.timeStamp, dy: 0 }; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); panel.current?.classList.add('is-drag'); };
   const onMove = (e: React.PointerEvent) => { const d = drag.current; if (!d) return; d.dy = Math.max(0, e.clientY - d.y0); if (panel.current) panel.current.style.transform = `translateY(${d.dy}px)`; };
