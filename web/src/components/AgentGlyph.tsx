@@ -3,11 +3,12 @@
 import type { CSSProperties } from 'react';
 import { useKern } from '../data/Daten';
 import { identitaetVon } from '../config/identitaeten';
-import type { Identitaet } from '../data/identitaet';
+import { idVariablen, type Identitaet } from '../data/identitaet';
 
 export function useIdentitaet(id: string): Identitaet { return identitaetVon(useKern().agenten, id); }
-/** Setzt --id-d / --id-h; die Klasse .idc wählt je nach Stimmung. Stile kommen per CSSOM an das Element (CSP ohne Inline-Stile). */
-export const idStyle = (i: Identitaet) => ({ '--id-d': i.farbe[0], '--id-h': i.farbe[1] }) as CSSProperties;
+/** Setzt --id-d / --id-h (die Klasse .idc wählt je nach Stimmung) und --id-k (Körperton für Flächen: 2D-Scheiben, Rollen-Marke in Hell).
+ *  Stile kommen per CSSOM an das Element (CSP ohne Inline-Stile). */
+export const idStyle = (i: Identitaet) => idVariablen(i) as CSSProperties;
 
 export function AgentGlyph({ id, size = 18, className = '' }: { id: string; size?: number; className?: string }) {
   const i = useIdentitaet(id);

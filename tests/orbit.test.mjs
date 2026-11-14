@@ -297,17 +297,17 @@ test('Identität: Standard-Satz je Rolle, Reserve der Reihe nach für unbekannte
   assert.equal(m.get('texter').form, IDENT.reserve[0].form); assert.equal(m.get('pruefer').form, IDENT.reserve[1].form); assert.equal(m.get('dritter').form, IDENT.reserve[0].form);
   assert.equal(m.get('texter').name, 'texter');
   assert.deepEqual(I.identitaetenAus(IDENT, agenten), m, 'gleiche Eingabe, gleiches Ergebnis');
-  for (const i of m.values()) { assert.match(i.farbe[0], /^#[0-9a-f]{6}$/); assert.match(i.farbe[1], /^#[0-9a-f]{6}$/); assert.ok(i.glyphe.length > 5); }
+  for (const i of m.values()) { assert.equal(i.farbe.length, 3); for (const c of i.farbe) assert.match(c, /^#[0-9a-f]{6}$/); assert.ok(i.glyphe.length > 5); }
   // Der Standard-Satz nennt keinen Mandanten und ist vollständig
   assert.equal(IDENT.mandant, undefined);
-  for (const r of [...Object.values(IDENT.rollen), ...IDENT.reserve]) { assert.ok(IDENT.formen.includes(r.form)); assert.ok(IDENT.bewegungen.includes(r.bewegung.art)); assert.ok(I.farbPaar(r.farbe)); }
+  for (const r of [...Object.values(IDENT.rollen), ...IDENT.reserve]) { assert.ok(IDENT.formen.includes(r.form)); assert.ok(IDENT.bewegungen.includes(r.bewegung.art)); assert.equal(r.farbe.length, 3, 'Standard-Satz nennt je Rolle [dunkel, hell, Körper]'); assert.deepEqual(I.farbSatz(r.farbe), r.farbe); }
 });
 
 test('Identität: Farben je Mandant aus der Konfiguration; Ungültiges fällt auf den Standard zurück', () => {
   const std = I.identitaetenAus(IDENT, [{ id: 'coder' }]).get('coder').farbe;
   const m = I.identitaetenAus(IDENT, [{ id: 'coder', farbe: ['#112233', '#AABBCC'] }, { id: 'neu', farbe: ['#010203', '#040506'] }, { id: 'designer', farbe: ['rot', '#040506'] }, { id: 'hq', farbe: ['#111111'] }, { id: 'librarian', farbe: 'url(x)' }]);
-  assert.deepEqual(m.get('coder').farbe, ['#112233', '#aabbcc']); assert.notDeepEqual(m.get('coder').farbe, std);
-  assert.deepEqual(m.get('neu').farbe, ['#010203', '#040506'], 'auch ein unbekannter Agent bekommt die Farbe seines Mandanten');
+  assert.deepEqual(m.get('coder').farbe, ['#112233', '#aabbcc', '#aabbcc'], 'ohne Körperton (Index 2) gilt der helle Ton (Index 1)'); assert.notDeepEqual(m.get('coder').farbe, std);
+  assert.deepEqual(m.get('neu').farbe, ['#010203', '#040506', '#040506'], 'auch ein unbekannter Agent bekommt die Farbe seines Mandanten');
   assert.deepEqual(m.get('designer').farbe, IDENT.rollen.designer.farbe); assert.deepEqual(m.get('hq').farbe, IDENT.rollen.hq.farbe); assert.deepEqual(m.get('librarian').farbe, IDENT.rollen.librarian.farbe);
   // Kaputte Konfiguration: gültige, neutrale Identität statt Absturz; nichts Fremdes gelangt als Pfad oder Farbe ins DOM
   const k = I.identitaetenAus({ rollen: { x: { form: 'riesig', form2d: 'stern', glyphe: '"><script>', farbe: ['javascript:1', 'x'], bewegung: { art: 'rasen', tempo: 99 } } } }, [{ id: 'x' }, { id: 'y' }]);
@@ -317,9 +317,9 @@ test('Identität: Farben je Mandant aus der Konfiguration; Ungültiges fällt au
   assert.equal(I.notfallIdentitaet('z').id, 'z');
 });
 
-test('Identität: der Server reicht agenten[].farbe aus der Konfiguration des Mandanten durch (nur zwei gültige Farben)', async () => {
-  const c = testConfig(f.heim, null, { agenten: [{ id: 'hq', name: 'HQ', farbe: ['#A1B2C3', '#0a0b0c'] }, { id: 'coder', farbe: ['#fff', '#000000'] }, { id: 'designer', farbe: '#112233' }, { id: 'x', farbe: ['#112233', '#445566', '#778899'] }, { id: 'y', farbe: ['#112233', 'expression(1)'] }] });
-  assert.deepEqual(c.agenten.map((x) => x.farbe), [['#a1b2c3', '#0a0b0c'], undefined, undefined, undefined, undefined]);
+test('Identität: der Server reicht agenten[].farbe aus der Konfiguration des Mandanten durch (nur zwei oder drei gültige Farben)', async () => {
+  const c = testConfig(f.heim, null, { agenten: [{ id: 'hq', name: 'HQ', farbe: ['#A1B2C3', '#0a0b0c'] }, { id: 'coder', farbe: ['#fff', '#000000'] }, { id: 'designer', farbe: '#112233' }, { id: 'x', farbe: ['#112233', '#445566', '#778899', '#aabbcc'] }, { id: 'y', farbe: ['#112233', 'expression(1)'] }, { id: 'z', farbe: ['#112233', '#445566', '#7788AA'] }, { id: 'w', farbe: ['#112233', '#445566', 'url(x)'] }] });
+  assert.deepEqual(c.agenten.map((x) => x.farbe), [['#a1b2c3', '#0a0b0c'], undefined, undefined, undefined, undefined, ['#112233', '#445566', '#7788aa'], undefined]);
   assert.deepEqual(Object.keys(c.agenten[1]).sort(), ['id', 'kuerzel', 'name', 'rolle'], 'ohne gültige Farbe bleibt der Agent, wie er war');
   // bis in die API: eigene Instanz mit einer Farbe für einen Agenten
   const standard = testConfig(f.heim, null).agenten;
@@ -328,9 +328,38 @@ test('Identität: der Server reicht agenten[].farbe aus der Konfiguration des Ma
     const k = (await b.hole('/api/kern', { als: (await b.richteEin()).cookie })).json;
     assert.deepEqual(k.agenten.find((l) => l.agent.id === 'coder').agent.farbe, ['#123456', '#654321']);
     assert.equal(k.agenten.find((l) => l.agent.id === 'hq').agent.farbe, undefined);
-    assert.deepEqual(I.identitaetenAus(IDENT, k.agenten.map((l) => l.agent)).get('coder').farbe, ['#123456', '#654321']);
+    assert.deepEqual(I.identitaetenAus(IDENT, k.agenten.map((l) => l.agent)).get('coder').farbe, ['#123456', '#654321', '#654321']);
   } finally { await b.stopp(); }
   assert.deepEqual(kern.agenten.map((l) => l.agent.farbe), [undefined, undefined, undefined, undefined, undefined], 'ohne Angabe ändert sich an der API nichts');
+});
+
+test('Farbkonfiguration D1i: Körperton (Index 2) je Rolle und je Mandant, Rückfall auf Index 1, nur geprüfte Farben als CSS-Variablen', () => {
+  // Standard-Satz: Werte der Freigabe D1i (Designer Orchidee, Coder Kobalt, Researcher Smaragd, Librarian Honiggold, HQ kühles Blau)
+  const std = I.identitaetenAus(IDENT, ['hq', 'designer', 'coder', 'researcher', 'librarian'].map((id) => ({ id })));
+  assert.deepEqual([...std.values()].map((i) => i.farbe[2]), ['#2c3c6e', '#e03bc3', '#2f6bff', '#08a984', '#f5b320']);
+  // Dunkel (Index 0) und der Textton für Hell (Index 1) sind die freigegebenen Werte aus D1g
+  assert.deepEqual([...std.values()].map((i) => i.farbe.slice(0, 2)), [['#dfe8f5', '#3b4a66'], ['#e08bd6', '#9a2f8c'], ['#5b9bff', '#1f55c7'], ['#2fd0a8', '#0b7a60'], ['#f0d79a', '#8a5d0e']]);
+  // Mandant: drei Farben ersetzen alle drei; zwei Farben ersetzen dunkel und hell, der Körper folgt dem hellen Ton (nicht dem Standard-Körperton)
+  const m = I.identitaetenAus(IDENT, [{ id: 'coder', farbe: ['#111111', '#222222', '#3344FF'] }, { id: 'designer', farbe: ['#111111', '#222222'] }, { id: 'neu', farbe: ['#111111', '#222222', '#333333', '#444444'] }, { id: 'hq', farbe: ['#111111', '#222222', 'red'] }]);
+  assert.deepEqual(m.get('coder').farbe, ['#111111', '#222222', '#3344ff']);
+  assert.deepEqual(m.get('designer').farbe, ['#111111', '#222222', '#222222']);
+  assert.deepEqual(m.get('neu').farbe, IDENT.reserve[0].farbe, 'vier Farben sind ungültig: Reserve aus dem Standard-Satz');
+  assert.deepEqual(m.get('hq').farbe, IDENT.rollen.hq.farbe, 'ein ungültiger Körperton verwirft die ganze Angabe');
+  // Standard-Satz eines neuen Mandats ohne Körperton: Index 1 gilt
+  const alt = I.identitaetenAus({ rollen: { a: { form: 'kubus', farbe: ['#aaaaaa', '#333333'] } }, reserve: [{ form: 'kapsel', farbe: ['#bbbbbb', '#444444'] }] }, [{ id: 'a' }, { id: 'b' }]);
+  assert.deepEqual([alt.get('a').farbe, alt.get('b').farbe], [['#aaaaaa', '#333333', '#333333'], ['#bbbbbb', '#444444', '#444444']]);
+  assert.equal(I.farbSatz(['#aaaaaa']), null); assert.equal(I.farbSatz('#aaaaaa'), null); assert.equal(I.farbSatz(['#aaaaaa', 'var(--x)', '#bbbbbb']), null); assert.equal(I.farbSatz(null), null);
+  // Ins DOM gelangen genau drei Variablen, jede eine geprüfte Farbe
+  for (const i of [...std.values(), ...m.values(), I.notfallIdentitaet('x')]) {
+    const v = I.idVariablen(i);
+    assert.deepEqual(Object.keys(v), ['--id-d', '--id-h', '--id-k']); assert.deepEqual(Object.values(v), i.farbe);
+    for (const w of Object.values(v)) assert.match(w, /^#[0-9a-f]{6}$/);
+  }
+  // Die Flächen, die den Körperton tragen, bekommen die Variablen am Element: 2D-Scheibe, Blatt des Agenten, Fokus-Liste, Marke
+  assert.match(lies(path.join(WEB, 'src/orbit/Stage.tsx')), /className=\{`orb orb--.*style=\{idStyle\(identitaetVon\(lage, l\.agent\.id\)\)\}/);
+  assert.match(lies(path.join(WEB, 'src/components/AgentSheet.tsx')), /className=\{`orb-mini orb-mini--\$\{l\.zustand\}`\} style=\{idStyle\(idt\)\}/);
+  assert.match(lies(path.join(WEB, 'src/components/FokusKarte.tsx')), /className="fokus idc" style=\{idStyle\(idt\)\}/);
+  assert.match(lies(path.join(WEB, 'src/components/AgentGlyph.tsx')), /idStyle = \(i: Identitaet\) => idVariablen\(i\) as CSSProperties/);
 });
 
 // ───────────────────────── Helle Fassung nur als Token-Schicht ─────────────────────────

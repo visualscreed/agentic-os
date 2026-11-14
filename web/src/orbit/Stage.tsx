@@ -4,7 +4,8 @@ import { useLayoutEffect, useRef, type CSSProperties } from 'react';
 import type { AgentLage } from '../api/typen';
 import { ZUSTAND_KURZ } from '../data/ableitungen';
 import { Icon } from '../components/Icon';
-import { AgentMark } from '../components/AgentGlyph';
+import { AgentMark, idStyle } from '../components/AgentGlyph';
+import { identitaetVon } from '../config/identitaeten';
 
 /** Zahl am Kern: zählt beim ersten Erscheinen hoch (700 ms). Schreibt nur den Text dieses einen Elements, die Bühne wird dabei
  *  nicht neu aufgebaut (sonst kostet jedes Bild der Animation einen Durchlauf über alle Agenten). Ruhefassung: sofort der Endwert. */
@@ -60,7 +61,7 @@ export function Stage({ lage, wartet, ueber, treffer, aktiv, onAgent, onKern }: 
         const extra = `${l.offen ? `${l.offen} ${l.offen === 1 ? 'Frage' : 'Fragen'} offen. ` : ''}Details öffnen`;
         return (
           <div key={l.agent.id} className="orbslot" style={{ left: `${p.x}%`, top: `${p.y}%`, '--i': i } as CSSProperties}>
-            <button type="button" className={`orb orb--${l.zustand}${treffer.has(l.agent.id) ? ' is-treffer' : ''}`} data-id={l.agent.id} aria-pressed={aktiv === l.agent.id} onClick={() => onAgent(l.agent.id)}>
+            <button type="button" className={`orb orb--${l.zustand}${treffer.has(l.agent.id) ? ' is-treffer' : ''}`} data-id={l.agent.id} aria-pressed={aktiv === l.agent.id} onClick={() => onAgent(l.agent.id)} style={idStyle(identitaetVon(lage, l.agent.id))}>
               <span className="orb__disc" aria-hidden="true">
                 <span className="orb__glow" /><span className="orb__ring" /><span className="orb__pulse" />
                 <AgentMark id={l.agent.id} size={40} className="orb__mark" />

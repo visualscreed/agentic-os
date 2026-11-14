@@ -17,7 +17,7 @@
   "sperrworte": [],
   "agenten": [
     { "id": "hq", "name": "HQ", "rolle": "Hauptagent", "kuerzel": "H" },
-    { "id": "designer", "name": "Designer", "rolle": "Entwurf und Gestaltung", "kuerzel": "D", "farbe": ["#e08bd6", "#9a2f8c"] },
+    { "id": "designer", "name": "Designer", "rolle": "Entwurf und Gestaltung", "kuerzel": "D", "farbe": ["#e08bd6", "#9a2f8c", "#e03bc3"] },
     { "id": "coder", "name": "Coder", "rolle": "Umsetzung", "kuerzel": "C" },
     { "id": "researcher", "name": "Researcher", "rolle": "Recherche und Pläne", "kuerzel": "R" },
     { "id": "librarian", "name": "Librarian", "rolle": "Gedächtnis und Stände", "kuerzel": "L" }

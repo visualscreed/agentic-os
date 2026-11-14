@@ -5,7 +5,7 @@ import { useApp } from '../app/AppContext';
 import { useKern } from '../data/Daten';
 import { projektName, ZUSTAND_TEXT } from '../data/ableitungen';
 import { fokusObjekte, type OrbitObj } from '../data/orbit';
-import { AgentMark } from './AgentGlyph';
+import { AgentMark, idStyle, useIdentitaet } from './AgentGlyph';
 import { Icon } from './Icon';
 import { ArtGlyph } from './OrbitListe';
 import { artText } from './FokusKarte';
@@ -19,6 +19,7 @@ export function AgentSheet({ objs }: { objs: OrbitObj[] }) {
   const k = useKern();
   const { agentSheet, setAgentSheet, openObj } = useApp();
   const l = k.agenten.find((x) => x.agent.id === agentSheet);
+  const idt = useIdentitaet(agentSheet ?? '');
   const [shown, setShown] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
@@ -54,7 +55,7 @@ export function AgentSheet({ objs }: { objs: OrbitObj[] }) {
       <div className="sheet__panel" ref={panel} role="dialog" aria-modal="true" aria-labelledby="sheet-t">
         <div className="sheet__grab" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}><span className="sheet__handle" /></div>
         <header className="sheet__head">
-          <span className={`orb-mini orb-mini--${l.zustand}`} aria-hidden="true"><AgentMark id={a.id} size={46} /></span>
+          <span className={`orb-mini orb-mini--${l.zustand}`} style={idStyle(idt)} aria-hidden="true"><AgentMark id={a.id} size={46} /></span>
           <div>
             <h2 id="sheet-t">{a.name}</h2>
             <p className="sheet__sub">{a.rolle}</p>
