@@ -13,6 +13,17 @@ import { Zaehler } from '../Stage';
 import type { OrbitProps } from '../schnittstelle';
 import { OrbitScene, type LabelPos, type SceneAgent, type Tier, type Tokens } from './scene';
 import { OrbitMini } from './OrbitMini';
+import { platziere, type Mass, type Rechteck } from '../etiketten';
+
+/** Freier Bereich der Bühne am Handy (Koordinaten der Bühne): unter der Kopfzeile, über dem Griff; darunter liegen Suche und Navigation.
+ *  Gelesen werden Lage-Werte des Layouts (nicht getBoundingClientRect): sie stimmen auch, während Leisten ein- und ausfahren. */
+function messeFrei(h: HTMLElement): Rechteck | null {
+  if (window.innerWidth >= 900) return null;
+  const b = h.closest('.buehne'); if (!b) return null;
+  const kopf = b.querySelector<HTMLElement>('.kopf'), griff = b.querySelector<HTMLElement>('.griff');
+  const unten = griff ? parseFloat(getComputedStyle(griff).bottom) + griff.offsetHeight + 4 : NaN;
+  return { l: 0, t: kopf ? kopf.offsetTop + kopf.offsetHeight + 6 : 74, r: h.clientWidth, b: h.clientHeight - (Number.isFinite(unten) ? unten : 206) };
+}
 
 /** Prüfschalter, nur im Belege-Build (ORBIT_PRUEF=1, siehe vite.config.ts) und im Entwicklungsserver; im ausgelieferten Paket fällt der Zweig weg.
  *  ?tier=hoch|mittel|niedrig legt die Stufe fest, ?adapt=0 schaltet die Automatik ab; window.__orbit gibt der Aufnahme Zugang zur Szene. */
@@ -50,6 +61,8 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   const canvas = useRef<HTMLCanvasElement>(null);
   const sc = useRef<OrbitScene | null>(null);
   const tags = useRef(new Map<string, HTMLElement>());
+  const mass = useRef(new Map<string, Mass>());   // Größe der Etikett-Kapseln (gemessen, nicht je Bild)
+  const frei = useRef<Rechteck | null>(null);     // freier Bereich der Bühne am Handy
   const [tierNow, setTierNow] = useState<Tier>(tier);
   const [hint, setHint] = useState(false);
   const ruhig = wartet === 0;
@@ -76,7 +89,11 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
     const s = sc.current; if (!s) return;
     const desk = matchMedia('(min-width: 900px)').matches; const wide = matchMedia('(min-width: 1200px)').matches;
     if (desk) { const r = wide ? 400 : 372; s.setInsets({ l: 84, t: 92, r: 84, b: 112 }, { l: 64, t: 72, r, b: 100 }); } // Bühne ohne feste Spalten: Übersicht mittig, im Fokus Platz rechts für die Glas-Ebene
-    else { const hh = host.current?.clientHeight ?? window.innerHeight; s.setInsets({ l: 0, t: 74, r: 0, b: 206 }, { l: 0, t: 56, r: 0, b: Math.round(hh * .47) }); } // Handy: Im Fokus liegt das Blatt mit der Liste im unteren Teil
+    else { // Handy: Übersicht zwischen Kopfzeile und Griff (gemessen), im Fokus liegt das Blatt mit der Liste im unteren Teil
+      const hh = host.current?.clientHeight ?? window.innerHeight; const f = host.current ? messeFrei(host.current) : null;
+      s.setInsets({ l: 0, t: Math.max(74, f ? f.t + 8 : 0), r: 0, b: f ? Math.max(120, hh - f.b + 8) : 206 }, { l: 0, t: 56, r: 0, b: Math.round(hh * .47) });
+    }
+    frei.current = host.current && !desk ? messeFrei(host.current) : null;
   }, []);
 
   // ---- Szene anlegen ----
@@ -88,17 +105,32 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
     const vis = () => { if (!scene) return; if (document.hidden || !inView.current || verdecktRef.current) scene.stop(); else scene.start(); };
     sichtRef.current = vis;
     const lbl = (l: LabelPos[]) => {
-      const core = l.find((q) => q.id === 'core');
+      const core = l.find((q) => q.id === 'core'); const mobil = window.innerWidth < 900; const fok = fokusRef.current;
       for (const p of l) {
         const el = tags.current.get(p.id); if (!el) continue;
+        const agent = p.id !== 'core' && !p.id.startsWith('sat:');
         // Handy im Fokus: Etiketten der Nachbarn nicht unter die Schaltfläche „Orbit“ (oben links) und die Mini-Karte (oben rechts) schieben lassen
-        const ty = fokusRef.current && p.id !== fokusRef.current && !p.id.startsWith('sat:') && p.id !== 'core' && window.innerWidth < 900 ? Math.max(p.y, 112) : p.y;
+        const ty = fok && p.id !== fok && agent && mobil ? Math.max(p.y, 112) : p.y;
         el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
         el.style.zIndex = String(Math.round((1 - p.z) * 1000));
-        if (!p.id.startsWith('sat:') && p.id !== 'core') { const W = host.current?.clientWidth ?? 0; const sh = Math.min(Math.max(p.x, 66), W - 66) - p.x; if (Math.abs(sh) > .5 || el.dataset.sx) { el.style.setProperty('--sx', sh.toFixed(1) + 'px'); el.dataset.sx = sh ? '1' : ''; } }
         if (p.k !== undefined) el.style.opacity = String(Math.min(1, Math.max(0, (p.k - .3) / .5)));
-        if (core && p.id !== 'core' && !p.id.startsWith('sat:')) { const up = ty === p.y && p.y < core.y - 6 && !(fokusRef.current && window.innerWidth < 900 && p.y - p.r - 46 < 104); /* Handy: Etiketten, die oben unter „Orbit“ oder die Mini-Karte geraten würden, stehen stattdessen unter dem Punkt */ if (el.dataset.up !== (up ? '1' : '0')) { el.dataset.up = up ? '1' : '0'; el.classList.toggle('o3tag--up', up); } }
         if (p.r > 0) { const old = Number(el.dataset.r || 0); if (Math.abs(old - p.r) > .6) { el.dataset.r = String(p.r); el.style.setProperty('--r', p.r.toFixed(1) + 'px'); } }
+        if (!agent) continue;
+        // Seite des Etiketts: über dem Körper, wenn der über dem Kern steht. Handy im Fokus: Etiketten, die oben unter „Orbit“ oder die Mini-Karte geraten würden, stehen unter dem Punkt.
+        let up = !!core && ty === p.y && p.y < core.y - 6 && !(fok && mobil && p.y - p.r - 46 < 104);
+        const m = mass.current.get(p.id); const f = frei.current;
+        if (mobil && !fok && f && m && core) {
+          // Handy, Übersicht: Etikett im freien Bereich halten (nie unter Kopfzeile, Griff, Suche, Navigation), notfalls auf der anderen Seite des Körpers
+          const lage = platziere({ x: p.x, y: ty, r: Number(el.dataset.r) || p.r }, m, f, up, el.dataset.up ? el.dataset.up === '1' : undefined);
+          up = lage.oben;
+          const sx = lage.sx.toFixed(1) + 'px', sy = lage.sy.toFixed(1) + 'px';
+          if (el.dataset.sxv !== sx) { el.dataset.sxv = sx; el.style.setProperty('--sx', sx); el.dataset.sx = lage.sx ? '1' : ''; }
+          if (el.dataset.syv !== sy) { el.dataset.syv = sy; el.style.setProperty('--sy', sy); }
+        } else {
+          if (el.dataset.syv) { delete el.dataset.syv; delete el.dataset.sxv; el.style.removeProperty('--sy'); }
+          const W = host.current?.clientWidth ?? 0; const sh = Math.min(Math.max(p.x, 66), W - 66) - p.x; if (Math.abs(sh) > .5 || el.dataset.sx) { el.style.setProperty('--sx', sh.toFixed(1) + 'px'); el.dataset.sx = sh ? '1' : ''; }
+        }
+        if (core && el.dataset.up !== (up ? '1' : '0')) { el.dataset.up = up ? '1' : '0'; el.classList.toggle('o3tag--up', up); }
       }
     };
     (async () => {
@@ -111,11 +143,12 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
           onLabels: lbl,
           // Nach dem Abbau meldet die Szene noch den (selbst ausgelösten) Kontextverlust: der zählt nicht, sonst überschriebe er den echten Grund
           onFallback: (g) => { if (dead) return; if (/kontext/i.test(g)) cb.current.onFallback(g); else cb.current.onZuLangsam(g); },
-          onTier: (t) => setTierNow(t),
+          onStufe: (i) => { h.dataset.stufe = String(i); }, // Stufe der Qualitätsregelung (0 = voll), für Diagnose und Prüfung
           onReady: () => { cb.current.onReady(); setHint(true); hintT = window.setTimeout(() => setHint(false), 6000); },
         });
       } catch { cb.current.onFallback('Szene nicht startbar'); return; }
       sc.current = scene;
+      h.dataset.stufe = String(scene.qualitaet().stufe);
       if (pruef.tier) setTierNow(pruef.tier);
       scene.setData(sceneAgents, objsRef.current, { wartet, ueber });
       applyInsets();
@@ -127,9 +160,20 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
       document.addEventListener('visibilitychange', vis);
     })();
     const mq = [matchMedia('(min-width: 900px)'), matchMedia('(min-width: 1200px)')]; const onMq = () => applyInsets(); mq.forEach((q) => q.addEventListener('change', onMq));
-    return () => { dead = true; window.clearTimeout(hintT); io?.disconnect(); document.removeEventListener('visibilitychange', vis); mq.forEach((q) => q.removeEventListener('change', onMq)); scene?.dispose(); sc.current = null; };
+    // Größe der Bühne geändert (Drehen, Fenster): freien Bereich und Bildausschnitt neu bestimmen
+    const ro = new ResizeObserver(() => applyInsets()); ro.observe(h);
+    return () => { dead = true; ro.disconnect(); window.clearTimeout(hintT); io?.disconnect(); document.removeEventListener('visibilitychange', vis); mq.forEach((q) => q.removeEventListener('change', onMq)); scene?.dispose(); sc.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ---- Größe der Etikett-Kapseln merken (ändert sich mit Name, Zustand, Zähler): die Platzierung rechnet damit, ohne je Bild zu messen ----
+  const agentIds = lage.map((l) => l.agent.id).join(' ');
+  useEffect(() => {
+    const h = host.current; if (!h) return;
+    const ro = new ResizeObserver((es) => { for (const e of es) { const q = e.target as HTMLElement; const id = q.closest<HTMLElement>('.o3tag')?.dataset.id; if (id) mass.current.set(id, { w: q.offsetWidth, h: q.offsetHeight }); } sc.current?.kick(.2); });
+    h.querySelectorAll('.o3tag__pill').forEach((q) => ro.observe(q));
+    return () => ro.disconnect();
+  }, [agentIds]);
 
   // ---- Daten, Stimmung, Filter, Treffer, Fokus ----
   useEffect(() => { sc.current?.setData(sceneAgents, objs, { wartet, ueber }); }, [sceneAgents, objs, wartet, ueber]);

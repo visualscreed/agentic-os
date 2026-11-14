@@ -2,9 +2,9 @@
 // Gegenüber D1e: eine Materialfamilie (agenten.ts), ruhiger Himmel (sky.ts), weite Bahnen und kleiner Kern, Satelliten nur noch als Lichtpunkte
 // (Übersicht: nur Neues; Fokus: alle Objekte des Agenten als Punkte mit Verbindung), Fokus mit mäßigem Heranfahren und gedimmten Nachbarn.
 import {
-  ACESFilmicToneMapping, AdditiveBlending, BufferGeometry, CanvasTexture, Color, DirectionalLight, DoubleSide, Float32BufferAttribute, Group,
-  HemisphereLight, LineSegments, MathUtils, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, NormalBlending, Object3D, PerspectiveCamera, PlaneGeometry,
-  Points, QuadraticBezierCurve3, Scene, ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial, SRGBColorSpace, TorusGeometry, TubeGeometry,
+  AdditiveBlending, BufferGeometry, CanvasTexture, Color, DirectionalLight, DoubleSide, Float32BufferAttribute, Group,
+  HemisphereLight, LineSegments, MathUtils, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, NormalBlending, NoToneMapping, Object3D, PerspectiveCamera, PlaneGeometry,
+  Points, QuadraticBezierCurve3, Scene, ShaderChunk, ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial, SRGBColorSpace, TorusGeometry, TubeGeometry,
   Vector2, Vector3, Vector4, WebGLRenderer, type Material, type Texture, type WebGLRenderTarget,
 } from 'three';
 import { abstandRuhig, deckkraft, helligkeit, UEBERSICHT_MAX, type OrbitArt, type OrbitObj } from '../../data/orbit';
@@ -12,6 +12,8 @@ import { buildEnv, buildNoiseTile, pointLayer, skyDome, SKY_DUNKEL, SKY_HELL, ty
 import { STIMMUNG } from './stimmung';
 import { makePost, type Post } from './post';
 import { buildAgentForm, famEdge, FORM_SCALE, type AgentForm } from './agenten';
+import { schuetzeMaterial } from './schutz';
+import { leiter, Qualitaet, type Ereignis, type Stufe } from './qualitaet';
 import type { Identitaet } from '../../data/identitaet';
 
 export type Tier = 'hoch' | 'mittel' | 'niedrig';
@@ -24,16 +26,23 @@ export interface SceneOpts {
   tier: Tier; adaptiv: boolean; debug: boolean;
   onLabels: (l: LabelPos[]) => void;
   onFallback: (grund: string) => void;
-  onTier: (t: Tier, grund: string) => void;
+  /** Die Qualitätsregelung hat die Stufe gewechselt (0 = volle Qualität der Geräteklasse), siehe qualitaet.ts */
+  onStufe?: (stufe: number, s: Stufe, grund: string) => void;
   onReady: () => void;
 }
-export interface Stats { fps: number; tier: Tier; calls: number; tris: number; dpr: number; frameMs: number; bootMs: number; renderMs: number; stepMs: number; subMs: number; gpu: string; post: boolean }
+export interface Stats { fps: number; tier: Tier; stufe: number; calls: number; tris: number; dpr: number; frameMs: number; bootMs: number; renderMs: number; stepMs: number; subMs: number; gpu: string; post: boolean }
 
-const TIERS: Record<Tier, { dpr: number; stars: number; fps: number; ruhe: number; msaa: boolean; post: boolean; maxObj: number; bloomScale: number; dof: number; tile: number }> = {
-  hoch: { dpr: 2, stars: 1500, fps: 60, ruhe: 30, msaa: true, post: true, maxObj: 60, bloomScale: .5, dof: 2, tile: 256 },
-  mittel: { dpr: 1.5, stars: 700, fps: 60, ruhe: 30, msaa: true, post: true, maxObj: 48, bloomScale: .35, dof: 1, tile: 256 },
-  niedrig: { dpr: 1, stars: 300, fps: 30, ruhe: 24, msaa: false, post: false, maxObj: 24, bloomScale: .25, dof: 0, tile: 256 },
+// Geräteklassen (fallback.ts wählt sie beim Start): was fest aufgebaut wird (Sterne, Objektzahl, Güte der Tiefenunschärfe) und die Obergrenzen.
+// Im Betrieb regelt qualitaet.ts innerhalb der Klasse: erst Effekte weg, zuletzt Pixeldichte (nie unter 1,5 auf Retina) und Bildrate; jede Stufe kann
+// sich erholen. Alle Klassen zeichnen über das Render-Ziel mit Kantenglättung (MSAA): Die frühere Klasse „niedrig“ zeichnete direkt, ohne
+// Kantenglättung und mit Pixeldichte 1; dorthin fiel die Szene am iPhone und blieb grob gerastert (Befund 14.11.2026).
+const TIERS: Record<Tier, { dpr: number; stars: number; fps: number; ruhe: number; bloom: boolean; maxObj: number; bloomScale: number; dof: number; tile: number }> = {
+  hoch: { dpr: 2, stars: 1500, fps: 60, ruhe: 30, bloom: true, maxObj: 60, bloomScale: .5, dof: 2, tile: 256 },
+  mittel: { dpr: 1.5, stars: 700, fps: 60, ruhe: 30, bloom: true, maxObj: 48, bloomScale: .35, dof: 1, tile: 256 },
+  niedrig: { dpr: 1.5, stars: 300, fps: 30, ruhe: 24, bloom: false, maxObj: 24, bloomScale: .25, dof: 0, tile: 256 },
 };
+// Feste Hilfsgrößen: in der Bildschleife wird nichts neu angelegt (jedes „new“ je Bild ist Arbeit für die Speicherbereinigung und kann haken)
+const WEISS = new Color(1, 1, 1), GLUTROT = new Color(1, .36, .1), NULLPUNKT = new Vector3(0, 0, 0), OBEN = new Vector3(0, 1, 0);
 
 // Stimmungen (0 = Deep Space, 1 = Porzellan hell): alles, was sich zwischen den Fassungen unterscheidet und stetig überblendbar ist
 const L = (a: number, b: number, m: number) => a + (b - a) * m;
@@ -84,7 +93,9 @@ const FIN = `
 const RIM_V = `varying vec3 vN; varying vec3 vV;
 void main(){ vec4 mv = modelViewMatrix*vec4(position,1.0); vN = normalize(normalMatrix*normal); vV = -mv.xyz; gl_Position = projectionMatrix*mv; }`;
 const RIM_F = `uniform vec3 uC; uniform float uK; uniform float uP; varying vec3 vN; varying vec3 vV;
-void main(){ float ndv = max(dot(normalize(vN), normalize(vV)), 0.0); float f = pow(1.0-ndv, uP); gl_FragColor = vec4(uC, f*uK); ${FIN} }`;
+// Basis der Potenz auf 0 … 1 begrenzen: Das Skalarprodukt zweier normierter Vektoren kann durch Rundung knapp über 1 liegen; pow mit negativer
+// Basis ist in GLSL nicht definiert (je nach Grafiktreiber NaN) und würde über die additive Mischung ein ungültiges Pixel ins Bild tragen.
+void main(){ float ndv = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0); float f = pow(1.0-ndv, uP); gl_FragColor = vec4(uC, clamp(f*uK, 0.0, 4.0)); ${FIN} }`;
 
 const RING_V = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`;
 const RING_F = `uniform vec3 uC; uniform float uArc; uniform float uSpin; uniform float uDash; uniform float uA; varying vec2 vUv;
@@ -156,6 +167,8 @@ interface AgentObj {
   a: SceneAgent; idx: number; g: Group; form: AgentForm; heart: Mesh | null; heartMat: MeshBasicMaterial;
   rimMat: ShaderMaterial; ring: Mesh; ringMat: ShaderMaterial; ring2: Mesh; ring2Mat: ShaderMaterial; halo: Sprite; ping: Sprite;
   pos: Vector3; c: Color; cur: Color; k: number; pulse: number; pingT: number; slow: number; hl: number; dim: number; idc: Color; arb: number; beat: number;
+  /** Akzentfarbe und Körperton der Identität (einmal gelesen statt in jedem Bild aus dem Text) */
+  fD: Color; fH: Color;
 }
 interface Beam { agent: number; mesh: Mesh; mat: ShaderMaterial; sparks: Sprite[]; curve: QuadraticBezierCurve3; over: boolean }
 interface Fit { D: number; dx: number; dy: number }
@@ -185,7 +198,8 @@ export class OrbitScene {
   private selId: string | null = null; private hoverId: string | null = null;
   private running = false; private raf = 0; private last = 0; private t = 0; private lastDraw = 0;
   private w = 1; private h = 1; private dpr = 1;
-  private post: Post | null = null;
+  private post!: Post;
+  private quali!: Qualitaet; private devDpr = 1; private gezeichnet = false; private groesse = '';
   // Himmel
   private dome!: { mesh: Mesh; mat: ShaderMaterial }; private tile!: WebGLRenderTarget; private env: Record<'d' | 'h', Texture | null> = { d: null, h: null };
   private stars!: PointLayer;
@@ -199,8 +213,8 @@ export class OrbitScene {
   private flightSpeed = 0; private focusPt = { x: .5, y: .5 };
   private insetsO: Insets = { l: 0, t: 0, r: 0, b: 0 }; private insetsF: Insets = { l: 0, t: 0, r: 0, b: 0 };
   private zs = .9; private calm = false;
-  private aktiv = 0; private frames: number[] = []; private adaptAt = 0; private slowCount = 0;
-  private lastLabels = 0; private fpsAvg = 0; private frameMs = 0; private gpu = '';
+  private aktiv = 0; private frames: number[] = [];
+  private lastLabels = 0; private frameMs = 0; private gpu = '';
   private ro: ResizeObserver;
   private dotMat!: ShaderMaterial; private dotPts!: Points; private dotA!: PtAttr;
   private pingMat!: ShaderMaterial; private pingPts!: Points; private pingA!: PtAttr;
@@ -210,6 +224,7 @@ export class OrbitScene {
   private compiled = false; private bootMs = 0; private born = performance.now();
   private ready = false; private renderMs = 0; private stepMs = 0; private subMs = 0;
   private fwd = new Vector3(); private rgt = new Vector3(); private upv = new Vector3();
+  private cA = new Color(); private vA = new Vector3(); private vB = new Vector3(); private lab: LabelPos[] = []; private tgt0 = new Vector3(); private tgtN = new Vector3();
   private camPose = { pos: new Vector3(), tgt: new Vector3() };
   private fPose = { yaw: 0, pitch: .3, D: 14, tgt: new Vector3(), dx: 0, dy: 0, init: false };
 
@@ -220,7 +235,7 @@ export class OrbitScene {
     this.renderer = new WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'default' });
     this.renderer.setClearColor(0x05070c, 1);
     this.renderer.outputColorSpace = SRGBColorSpace;
-    this.renderer.toneMapping = cfg.post ? 0 : ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1;
+    this.renderer.toneMapping = NoToneMapping; this.renderer.toneMappingExposure = 1; // die Tonwertkurve liegt im Abschluss-Shader (post.ts)
     const gl = this.renderer.getContext();
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     this.gpu = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : 'unbekannt';
@@ -230,7 +245,8 @@ export class OrbitScene {
     this.lamps.key.position.set(-6, 9, 7); this.lamps.rim.position.set(7, 2, -8);
     this.scene.add(this.lamps.key, this.lamps.hemi, this.lamps.rim, this.beamsGroup, this.cam);
     this.buildSky(); this.buildPoints(); this.buildCore(); this.buildGround(); this.buildStars();
-    if (cfg.post) this.post = makePost(this.renderer, this.scene, this.cam, { msaa: cfg.msaa, bloomScale: cfg.bloomScale, dof: cfg.dof });
+    this.post = makePost(this.renderer, this.scene, this.cam, { bloomScale: cfg.bloomScale, dof: cfg.dof });
+    this.neueLeiter(window.devicePixelRatio || 1);
     this.applyTokens(tok);
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(host);
@@ -299,6 +315,7 @@ export class OrbitScene {
       sh.uniforms.uCI = cInner; sh.uniforms.uCR = cRim; sh.uniforms.uCP = cP;
       sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform vec3 uCI; uniform vec3 uCR; uniform vec3 uCP;\nvoid main() {')
         .replace('#include <opaque_fragment>', 'float cv = saturate(dot(normal, normalize(vViewPosition)));\n  outgoingLight += uCI * (uCP.x + (1.0 - uCP.x) * pow(cv, uCP.y)) + uCR * pow(1.0 - cv, uCP.z);\n#include <opaque_fragment>');
+      sh.fragmentShader = schuetzeMaterial(sh.fragmentShader, ShaderChunk.envmap_physical_pars_fragment); // gebürstete Kugel: an den Polen entartet der Tangentenrahmen (schutz.ts)
     };
     const mesh = new Mesh(new SphereGeometry(CORE_R, hi ? 64 : 32, hi ? 40 : 20), mat); group.add(mesh);
     const rimMat = new ShaderMaterial({ vertexShader: RIM_V, fragmentShader: RIM_F, transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { uC: { value: new Color() }, uK: { value: 1.1 }, uP: { value: 3.4 } } });
@@ -364,8 +381,8 @@ export class OrbitScene {
       (u.uA.value as Vector3).multiplyScalar(1 - L(a.hoch.schleier, b.hoch.schleier, m) * hoch); (u.uBeam.value as Color).multiplyScalar(1 - L(a.hoch.band, b.hoch.band, m) * hoch); }
     const want = m < .5 ? 'd' : 'h';
     if (this.env[want] && this.envMood !== (m < .5 ? 0 : 1)) { this.scene.environment = this.env[want]; this.envMood = m < .5 ? 0 : 1; }
-    const fin = this.post?.fin.uniforms;
-    if (fin && this.post) {
+    const fin = this.post.fin.uniforms;
+    {
       fin.uExp.value = L(M.exposure[0], M.exposure[1], m); fin.uMood.value = m; fin.uVig.value = L(M.vig[0], M.vig[1], m); fin.uGrain.value = L(M.grain[0], M.grain[1], m); fin.uCA.value = L(M.ca[0], M.ca[1], m); fin.uSat.value = L(M.sat[0], M.sat[1], m);
       (fin.uVigCol.value as Color).setRGB(L(SD.nach.vigCol[0], SH.nach.vigCol[0], m), L(SD.nach.vigCol[1], SH.nach.vigCol[1], m), L(SD.nach.vigCol[2], SH.nach.vigCol[2], m));
       this.post.bloom.strength = L(M.bloom[0], M.bloom[1], m); this.post.bloom.radius = L(M.bloomR[0], M.bloomR[1], m); this.post.bloom.threshold = L(M.bloomT[0], M.bloomT[1], m);
@@ -385,9 +402,9 @@ export class OrbitScene {
   }
   private moodAgent(a: AgentObj, m: number) {
     a.form.mood(m);
-    a.idc.set(a.a.idt.farbe[0]).lerp(new Color(a.a.idt.farbe[2]), m); // D1h: hell = satter Körperton der Identität (Dunkel: Akzentfarbe, unverändert)
+    a.idc.copy(a.fD).lerp(a.fH, m); // D1h: hell = satter Körperton der Identität (Dunkel: Akzentfarbe, unverändert)
     const mt = m < .5 ? SD.mantel : SH.mantel;
-    a.rimMat.uniforms.uK.value = L(SD.mantel.staerke, SH.mantel.staerke, m); a.rimMat.uniforms.uP.value = L(SD.mantel.potenz, SH.mantel.potenz, m); (a.rimMat.uniforms.uC.value as Color).copy(a.idc.clone().lerp(new Color(1, 1, 1), mt.weiss).multiplyScalar(mt.faktor));
+    a.rimMat.uniforms.uK.value = L(SD.mantel.staerke, SH.mantel.staerke, m); a.rimMat.uniforms.uP.value = L(SD.mantel.potenz, SH.mantel.potenz, m); (a.rimMat.uniforms.uC.value as Color).copy(a.idc).lerp(WEISS, mt.weiss).multiplyScalar(mt.faktor);
     const blend = m < .5 ? AdditiveBlending : NormalBlending; if (a.rimMat.blending !== blend) { a.rimMat.blending = blend; a.rimMat.needsUpdate = true; }
   }
   /** Zustandsfarbe: nur „wartet“ (Bernstein) und „Fehler“ (Rot) haben eine eigene Farbe; „arbeitet“ trägt die Akzentfarbe des Agenten; bereit und still sind neutral */
@@ -402,7 +419,7 @@ export class OrbitScene {
   setData(agents: SceneAgent[], objs: OrbitObj[], lage: { wartet: number; ueber: number }) {
     this.lage = lage;
     if (this.agents.length !== agents.length) { for (const a of this.agents) this.scene.remove(a.g); this.agents = []; this.buildAgents(agents); this.buildBeams(agents); }
-    agents.forEach((a, i) => { const ao = this.agents[i]; const prev = ao.a; ao.a = a; if (prev.zustand !== a.zustand || prev.ueber !== a.ueber) this.tintAgent(ao, false); if (prev.offen !== a.offen) this.buildBeams(agents); });
+    agents.forEach((a, i) => { const ao = this.agents[i]; const prev = ao.a; ao.a = a; ao.fD.set(a.idt.farbe[0]); ao.fH.set(a.idt.farbe[2]); if (prev.zustand !== a.zustand || prev.ueber !== a.ueber) this.tintAgent(ao, false); if (prev.offen !== a.offen) this.buildBeams(agents); });
     const idx = new Map(agents.map((a, i) => [a.id, i]));
     const list = objs.slice(0, TIERS[this.tier].maxObj);
     const want = new Set(list.map((o) => o.id));
@@ -434,7 +451,7 @@ export class OrbitScene {
       const r1 = mkRing(AGENT_R * 1.62, .0075); const r2 = mkRing(AGENT_R * 1.62, .0055);
       const halo = this.sprite(0xffffff, 2.2, .1); const ping = this.sprite(0xffffff, 1.4, 0, this.ringT); ping.visible = false;
       g.add(form.group, heart, r1.mesh, r2.mesh, halo, ping); this.scene.add(g);
-      this.agents.push({ a, idx: i, g, form, heart, heartMat, rimMat, ring: r1.mesh, ringMat: r1.m, ring2: r2.mesh, ring2Mat: r2.m, halo, ping, pos, c: new Color(), cur: new Color(), k: 1, pulse: 0, pingT: -1, slow: 1, hl: 0, dim: 1, idc: new Color(), arb: 0, beat: 0 });
+      this.agents.push({ a, idx: i, g, form, heart, heartMat, rimMat, ring: r1.mesh, ringMat: r1.m, ring2: r2.mesh, ring2Mat: r2.m, halo, ping, pos, c: new Color(), cur: new Color(), k: 1, pulse: 0, pingT: -1, slow: 1, hl: 0, dim: 1, idc: new Color(), arb: 0, beat: 0, fD: new Color(a.idt.farbe[0]), fH: new Color(a.idt.farbe[2]) });
       this.moodAgent(this.agents[i], this.mood); this.tintAgent(this.agents[i], true);
     });
   }
@@ -452,7 +469,10 @@ export class OrbitScene {
   }
 
   private buildBeams(agents: SceneAgent[]) {
-    for (const b of this.beams) { this.beamsGroup.remove(b.mesh); b.mesh.geometry.dispose(); for (const s of b.sparks) this.beamsGroup.remove(s); }
+    // Neuaufbau (Hochformat, Zahl offener Fragen): alte Materialien aus der Liste der Mischmodi nehmen und freigeben, sonst wächst sie mit jedem Aufbau
+    const alt = new Set<Material>();
+    for (const b of this.beams) { this.beamsGroup.remove(b.mesh); b.mesh.geometry.dispose(); alt.add(b.mat); for (const s of b.sparks) { this.beamsGroup.remove(s); alt.add(s.material); } }
+    if (alt.size) { this.additive = this.additive.filter((m) => !alt.has(m)); for (const m of alt) m.dispose(); }
     this.beams = [];
     agents.forEach((a, i) => {
       if (a.offen <= 0 || !this.agents[i]) return;
@@ -519,22 +539,43 @@ export class OrbitScene {
   focusAmt() { return this.fcs.amt; }
   /** Bildschirmanteil des Agenten im Fokus (Durchmesser / kleinere Seite des Bildes), nur zur Prüfung */
   focusShare() { const a = this.fcs.agent >= 0 ? this.agents[this.fcs.agent] : null; if (!a) return 0; const r = this.pxR(a.g.position, AGENT_R * 1.0); return (2 * r) / Math.min(this.w, this.h); }
-  stats(): Stats { const nowT = performance.now(); return { fps: this.frames.filter((t) => nowT - t < 1000).length, tier: this.tier, calls: this.renderer.info.render.calls, tris: this.renderer.info.render.triangles, dpr: this.dpr, frameMs: this.frameMs, bootMs: this.bootMs, renderMs: this.renderMs, stepMs: this.stepMs, subMs: this.subMs, gpu: this.gpu, post: !!this.post }; }
+  stats(): Stats { const nowT = performance.now(); return { fps: this.frames.filter((t) => nowT - t < 1000).length, tier: this.tier, stufe: this.quali.stufe, calls: this.renderer.info.render.calls, tris: this.renderer.info.render.triangles, dpr: this.dpr, frameMs: this.frameMs, bootMs: this.bootMs, renderMs: this.renderMs, stepMs: this.stepMs, subMs: this.subMs, gpu: this.gpu, post: true }; }
   kick(sec: number) { this.aktiv = Math.max(this.aktiv, sec); this.wake(); }
   /** Stimmung sofort (Aufnahme/Screenshots) statt weich */
   snapMood() { this.mood = this.moodT; this.kick(1); }
 
   // ---------- Größe, Schleife ----------
+  /** Leiter der Qualitätsstufen für dieses Gerät (neu, wenn sich die Pixeldichte des Bildschirms ändert: anderer Monitor, Zoom) */
+  private neueLeiter(dev: number) {
+    const cfg = TIERS[this.tier]; const alt = this.quali?.stufe ?? 0; this.devDpr = dev;
+    this.quali = new Qualitaet(leiter({ geraetDpr: dev, dprMax: cfg.dpr, bloom: cfg.bloom, dof: cfg.dof > 0, fps: cfg.fps }));
+    if (alt) this.quali.setze(alt);
+    this.post.setEffekte(this.quali.aktuell.bloom, this.quali.aktuell.dof);
+  }
   resize() {
-    const r = this.host.getBoundingClientRect(); this.w = Math.max(1, Math.round(r.width)); this.h = Math.max(1, Math.round(r.height));
-    this.fitCache.clear(); this.mixCache.clear(); this.dpr = Math.min(window.devicePixelRatio || 1, TIERS[this.tier].dpr) * this.skala;
+    const r = this.host.getBoundingClientRect(); const w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
+    const dev = window.devicePixelRatio || 1; if (dev !== this.devDpr) this.neueLeiter(dev);
+    const dpr = this.quali.aktuell.dpr * this.skala;
+    // Nichts geändert (der ResizeObserver meldet sich auch ohne Änderung): Leinwand nicht anfassen. setSize leert sie, und bis zum nächsten
+    // gezeichneten Bild stünde sie schwarz da.
+    const groesse = `${w}x${h}@${dpr}`; if (groesse === this.groesse) return; this.groesse = groesse;
+    this.w = w; this.h = h; this.dpr = dpr;
+    this.fitCache.clear(); this.mixCache.clear();
     this.renderer.setPixelRatio(this.dpr); this.renderer.setSize(this.w, this.h, false);
-    this.post?.setSize(this.w, this.h, this.dpr);
+    this.post.setSize(this.w, this.h, this.dpr);
+    this.quali.unterbrich();
     this.cam.aspect = this.w / this.h;
     const portrait = MathUtils.clamp((1.15 - this.w / this.h) / .6, 0, 1);
     const zs = MathUtils.lerp(.9, 1.22, portrait);
     if (Math.abs(zs - this.zs) > .01) { this.zs = zs; this.agents.forEach((a, i) => { a.pos.copy(agentPos(i, zs)); }); if (this.agents.length) this.buildBeams(this.agents.map((a) => a.a)); }
     this.updateCam(0, true); this.kick(.5);
+    this.zeichneSofort();
+  }
+  /** Nach einer Größenänderung sofort neu zeichnen: Die Leinwand ist nach setSize leer (schwarz), und der Browser zeigt sie noch in diesem Bild.
+   *  Der ResizeObserver läuft nach der Bildschleife; ohne dies bliebe die Szene ein Bild lang schwarz, bei gedrosselter Schleife (Ruhe) länger. */
+  private zeichneSofort() {
+    if (!this.ready || this.lost) return;
+    this.step(0); this.post.render(0);
   }
   private free(f: number) { // freier Bildausschnitt (CSS-Pixel) zwischen Übersicht und Fokus
     const a = this.insetsO, b = this.insetsF; const m = (x: number, y: number) => x + (y - x) * f;
@@ -625,10 +666,11 @@ export class OrbitScene {
     this.zoom += (this.zoomT - this.zoom) * k;
     const sway = this.calm ? 0 : Math.sin(this.t * .13) * .05, swayP = this.calm ? 0 : Math.sin(this.t * .1 + 1) * .012;
     const portrait = MathUtils.clamp((1.15 - this.w / this.h) / .6, 0, 1);
-    const yaw0 = this.yaw + sway, pitch0 = MathUtils.lerp(.55, .92, portrait) + this.pitchU + swayP, D0 = this.fitOverview() * this.zoom, tgt0 = new Vector3(0, .05, 0);
-    let yaw = yaw0, pitch = pitch0, D = D0; const tgt = tgt0.clone(); let fov = 30;
-    if (this.fcs.agent >= 0 && e > 0) {
-      const fp = this.focusPose(this.fcs.agent); const s = e; const P = this.fPose;
+    const yaw0 = this.yaw + sway, pitch0 = MathUtils.lerp(.55, .92, portrait) + this.pitchU + swayP, D0 = this.fitOverview() * this.zoom, tgt0 = this.tgt0.set(0, .05, 0);
+    let yaw = yaw0, pitch = pitch0, D = D0; const tgt = this.tgtN.copy(tgt0); let fov = 30;
+    const fpJetzt = this.fcs.agent >= 0 ? this.focusPose(this.fcs.agent) : null; // einmal je Bild (vorher zweimal gerechnet)
+    if (fpJetzt && e > 0) {
+      const fp = fpJetzt; const s = e; const P = this.fPose;
       if (!P.init || snap) { P.yaw = fp.yaw; P.pitch = fp.pitch; P.D = fp.D; P.tgt.copy(fp.tgt); P.dx = fp.dx; P.dy = fp.dy; P.init = true; }
       else { const kk = 1 - Math.exp(-dt * 4.2); P.yaw += angDiff(P.yaw, fp.yaw) * kk; P.pitch += (fp.pitch - P.pitch) * kk; P.D += (fp.D - P.D) * kk; P.tgt.lerp(fp.tgt, kk); P.dx += (fp.dx - P.dx) * kk; P.dy += (fp.dy - P.dy) * kk; }
       yaw = yaw0 + angDiff(yaw0, P.yaw) * s; pitch = MathUtils.lerp(pitch0, P.pitch, s); D = MathUtils.lerp(D0, P.D, s) * (1 + .06 * Math.sin(Math.PI * Math.min(1, s)));
@@ -638,7 +680,7 @@ export class OrbitScene {
     this.pitchNow = pitch; this.cam.fov = fov;
     this.cam.position.set(tgt.x + D * Math.sin(yaw) * Math.cos(pitch), tgt.y + D * Math.sin(pitch) + .2 * (1 - e), tgt.z + D * Math.cos(yaw) * Math.cos(pitch));
     this.cam.up.set(0, 1, 0); this.cam.lookAt(tgt.x, tgt.y + .05 * (1 - e), tgt.z);
-    const roll = (this.calm ? 0 : .02) * Math.sin(Math.PI * e) * Math.sign(angDiff(yaw0, this.fcs.agent >= 0 ? this.focusPose(this.fcs.agent).yaw : 0) || 1); if (roll) this.cam.rotateZ(roll);
+    const roll = (this.calm ? 0 : .02) * Math.sin(Math.PI * e) * Math.sign(angDiff(yaw0, fpJetzt ? fpJetzt.yaw : 0) || 1); if (roll) this.cam.rotateZ(roll);
     this.camPose.pos.copy(this.cam.position); this.camPose.tgt.copy(tgt);
     // Bildausschnitt: Szene mittig im freien Rechteck
     const f = this.free(e); const sh = this.fcs.agent >= 0 ? this.smooth(e) : 0; const cx = f.l + f.w / 2 + this.fPose.dx * sh, cy = f.t + f.h / 2 + this.fPose.dy * sh;
@@ -650,10 +692,21 @@ export class OrbitScene {
   start() {
     if (this.manual) return;
     if (this.running) return; this.running = true;
-    const go = () => { if (!this.running || this.raf) return; this.last = performance.now(); this.raf = requestAnimationFrame(this.loop); };
+    const go = () => { if (!this.running || this.raf) return; this.last = performance.now(); this.gezeichnet = false; this.quali.unterbrich(); this.raf = requestAnimationFrame(this.loop); };
     if (this.compiled) { go(); return; }
     this.compiled = true;
-    this.renderer.compileAsync(this.scene, this.cam).catch(() => {}).then(go);
+    this.vorab().catch(() => {}).then(go);
+  }
+  /** Shader vorab übersetzen, ohne die Seite anzuhalten (compileAsync). Zwei Dinge fehlten vorher und hakten dann beim ersten Bild bzw. beim ersten Fokus:
+   *  1. Übersetzt wurde für die Leinwand; gezeichnet wird aber in das Render-Ziel der Nachbearbeitung (anderer Farbraum = anderes Programm).
+   *  2. Die Körper der Nachbarn werden im Fokus durchsichtig gedimmt; das ist je Material ein weiteres Programm.
+   *  Danach die Programme der Nachbearbeitung (beide Fassungen des Abschlusses, Bloom). */
+  private async vorab() {
+    const mitZiel = () => this.post.mitZiel(() => this.renderer.compileAsync(this.scene, this.cam));
+    await mitZiel();
+    for (const a of this.agents) a.form.variante(true);
+    try { await mitZiel(); } finally { for (const a of this.agents) a.form.variante(false); }
+    if (!this.lost) this.post.vorab();
   }
   /** Aufnahme-Modus (nur Prototyp, ?debug=1): Die Schleife steht, advance(ms) rechnet feste Zeitschritte und zeichnet sofort. */
   private manual = false;
@@ -661,7 +714,7 @@ export class OrbitScene {
   isManual() { return this.manual; }
   advance(ms: number) {
     const dt = ms / 1000; this.t += dt; this.aktiv = Math.max(0, this.aktiv - dt); this.frameMs = ms;
-    this.step(dt); if (this.post) this.post.render(dt); else this.renderer.render(this.scene, this.cam);
+    this.step(dt); this.post.render(dt);
     if (!this.ready) { this.ready = true; this.o.onReady(); }
   }
   stop() { this.running = false; if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
@@ -670,46 +723,39 @@ export class OrbitScene {
     const now = performance.now();
     this.raf = 0; if (!this.running || this.lost) return;
     this.raf = requestAnimationFrame(this.loop);
-    const cfg = TIERS[this.tier];
-    const target = this.aktiv > 0 ? cfg.fps : cfg.ruhe;
+    // Messwert der Qualitätsregelung: Zeit vom gezeichneten Bild bis zum nächsten Bildtakt des Browsers. Gilt auch in Ruhe (dann wird nur jedes
+    // zweite Bild gezeichnet) und zählt nach einer Pause nichts mit, was nie gezeichnet werden sollte.
+    if (this.gezeichnet) { this.gezeichnet = false; if (this.o.adaptiv && !document.hidden) this.taktProbe(now - this.lastDraw, now); }
+    const cfg = TIERS[this.tier]; const st = this.quali.aktuell;
+    const target = this.aktiv > 0 ? st.fps : Math.min(cfg.ruhe, st.fps);
     if (now - this.lastDraw < 1000 / target - 2) return;
     const dt = MathUtils.clamp((now - this.last) / 1000, 0.001, .1); this.last = now; this.lastDraw = now;
     this.frameMs = damp(this.frameMs, dt * 1000, 3, dt);
     this.t += dt; this.aktiv = Math.max(0, this.aktiv - dt);
     const s0 = performance.now(); this.step(dt); this.stepMs = damp(this.stepMs, performance.now() - s0, 4, dt);
     const r0 = performance.now();
-    if (this.post) this.post.render(dt); else this.renderer.render(this.scene, this.cam);
+    this.post.render(dt);
+    this.gezeichnet = true;
     this.subMs = damp(this.subMs, performance.now() - r0, 4, dt);
     if (this.o.debug) { this.renderer.getContext().finish(); this.renderMs = damp(this.renderMs, performance.now() - r0, 4, dt); }
     if (!this.ready) { this.ready = true; this.bootMs = performance.now() - this.born; this.o.onReady(); }
     this.frames.push(now); while (this.frames.length && now - this.frames[0] > 1000) this.frames.shift();
-    this.fpsAvg = this.frames.length;
-    if (this.o.adaptiv) this.adapt(now, target);
   };
 
-  private adapt(now: number, target: number) {
-    if (this.adaptAt === 0) { this.adaptAt = now + 2500; return; }
-    if (now < this.adaptAt) return;
-    this.adaptAt = now + 2000;
-    if (document.hidden) return;
-    if (this.fpsAvg < target * .72) {
-      this.slowCount++;
-      if (this.slowCount >= 2) {
-        this.slowCount = 0;
-        if (this.tier === 'hoch') this.setTier('mittel', `Bildrate ${this.fpsAvg} < ${Math.round(target * .72)}`);
-        else if (this.tier === 'mittel') this.setTier('niedrig', `Bildrate ${this.fpsAvg} < ${Math.round(target * .72)}`);
-        else if (this.fpsAvg < 16) this.o.onFallback(`zu langsam (${this.fpsAvg} Bilder/s)`);
-      }
-    } else this.slowCount = 0;
-  }
-  /** Stufenwechsel im Betrieb: weniger Auflösung, kleinere Bloom-Stufe; Neuaufbau nur dort, wo nötig */
-  setTier(t: Tier, grund: string) {
-    if (t === this.tier) return; this.tier = t; this.o.onTier(t, grund);
-    const cfg = TIERS[t];
-    if (!cfg.post && this.post) { this.post.dispose(); this.post = null; this.renderer.toneMapping = ACESFilmicToneMapping; }
-    this.resize(); this.applyMood(this.mood);
-    const keep = [...this.sats.values()].sort((a, b) => a.o.alter - b.o.alter).slice(0, cfg.maxObj).map((s) => s.o.id);
-    for (const [id, s] of this.sats) if (!keep.includes(id)) s.weg = true;
+  // ---------- Qualitätsregelung (Regeln: qualitaet.ts) ----------
+  /** Eine Messung an die Regelung geben. Öffentlich, damit die Prüfung im Browser Messwerte einspeisen kann (Software-Grafik hält keinen Takt). */
+  taktProbe(ms: number, jetzt: number) { this.wendeAn(this.quali.probe(ms, jetzt)); }
+  /** Stufe von Hand setzen (Prüfung: künstliche Absenkung); die Regelung läuft danach weiter und darf sich erholen. */
+  setzeStufe(stufe: number, grund = 'von Hand') { this.quali.setze(stufe); this.wendeAn({ art: 'stufe', stufe: this.quali.stufe, grund }); }
+  qualitaet() { return { stufe: this.quali.stufe, stufen: this.quali.leiter.length, ...this.quali.aktuell, deckel: this.quali.deckel, wartezeit: this.quali.wartezeit, bloomAn: this.post.bloomAn, dofAn: this.post.dofAn, geraetDpr: this.devDpr }; }
+  private wendeAn(ev: Ereignis) {
+    if (!ev) return;
+    if (ev.art === 'zuLangsam') { this.o.onFallback(ev.grund); return; }
+    const st = this.quali.aktuell;
+    this.post.setEffekte(st.bloom, st.dof);
+    this.resize();        // neue Pixeldichte: Größe setzen und sofort neu zeichnen; ohne Änderung der Dichte geschieht dort nichts
+    this.kick(.3);
+    this.o.onStufe?.(this.quali.stufe, st, ev.grund);
   }
 
   // ---------- Einzelbild ----------
@@ -739,15 +785,16 @@ export class OrbitScene {
     const scl = this.h * this.dpr * .5 * this.cam.projectionMatrix.elements[5];
     const focusD = this.cam.position.distanceTo(this.camPose.tgt);
     for (const sl of [this.stars, this.stars2]) { const u = sl.mat.uniforms; u.uTime.value = this.skyT; u.uScale.value = scl * (sl === this.stars2 ? L(SD.funkel.groesse, SH.funkel.groesse, this.mood) : 1); u.uFocus.value = focusD; u.uRange.value = Math.max(6, focusD * .55); u.uAper.value = 0; u.uCalm.value = this.calm ? 1 : 0; }
-    if (this.post) {
+    {
       const fin = this.post.fin.uniforms; fin.uTime.value = t;
-      fin.uBlur.value = (1.2 + e * 1.2 + Math.min(1, this.flightSpeed * .5) * 3.0) * (this.tier === 'hoch' ? 1.2 : 1);
+      // Ohne Tiefenunschärfe (Qualitätsstufe) entfällt auch die Randunschärfe: beide sammeln je Pixel mehrere Abfragen
+      fin.uBlur.value = this.post.dofAn ? (1.2 + e * 1.2 + Math.min(1, this.flightSpeed * .5) * 3.0) * (this.tier === 'hoch' ? 1.2 : 1) : 0;
       fin.uDofK.value = (.6 + e * 2.6 + Math.min(1, this.flightSpeed * .5) * 2.0) * this.dpr; fin.uFocusD.value = focusD;
-      const fp = { x: .5, y: .5 }; if (fa) { const tmp = this.v.copy(this.camPose.tgt).project(this.cam); fp.x = tmp.x * .5 + .5; fp.y = tmp.y * .5 + .5; }
-      this.focusPt.x = damp(this.focusPt.x, fp.x, 5, dt); this.focusPt.y = damp(this.focusPt.y, fp.y, 5, dt); (fin.uFocus.value as { set: (x: number, y: number) => void }).set(this.focusPt.x, this.focusPt.y);
+      let fx = .5, fy = .5; if (fa) { const tmp = this.v.copy(this.camPose.tgt).project(this.cam); fx = tmp.x * .5 + .5; fy = tmp.y * .5 + .5; }
+      this.focusPt.x = damp(this.focusPt.x, fx, 5, dt); this.focusPt.y = damp(this.focusPt.y, fy, 5, dt); (fin.uFocus.value as { set: (x: number, y: number) => void }).set(this.focusPt.x, this.focusPt.y);
     }
     // Kern
-    const c = this.core; const lageC = new Color(this.lage.ueber ? this.tok.fehler : this.lage.wartet ? this.tok.wartet : this.tok.ink); if (this.lage.ueber) lageC.lerp(new Color(1, .36, .1), .3);
+    const c = this.core; const lageC = this.cA.set(this.lage.ueber ? this.tok.fehler : this.lage.wartet ? this.tok.wartet : this.tok.ink); if (this.lage.ueber) lageC.lerp(GLUTROT, .3);
     c.c.lerp(lageC, 1 - Math.exp(-dt * 2.5));
     const breath = this.calm ? .5 : .5 + .5 * Math.sin(t * 1.4);
     (c.rimMat.uniforms.uC.value as Color).copy(c.c).multiplyScalar(dark ? 1.0 : .62); c.rimMat.uniforms.uK.value = (dark ? .36 : .5) * (.85 + .15 * breath) * (1 - .35 * e);
@@ -755,12 +802,13 @@ export class OrbitScene {
       const hD = SD.kern.hof, hH = SH.kern.hof; const hm = c.halo.material as SpriteMaterial;
       hm.color.copy(c.c).lerp(this.hofC.setRGB(L(hD.c[0], hH.c[0], m), L(hD.c[1], hH.c[1], m), L(hD.c[2], hH.c[2], m)), L(hD.anteil, hH.anteil, m));
       hm.opacity = (L(hD.k, hH.k, m) + breath * L(hD.atem, hH.atem, m)) * (1 - .5 * e); c.halo.scale.setScalar(L(hD.groesse, hH.groesse, m)); }
-    c.ringsMat.color.copy(c.c).lerp(new Color(1, 1, 1), .35);
+    c.ringsMat.color.copy(c.c).lerp(WEISS, .35);
     c.gyro[0].rotation.y = t * .16; c.gyro[0].rotation.z = .2 + Math.sin(t * .2) * .1;
     c.group.rotation.y = t * .04;
     const cu = this.ground.uniforms; cu.uFade.value = RING * 2.7;
     // Agenten
-    const lab: LabelPos[] = []; const tmp = { x: 0, y: 0, z: 0 };
+    const lab = this.lab; let nLab = 0; const tmp = { x: 0, y: 0, z: 0 };
+    const merke = (id: string, r: number) => { const q = lab[nLab] ?? (lab[nLab] = { id, x: 0, y: 0, z: 0, r: 0 }); q.id = id; q.x = tmp.x; q.y = tmp.y; q.z = tmp.z; q.r = r; nLab++; };
     const sel = this.selId ? this.sats.get(this.selId) : null; const selAgent = sel ? sel.agentIdx : -1;
     for (const ao of this.agents) {
       ao.cur.lerp(ao.c, 1 - Math.exp(-dt * 4));
@@ -794,27 +842,27 @@ export class OrbitScene {
       ao.beat = this.calm ? .3 : damp(ao.beat, beatT, 24, dt);
       ao.form.tick(this.calm ? 0 : t, dt, { z, arb: ao.arb, dm, slow: ao.slow, hl: ao.hl, beat: ao.beat }, ao.idx);
       if (ao.pingT >= 0) { ao.pingT += dt; const p = ao.pingT / 1.3; const pm = ao.ping.material as SpriteMaterial; if (p >= 1) { ao.pingT = -1; pm.opacity = 0; ao.ping.visible = false; } else { ao.ping.visible = true; ao.ping.scale.setScalar(1.4 + p * 2.6); pm.opacity = (1 - p) * .7; } }
-      this.proj(ao.g.position, tmp); lab.push({ id: ao.a.id, x: tmp.x, y: tmp.y, z: tmp.z, r: this.pxR(ao.g.position, AGENT_R) });
+      this.proj(ao.g.position, tmp); merke(ao.a.id, this.pxR(ao.g.position, AGENT_R));
       const gi = ao.idx; (cu.uAg.value as Vector3[])[gi].set(ao.pos.x, -ao.pos.z, L(ao.k * .5 + ao.hl * .5, .85 + ao.hl * .15, m) * dm); (cu.uAc.value as Color[])[gi].copy(ao.idc);
     }
-    this.proj(new Vector3(0, 0, 0), tmp); lab.push({ id: 'core', x: tmp.x, y: tmp.y, z: tmp.z, r: this.pxR(new Vector3(0, 0, 0), CORE_R) });
+    this.proj(NULLPUNKT, tmp); merke('core', this.pxR(NULLPUNKT, CORE_R)); lab.length = nLab;
     // Strahlen (Frage wartet): dünne Bogenlinie mit einem ruhig wandernden Punkt
     for (const b of this.beams) {
       b.mat.uniforms.uTime.value = t; const ao = this.agents[b.agent];
       (b.mat.uniforms.uC.value as Color).set(ao.a.ueber ? this.tok.fehler : this.tok.wartet);
       b.mat.uniforms.uA.value = (dark ? .6 : .6) * (hlOn ? (this.hl!.has('agent:' + ao.a.id) ? 1.6 : .45) : 1) * (1 - e * .6);
-      b.sparks.forEach((s, i) => { const u = (t * .22 + i / 3) % 1; const p = b.curve.getPoint(u); s.position.copy(p); (s.material as SpriteMaterial).opacity = Math.sin(u * Math.PI) * .75 * (1 - e * .6) * (dark ? 1 : .8); (s.material as SpriteMaterial).color.set(ao.a.ueber ? this.tok.fehler : this.tok.wartet); s.scale.setScalar(.2 + Math.sin(u * Math.PI) * .1); });
+      b.sparks.forEach((s, i) => { const u = (t * .22 + i / 3) % 1; s.position.copy(b.curve.getPoint(u, this.vA)); (s.material as SpriteMaterial).opacity = Math.sin(u * Math.PI) * .75 * (1 - e * .6) * (dark ? 1 : .8); (s.material as SpriteMaterial).color.set(ao.a.ueber ? this.tok.fehler : this.tok.wartet); s.scale.setScalar(.2 + Math.sin(u * Math.PI) * .1); });
     }
     // Fächer: Basis der Zielpose (Kamera schaut dorthin, auch während der Fahrt stabil)
     let fanRight = this.rgt, fanUp = this.upv;
     if (fa) {
-      const fp = this.fPose.init ? this.fPose : this.focusPose(fa.idx); const cp = new Vector3(fp.tgt.x + fp.D * Math.sin(fp.yaw) * Math.cos(fp.pitch), fp.tgt.y + fp.D * Math.sin(fp.pitch), fp.tgt.z + fp.D * Math.cos(fp.yaw) * Math.cos(fp.pitch));
-      this.fwd.copy(fp.tgt).sub(cp).normalize(); this.rgt.crossVectors(this.fwd, new Vector3(0, 1, 0)).normalize(); this.upv.crossVectors(this.rgt, this.fwd).normalize(); fanRight = this.rgt; fanUp = this.upv;
+      const fp = this.fPose.init ? this.fPose : this.focusPose(fa.idx); const cp = this.vA.set(fp.tgt.x + fp.D * Math.sin(fp.yaw) * Math.cos(fp.pitch), fp.tgt.y + fp.D * Math.sin(fp.pitch), fp.tgt.z + fp.D * Math.cos(fp.yaw) * Math.cos(fp.pitch));
+      this.fwd.copy(fp.tgt).sub(cp).normalize(); this.rgt.crossVectors(this.fwd, OBEN).normalize(); this.upv.crossVectors(this.rgt, this.fwd).normalize(); fanRight = this.rgt; fanUp = this.upv;
     }
     const fanN = Math.max(1, this.fanIds.length);
     // Satelliten als Punkte
     const tr = tmp; let nPts = 0; let nLn = 0;
-    const dotCol = new Color();
+    const dotCol = this.cA;
     for (const s of this.sats.values()) {
       const ao = this.agents[s.agentIdx] ?? this.agents[0]; if (!ao) continue;
       const fi = this.fanIds.indexOf(s.o.id); s.fanIdx = fi;
@@ -850,7 +898,7 @@ export class OrbitScene {
       const br = helligkeit(s.o.alter);
       const op = Math.min(1, s.vis * (.55 + .45 * br) * (.3 + .7 * s.dim) * (1 + .4 * s.hover));  // Hover: heller, nicht größer
       // Farbe: Akzentfarbe des Agenten (dunkel aufgehellt, hell tief)
-      dotCol.copy(ao.idc); if (dark) dotCol.lerp(new Color(1, 1, 1), .3).multiplyScalar(1.5); else dotCol.multiplyScalar(.85);
+      dotCol.copy(ao.idc); if (dark) dotCol.lerp(WEISS, .3).multiplyScalar(1.5); else dotCol.multiplyScalar(.85);
       const base = (this.w < 600 ? 3.0 : 3.4) * L(SD.punkte.groesse, SH.punkte.groesse, m); // Radius in CSS-Pixeln: nur wenige Pixel (hell ×1,3: kein Hof, dafür größer)
       const size = base * (1 + s.fan * .55) * (1 + s.sel * .9 + pulsE * .5) * (s.o.n > 1 ? 1.15 : 1) * (.25 + .75 * ez);
       const hi = nPts++;
@@ -859,7 +907,7 @@ export class OrbitScene {
       // Verbindung im Fokus: dünne Linie vom Rand des Agenten zum Punkt
       const lk = s.fan * s.vis * (.5 + .5 * s.dim) * (1 + s.sel * .8 + s.hover * .5);
       if (lk > .01) {
-        const dir = new Vector3(px, py, pz).sub(ao.g.position); const len = dir.length() || 1; const from = ao.g.position.clone().addScaledVector(dir, (AGENT_R * 1.25) / len);
+        const dir = this.vA.set(px, py, pz).sub(ao.g.position); const len = dir.length() || 1; const from = this.vB.copy(ao.g.position).addScaledVector(dir, (AGENT_R * 1.25) / len);
         const li = nLn++; this.lineA.pos.setXYZ(li * 2, from.x, from.y, from.z); this.lineA.pos.setXYZ(li * 2 + 1, px, py, pz);
         this.lineA.col.setXYZ(li * 2, dotCol.r, dotCol.g, dotCol.b); this.lineA.col.setXYZ(li * 2 + 1, dotCol.r, dotCol.g, dotCol.b);
         this.lineA.alpha.setX(li * 2, .02 * lk); this.lineA.alpha.setX(li * 2 + 1, (dark ? .30 : .42) * lk);
@@ -879,7 +927,7 @@ export class OrbitScene {
     this.stop(); this.ro.disconnect();
     this.scene.traverse((o: Object3D) => { const m = o as Mesh; if (m.geometry) m.geometry.dispose(); const mat = m.material as Material | Material[] | undefined; if (mat) (Array.isArray(mat) ? mat : [mat]).forEach((x) => x.dispose()); });
     for (const a of this.agents) a.form.dispose();
-    this.tile?.dispose(); this.glow.dispose(); this.ringT.dispose(); this.env.d?.dispose(); this.env.h?.dispose(); this.post?.dispose();
+    this.tile?.dispose(); this.glow.dispose(); this.ringT.dispose(); this.env.d?.dispose(); this.env.h?.dispose(); this.post.dispose();
     this.renderer.dispose(); this.renderer.forceContextLoss();
   }
 }
