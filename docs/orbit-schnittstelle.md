@@ -101,11 +101,11 @@ Die Bühne hält diesen Zustand nicht selbst. Sie zeigt ihn an und meldet Wünsc
 3. **Kein eigener Netzzugriff:** Die Bühne ruft keine Adressen auf. Texturen und Schriften kommen aus dem Bündel (CSP: `default-src 'none'`, `img-src 'self' data:`, `connect-src 'self'`, keine Inline-Stile im HTML; Stile per CSSOM sind erlaubt).
 4. **Ruhefassung:** Bei `prefers-reduced-motion` keine Bewegung. Die eingebaute Bühne lädt 3D dann gar nicht und zeigt die 2D-Fassung ohne Animation (Abschnitt 5.3). Der Platzhalter bewegt sich nie und bleibt der Rückfall bei einem Fehler der Bühne.
 5. **Zugänglichkeit:** Agenten, Kern und Objekte sind echte `<button>`. Die Liste „Im Orbit“ bleibt immer im DOM und zeigt dieselben Objekte.
-6. **Mit D1g entschieden (dunkle Fassung freigegeben):** Standard ist die Automatik (2D sofort, 3D nur, wenn das Gerät es trägt), im Fächer stehen höchstens zwölf Objekte, in der Übersicht höchstens vier neue je Agent. **Noch offen:** die helle Fassung (Abschnitt 5.5). Nichts davon ändert die Schnittstelle.
+6. **Mit D1g entschieden (dunkle Fassung freigegeben):** Standard ist die Automatik (2D sofort, 3D nur, wenn das Gerät es trägt), im Fächer stehen höchstens zwölf Objekte, in der Übersicht höchstens vier neue je Agent. **Mit D1i entschieden (beide Fassungen freigegeben):** die helle Fassung „Tageslicht“, mehr Farbe an den Körpern auch in Dunkel, Liquid Glass für alle Menüs (Abschnitte 5.4 bis 5.6). Nichts davon ändert die Schnittstelle.
 
-## 5. Eingebaute Bühne (D1g)
+## 5. Eingebaute Bühne (D1g, Feinschliff D1i)
 
-Eingehängt ist `OrbitStage` (`web/src/orbit/OrbitStage.tsx`). Vorlage: `design-v7/` (SPEC Abschnitt 10, Prototyp als Referenz). An Slot und Props hat sich nichts geändert.
+Eingehängt ist `OrbitStage` (`web/src/orbit/OrbitStage.tsx`). Vorlage: `design-v7/` (D1g, SPEC Abschnitt 10) und `design-v9/` (D1i: Nachtrag mit Übergabe-Diff gegen D1g; der Prüfzugang aus `Orbit3D.tsx` des Entwurfs ist nicht übernommen). An Slot und Props hat sich nichts geändert.
 
 | Datei | Inhalt |
 |---|---|
@@ -116,7 +116,8 @@ Eingehängt ist `OrbitStage` (`web/src/orbit/OrbitStage.tsx`). Vorlage: `design-
 | `web/src/data/orbit.ts` | Abbildung Index → Orbit: Szene-Objekte, „neu seit dem letzten Besuch“, Übersicht, Fächer, Aufleuchten, „Im Orbit zeigen“ |
 | `web/src/data/identitaet.ts`, `web/src/config/identitaeten.json` | Identität je Agent (Form, Glyphe, Bewegung, Farbe) aus der Konfiguration |
 | `web/src/components/FokusKarte.tsx`, `AgentSheet.tsx`, `AgentGlyph.tsx` | Fokus-Ebene (Liste bzw. Blatt), Blatt des Agenten, Marke |
-| `web/src/styles/v5.css` bis `v7.css`, `stimmung-hell.css`, `orbit-einbau.css` | Stile aus D1e bis D1g, Token-Schicht der hellen Fassung, Ergänzungen beim Einbau |
+| `web/src/styles/v5.css` bis `v7.css`, `glas.css`, `stimmung-hell.css`, `orbit-einbau.css` | Stile aus D1e bis D1g, Liquid Glass und 2D-Scheiben aus D1i (nur Tokens), Token-Schicht der hellen Fassung, Ergänzungen beim Einbau |
+| `web/src/assets/himmel-dunkel.webp`, `himmel-hell.webp`, `himmel-hell-hoch.webp` | Standbilder des Himmels für die 2D-Fassung (dunkel unverändert aus D1g; hell quer und, nur im Hochformat geladen, hoch) |
 
 ### 5.1 Was die Bühne außer den Props liest
 
@@ -138,14 +139,35 @@ Antippen eines Agenten: in 3D Kamerafahrt mit Fokus-Ebene (Desktop: Liste rechts
 
 ### 5.4 Farbidentität je Mandant
 
-Form, Glyphe und Bewegung kommen aus dem Standard-Satz `web/src/config/identitaeten.json` (Schlüssel = Agenten-Kennung, unbekannte Agenten der Reihe nach aus `reserve`). Die Farben kann jeder Mandant in seiner Konfiguration setzen: `agenten[].farbe: ["#rrggbb", "#rrggbb"]` (dunkel, hell). Der Server prüft die Angabe und liefert sie mit dem Agenten aus (`agent.farbe`); fehlt sie oder ist sie ungültig, gilt der Standard-Satz.
+Form, Glyphe und Bewegung kommen aus dem Standard-Satz `web/src/config/identitaeten.json` (Schlüssel = Agenten-Kennung, unbekannte Agenten der Reihe nach aus `reserve`). Jede Identität trägt drei Farben, `farbe: [dunkel, hell, Körper]`:
 
-### 5.5 Helle Fassung: nur vorbereitet
+| Index | Wofür | Regel |
+|---|---|---|
+| 0 „dunkel“ | Akzent der dunklen Fassung: Marke, kleine leuchtende Einlagen der 3D-Körper, Lichtkante der 2D-Scheibe | heller Ton |
+| 1 „hell“ | Glyphe und Text auf hellem Glas | dunkler Ton, mindestens 4,5 : 1 auf Glas |
+| 2 „Körper“ | Fläche, nie Text: farbiges Glas der 3D-Körper in Hell; in Dunkel Tönung, Innenleuchten und Lichtkante des Nachtglases; die 2D-Scheiben und die Rollen-Marke in Hell | satter Ton; fehlt er, gilt Index 1 |
 
-Dunkel ist freigegeben. Hell ist eingebaut, aber als Platzhalter mit den Werten aus D1g, und zwar nur über eine Token-Schicht: `web/src/styles/stimmung-hell.css` (DOM), `web/src/orbit/orbit3d/stimmung.ts`, Abschnitt `HELL` (Szene), dazu die hellen Agentenfarben in `identitaeten.json`. Für die neue helle Fassung werden diese Werte getauscht; Bausteine und Regeln bleiben. Nicht in der Token-Schicht: Formwerte in den Shadern (Lage des Kontaktschattens, Breite der Punktkontur) und das Standbild `web/src/assets/himmel-hell.webp`.
+Die Farben kann jeder Mandant in seiner Konfiguration setzen: `agenten[].farbe: ["#rrggbb", "#rrggbb"]` oder mit Körperton `["#rrggbb", "#rrggbb", "#rrggbb"]`. Der Server prüft die Angabe (zwei oder drei Farben als `#rrggbb`, sonst entfällt sie ganz) und liefert sie mit dem Agenten aus (`agent.farbe`); fehlt sie oder ist sie ungültig, gilt der Standard-Satz. Zwei Farben eines Mandanten ersetzen dunkel und hell, der Körper folgt dann seinem hellen Ton. Ins DOM gelangen die drei Farben als `--id-d`, `--id-h`, `--id-k` am Element (CSSOM, keine Inline-Stile); im CSS und in den Shadern steht keine Agentenfarbe.
 
-### 5.6 Prüfen
+### 5.5 Beide Fassungen über eine Token-Schicht
 
-- Tests: `tests/orbit.test.mjs` (Abbildung, Rückfall, nichts Gesperrtes im Orbit, Identität, Token-Schicht, Chunk-Größe).
-- Belege: `tests/orbit-belege.mjs` (Screenshots, Pausieren und Lighthouse mit Testdaten; nur 127.0.0.1, endet von selbst). Ergebnisse und Einordnung: `docs/belege/orbit/README.md`.
+Dunkel (D1g mit getöntem Nachtglas aus D1i) und Hell (D1h „Tageslicht“ mit D1i) sind freigegeben. Was sich zwischen den Fassungen unterscheidet, steht an genau zwei Stellen:
+
+- Szene: `web/src/orbit/orbit3d/stimmung.ts` mit den Blöcken `DUNKEL` und `HELL` (gleiche Felder). Szene, Himmel und Körper lesen nur diese Werte und blenden stetig über. Felder ohne Wirkung in einer Fassung stehen dort auf 0 (Dunkel: Verlauf, Lichtbänder, Hochformat, Innenlicht des Kerns; Hell: Innenleuchten und farbige Kante der Körper).
+- DOM: `web/src/styles/stimmung-hell.css`. Teil 1 ist ein Block mit Tokens (gespiegelt für „Wie das Gerät“ vor dem ersten Skript), Teil 2 sind wenige Bausteine, deren helle Werte mit der Farbe des einzelnen Agenten rechnen (2D-Scheibe, Rollen-Marke, Kern in 2D) und sich deshalb nicht als Token am `:root` ausdrücken lassen. Alle anderen Stildateien des Orbits kennen keine Hell-Bedingung (Test).
+
+Nicht in der Token-Schicht: Formwerte in den Shadern (Lage des Kontaktschattens, Breite der Punktkontur, Lage der Lichtbänder) und die Standbilder des Himmels. Im Hochformat (Seitenverhältnis unter 4 : 5) zeigt die helle 2D-Fassung ein eigenes Standbild ohne Pfirsich; die 3D-Szene senkt dort den Pfirsichschleier nach dem Seitenverhältnis.
+
+### 5.6 Liquid Glass (D1i)
+
+`web/src/styles/glas.css` macht Leisten, Suchfelder, Kapseln, Ebenen, Blätter, Ablage und Befehlspalette in beiden Fassungen zu leichtem Flüssigglas: Durchsicht mit Unschärfe, zarte Lichtfläche, Lichtsichel am Rand, weiche Tiefe. Die Datei liest nur Tokens (`--lg-…`); dunkle Werte stehen in ihrem `:root`-Block, helle in `stimmung-hell.css`. Das Glas bringt keine Bewegung, keine Bilder und keinen SVG-Filter mit.
+
+- **Lesbarkeit zuerst:** textlastige Ebenen sind dichter (`--lg-fill-hi`), Ebenen über anderem Glas am dichtesten (`--lg-fill-top`, .88); keine Füllung unter .44.
+- **Unschärfe-Budget:** Am Handy (unter 900 px oder grober Zeiger) tragen nur große Flächen `backdrop-filter`, höchstens vier gleichzeitig; kleine Kapseln über der 3D-Szene bekommen dort dichtere Füllung ohne Unschärfe. Am Desktop höchstens 13. Neue Flächen mit Unschärfe erst nach Messung (`tests/orbit-belege.mjs --d1i`).
+- **Fallbacks:** Ohne `backdrop-filter`, bei `prefers-reduced-transparency`, `prefers-contrast: more` und `prefers-reduced-data` wird jede Glasfläche sattes, getöntes Glas (`--lg-solid`); Kanten, Lichtsichel und Tiefe bleiben. Wer eine Fläche mit Durchsicht ergänzt, trägt sie in beide Fallback-Listen ein (Test).
+
+### 5.7 Prüfen
+
+- Tests: `tests/orbit.test.mjs` (Abbildung, Rückfall, nichts Gesperrtes im Orbit, Identität und Farbkonfiguration, Token-Schicht, Glas-Tokens, Unschärfe-Budget, Glas-Fallbacks, Chunk-Größe).
+- Belege: `tests/orbit-belege.mjs` (Screenshots, Pausieren und Lighthouse mit Testdaten; nur 127.0.0.1, endet von selbst). Ergebnisse und Einordnung: `docs/belege/orbit/README.md` (D1g) und `docs/belege/orbit-d1i/README.md` (D1i: beide Fassungen, Abnahmeliste, Kontrast, Unschärfe, Fallbacks, Lighthouse mit Last je Lauf).
 - Prüfschalter der Szene (feste Stufe, Automatik aus, Zugang für die Aufnahme) gibt es nur im Belege-Build (`ORBIT_PRUEF=1 npm run build` → `.tmp/dist-pruef`) und im Entwicklungsserver, nie im ausgelieferten Paket.
