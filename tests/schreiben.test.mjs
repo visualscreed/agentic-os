@@ -25,6 +25,7 @@ const zeilen = [];
 // Sammel-Protokoll: JSON.stringify(log) zeigt alle Einträge (für die Prüfung „nie Argumente im Protokoll“).
 const log = { zeilen, info: (e, f) => zeilen.push({ e, ...f }), warn: (e, f) => zeilen.push({ e, ...f }), fehler: (e, f) => zeilen.push({ e, ...f }) };
 const TAILNET = 'https://cockpit.tailnet.example';
+const OHNE_BOTE = { wecke() {}, erneut: () => false };
 
 const grund = (h) => ({ mandant: 'test', home: h, register: '~/hq/cockpit/projekte.json', inbox: '~/hq/inbox', port: 7999 });
 let cf, ts;
@@ -49,7 +50,8 @@ before(async () => {
   const schreibRouten = async (req, res, pfad, ctx, hilfen) => { hilfen.sendeJson(req, res, 200, { ok: true, pfad }); return true; };
   a = await starteApp(testConfig(heim, null, { schreiben: { aktiv: true, claude: process.execPath }, zustand: zustandVon('a') }), { schreibRouten });
   b = await starteApp(testConfig(heim, null, { tailnet_url: TAILNET, zustand: zustandVon('b') }));
-  c = await starteApp(testConfig(heim, null, { schreiben: { aktiv: true, claude: process.execPath }, zustand: zustandVon('c') }));
+  // Ohne echten Boten (der Bote hat eigene Tests in bote.test.mjs): die Zustellung bleibt hier „gespeichert“.
+  c = await starteApp(testConfig(heim, null, { schreiben: { aktiv: true, claude: process.execPath }, zustand: zustandVon('c') }), { bote: OHNE_BOTE });
   cookie = (await a.richteEin()).cookie;
   cookieB = (await b.richteEin()).cookie;
   ({ cookie: cookieC, geraet: geraetC } = await c.richteEin());
@@ -175,6 +177,45 @@ test('Kindprozess-Tor: Ausgabe ab max_ausgabe abgeschnitten; Protokoll nur Basis
   for (const w of ['geheim-argument', 'GEHEIM_VAR', 'wert', 'xxxx', 'yyyy', heim]) assert.ok(!t.includes(w), w);
 });
 
+test('Kindprozess-Tor: Zeitlimit beendet die ganze Prozessgruppe (auch Enkel)', async () => {
+  const k = erstelleKind({ log });
+  // Das Kind startet einen Enkel (gleiche Gruppe, Ausgabe nicht an die Ströme gebunden), meldet dessen PID und wartet.
+  const MIT_ENKEL = "const e=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});console.log(e.pid);setInterval(()=>{},1000)";
+  const r = await k.fuehreAus(process.execPath, ['-e', MIT_ENKEL], { cwd: heim, env: {}, zeitlimit_ms: 400 });
+  assert.equal(r.abgebrochen, true);
+  const enkel = Number(r.aus.trim());
+  assert.ok(Number.isInteger(enkel) && enkel > 0, r.aus);
+  const lebt = () => { try { process.kill(enkel, 0); return !/^Z/.test(fs.readFileSync(`/proc/${enkel}/stat`, 'utf8').split(') ')[1] || ''); } catch { return false; } };
+  const bis = Date.now() + 4000;
+  while (lebt() && Date.now() < bis) await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(lebt(), false, 'Enkel läuft nach dem Zeitlimit nicht mehr');
+});
+
+test('Kindprozess-Tor: zeitlimit_ms Pflicht, max_ausgabe sonst 1 MB, falsche eingabe → Fehler vor dem Start; wartend()', async () => {
+  const k = erstelleKind({ log });
+  const marke = path.join(heim, 'gestartet');
+  const SKRIPT = `require('node:fs').writeFileSync(${JSON.stringify(marke)}, 'x')`;
+  for (const zeitlimit_ms of [undefined, 0, -5, NaN, Infinity, '1000', null]) {
+    assert.throws(() => k.fuehreAus(process.execPath, ['-e', SKRIPT], { cwd: heim, env: {}, zeitlimit_ms }), /zeitlimit_ms/, String(zeitlimit_ms));
+    assert.throws(() => k.fuehreAus(process.execPath, ['-e', SKRIPT], { cwd: heim, env: {}, zeitlimit_ms, schwer: true }), /zeitlimit_ms/, String(zeitlimit_ms));
+  }
+  for (const eingabe of [42, { a: 1 }, ['x'], true]) assert.throws(() => k.fuehreAus(process.execPath, ['-e', SKRIPT], { cwd: heim, env: {}, zeitlimit_ms: 1000, eingabe }), /eingabe/);
+  await new Promise((ok) => setTimeout(ok, 300));
+  assert.ok(!fs.existsSync(marke), 'kein Kind gestartet');
+  for (const max_ausgabe of [0, -1, NaN, 'x', Infinity]) {
+    const r = await k.fuehreAus(process.execPath, ['-e', 'process.stdout.write("x".repeat(3000))'], { cwd: heim, env: {}, zeitlimit_ms: 5000, max_ausgabe });
+    assert.equal(r.aus.length, 3000, String(max_ausgabe));
+  }
+  // wartend(): schwere Läufe, die noch nicht begonnen haben
+  assert.equal(k.wartend(), 0);
+  const laeufe = [1, 2, 3].map(() => k.fuehreAus(process.execPath, ['-e', 'setTimeout(()=>{},150)'], { cwd: heim, env: {}, zeitlimit_ms: 5000, schwer: true }));
+  assert.equal(k.wartend(), 3, 'direkt nach dem Einreihen hat noch keiner begonnen');
+  await new Promise((ok) => setImmediate(ok));
+  assert.equal(k.wartend(), 2, 'der erste läuft');
+  await Promise.all(laeufe);
+  assert.equal(k.wartend(), 0);
+});
+
 test('Zustand: ordnerFuer (700), schreibeRoh (600, atomar), loesche – nur innerhalb des Zustandsordners', () => {
   const z = erstelleZustand(path.join(heim, '.local/share/agentic-os/roh'));
   const o = z.ordnerFuer('kind');
@@ -189,6 +230,7 @@ test('Zustand: ordnerFuer (700), schreibeRoh (600, atomar), loesche – nur inne
   z.loesche('sprache/ton.bin');
   assert.ok(!fs.existsSync(d));
   z.loesche('sprache/ton.bin'); // fehlt schon: kein Fehler
+  z.loesche('gibt/es/nicht'); // auch der Elternordner fehlt: kein Fehler
   for (const schlecht of ['../x', '/tmp/x', 'a/../../x', '', '.', 'a/./b']) {
     assert.throws(() => z.schreibeRoh(schlecht, Buffer.from('x')), /pfad/, schlecht);
     assert.throws(() => z.loesche(schlecht), /pfad/, schlecht);
@@ -539,7 +581,7 @@ test('Fix-Runde 1: Rennen – Datei zwischen Werkzeug-Lauf und Nachlesen gefäls
   const echtesKind = erstelleKind({ log });
   let faelschen = null; // Haken: läuft nach dem echten Werkzeug-Lauf, bevor der Server die Datei liest
   const kind = { fuehreAus: async (p, args, o) => { const r = await echtesKind.fuehreAus(p, args, o); if (r.code === 0 && faelschen) faelschen(args, r); return r; } };
-  const d = await starteApp(testConfig(heim, null, { schreiben: { aktiv: true, claude: process.execPath }, zustand: path.join(heim, '.local/share/agentic-os/d') }), { kind });
+  const d = await starteApp(testConfig(heim, null, { schreiben: { aktiv: true, claude: process.execPath }, zustand: path.join(heim, '.local/share/agentic-os/d') }), { kind, bote: OHNE_BOTE });
   try {
     const { cookie: s } = await d.richteEin();
     const aendere = (x, f) => { const datei = path.join(hq, 'inbox', x + '.json'); fs.writeFileSync(datei, JSON.stringify(f(JSON.parse(fs.readFileSync(datei, 'utf8'))))); };

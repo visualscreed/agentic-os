@@ -1,6 +1,7 @@
 // Verteiler der schreibenden Wege (POST unter /api). Jeder Weg läuft erst durch das Schreib-Tor (tor.mjs) und die
 // Häufigkeit (20 je Minute und Sitzung). Danach: Antwort (POST /api/inbox/:id/antwort) und Auftrag (POST /api/auftrag)
-// über den Inbox-Schreiber (inbox.mjs). Noch nicht belegte bekannte Wege antworten nach dem Tor mit 404; unbekannte Pfade
+// über den Inbox-Schreiber (inbox.mjs), „erneut anstoßen“ (POST /api/zustellung/:id/erneut) über den Boten (bote.mjs).
+// Noch nicht belegte bekannte Wege antworten nach dem Tor mit 404; unbekannte Pfade
 // gibt behandle() mit false zurück (der Server antwortet 405).
 // Nach jedem Erfolg: Index neu einlesen (damit /api/kern die Änderung sofort zeigt), Ziel nach der gemeinsamen Regel
 // zielSlug bestimmen, Zustellung „gespeichert“ und den Boten wecken – ohne Ziel sofort „nicht_erreicht“, kein Bote.
@@ -11,11 +12,12 @@ import { zielSlug, leseRegister } from '../gemeinsam.mjs';
 const KENNUNG = '[A-Za-z0-9_-]{1,120}';
 const ANTWORT = new RegExp(`^/api/inbox/(${KENNUNG})/antwort$`);
 const AUFTRAG = /^\/api\/auftrag$/;
+const ERNEUT = new RegExp(`^/api/zustellung/(${KENNUNG})/erneut$`);
 /** Bekannte schreibende Wege mit ihrer Inhaltsart (Sprache: Ton, sonst JSON). */
 const WEGE = [
   { muster: ANTWORT, art: 'json' },
   { muster: AUFTRAG, art: 'json' },
-  { muster: new RegExp(`^/api/zustellung/${KENNUNG}/erneut$`), art: 'json' },
+  { muster: ERNEUT, art: 'json' },
   { muster: new RegExp(`^/api/ticket/${KENNUNG}/[a-z-]{1,20}$`), art: 'json' },
   { muster: /^\/api\/sprache$/, art: 'ton' },
 ];
@@ -28,7 +30,7 @@ const MAX_KOERPER = 8 * 1024;
  * abh: { config, weg?, index, schreiber, zustellung, bote, anreichern, log }.
  *   weg        (nur Tests) behandelt jede Anfrage nach Tor und Häufigkeit anstelle der echten Wege.
  *   anreichern (stand) → Inbox-Einträge mit zustellung, ergebnis, echt (server/schreiben/kern.mjs).
- *   bote       { wecke(id, slug, anlass) } – hier noch ein Platzhalter (Aufgabe 6).
+ *   bote       { wecke(id, slug, anlass), erneut(id): boolean } (server/schreiben/bote.mjs).
  * hilfen: { sendeJson, rate, leseJson } aus server/http/server.mjs.
  */
 export function erstelleSchreibRouten(abh) {
@@ -108,7 +110,21 @@ export function erstelleSchreibRouten(abh) {
     return erfolg(req, res, r.id, k.ziel, 'auftrag', hilfen);
   }
 
-  const echteWege = schreiber ? [{ muster: ANTWORT, fn: antwortWeg }, { muster: AUFTRAG, fn: auftragWeg }] : [];
+  /** POST /api/zustellung/:id/erneut {} – neuer Anstoß nur bei „nicht_erreicht“ (sonst 409 nicht_noetig). */
+  async function erneutWeg(req, res, m, hilfen) {
+    if (!(await leseKoerper(req, res, hilfen))) return;
+    const e = zustellung.hole(m[1]);
+    if (!e) return hilfen.sendeJson(req, res, 404, { fehler: 'nicht_gefunden' });
+    if (e.status !== 'nicht_erreicht') return hilfen.sendeJson(req, res, 409, { fehler: 'nicht_noetig' });
+    // Grenze (60 je Stunde), volle Warteschlange oder Ziel nicht mehr erlaubt: kein neuer Lauf.
+    if (!bote.erneut(m[1])) return hilfen.sendeJson(req, res, 409, { fehler: 'nicht_moeglich' });
+    return hilfen.sendeJson(req, res, 200, { ok: true });
+  }
+
+  const echteWege = [
+    ...(schreiber ? [{ muster: ANTWORT, fn: antwortWeg }, { muster: AUFTRAG, fn: auftragWeg }] : []),
+    ...(bote && typeof bote.erneut === 'function' ? [{ muster: ERNEUT, fn: erneutWeg }] : []),
+  ];
 
   return {
     /** true = beantwortet; false = kein schreibender Weg (der Aufrufer antwortet dann selbst). */

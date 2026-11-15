@@ -67,6 +67,12 @@ test('E8 Phase 2: Kindprozesse nur über hilfen.mjs (Git, lesend) und kind.mjs (
   assert.match(lies(path.join(REPO, 'server/quellen/git.mjs')), /\['worktree', 'list', '--porcelain'\]/);
 });
 
+test('claude startet nur der Bote, über das Kindprozess-Tor, mit fester Werkzeugliste', () => {
+  const mit = dateien('server', ['.mjs']).filter((p) => /schreiben\.claude/.test(lies(p))).map(rel).sort();
+  assert.deepEqual(mit, ['server/config.mjs', 'server/schreiben/bote.mjs']);
+  assert.match(lies(path.join(REPO, 'server/schreiben/bote.mjs')), /'--tools', 'ListAgents,SendMessage'/);
+});
+
 test('Der Server schreibt ausschließlich über zustand.mjs in seinen eigenen Zustandsordner, kein fs.watch', () => {
   const schreibend = /\b(writeFile|writeFileSync|appendFile|appendFileSync|renameSync|rename\(|unlink|rmSync|rm\(|mkdirSync|mkdir\(|chmodSync|symlink|copyFile|truncate|createWriteStream)\b/;
   const treffer = dateien('server', ['.mjs']).filter((p) => schreibend.test(lies(p))).map(rel);

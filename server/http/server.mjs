@@ -26,11 +26,12 @@ import { verteile, mitNeu, BUDGET_MAX } from '../orbit.mjs';
 import { urheberNamen } from '../urheber.mjs';
 import { ladeStatisch } from './statisch.mjs';
 import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, cspEntwurf, MIME } from './kopfzeilen.mjs';
-import { ausschlussGrund, ENDUNGEN, MAX_BYTES } from '../gemeinsam.mjs';
+import { ausschlussGrund, ENDUNGEN, MAX_BYTES, leseRegister } from '../gemeinsam.mjs';
 import { schreibenErlaubt } from '../schreiben/tor.mjs';
 import { erstelleSchreibRouten } from '../schreiben/routen.mjs';
 import { erstelleInboxSchreiber, echtListe, AUFTRAEGE_ECHT, ANTWORTEN_ECHT } from '../schreiben/inbox.mjs';
 import { erstelleZustellung } from '../schreiben/zustellung.mjs';
+import { erstelleBote, boteEinstellungen } from '../schreiben/bote.mjs';
 import { reichereAn } from '../schreiben/kern.mjs';
 import { erstelleKind } from '../kind.mjs';
 
@@ -62,7 +63,12 @@ export function erstelleApp(config, opts = {}) {
   const schreiber = erstelleInboxSchreiber({ config, kind, zustand, log });
   const zustellung = erstelleZustellung({ zustand, uhr });
   zustellung.beimStart(); // nach einem Neustart bestätigt kein Bote mehr: „gespeichert“ wird „nicht_erreicht“
-  const bote = opts.bote || { wecke: async () => {} }; // Platzhalter, der echte Bote kommt in Aufgabe 6
+  // Bote: Einstellungen (Hooks auf dieses Release) bei jedem Start neu schreiben. opts.bote / opts.boteZustellMs: nur Tests.
+  if (schreibenErlaubt(config)) zustand.schreibeRoh('bote/settings.json', JSON.stringify(boteEinstellungen(), null, 1));
+  const bote = opts.bote || erstelleBote({
+    config, kind, zustellung, zustand, log, uhr, register: () => { try { return leseRegister(config.register); } catch { return null; } },
+    ...(opts.boteZustellMs ? { zustellMs: opts.boteZustellMs } : {}),
+  });
   /** Inbox des Stands mit zustellung, ergebnis, echt und antwort_echt (server/schreiben/kern.mjs). */
   const anreichern = (s) => reichereAn(s.inbox, {
     zustellung: zustellung.alle(), auftraegeEcht: echtListe(zustand, AUFTRAEGE_ECHT), antwortenEcht: echtListe(zustand, ANTWORTEN_ECHT),

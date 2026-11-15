@@ -481,12 +481,20 @@ const SPERRE_FEST = Object.freeze({
 });
 
 /**
- * Ist dieser Slug gesperrt? Feste Sperrliste ohne Groß-/Kleinschreibung, Namensmuster der festen Sperre (z. B. „finanzen-x“,
- * „trading-abend“) oder Repo des Projekts (auch über Links) in einem gesperrten Ordner.
+ * Trifft ein Slug, Sitzungsname oder tmux-Name die feste Sperre? Slugs und tmux-Namen ohne Groß-/Kleinschreibung,
+ * dazu die Namensmuster (gelten auch für Slugs, z. B. „finanzen-x“, „trading-abend“). Gemeinsame Hilfe für Ziel-Regel und Bote.
+ */
+function festGesperrt(name) {
+  const s = String(name);
+  const klein = s.toLowerCase();
+  return SPERRE_FEST.slugs.includes(klein) || SPERRE_FEST.tmux.includes(klein) || SPERRE_FEST.namen.some((re) => re.test(s));
+}
+
+/**
+ * Ist dieser Slug gesperrt? Feste Sperre (festGesperrt) oder Repo des Projekts (auch über Links) in einem gesperrten Ordner.
  */
 function slugGesperrt(slug, register, h) {
-  const s = String(slug);
-  if (SPERRE_FEST.slugs.includes(s.toLowerCase()) || SPERRE_FEST.namen.some((re) => re.test(s))) return true;
+  if (festGesperrt(slug)) return true;
   const p = register.projekte.find((x) => x && x.slug === slug);
   if (!p || typeof p.repo !== 'string' || !p.repo) return false;
   const roh = path.resolve(expandiere(p.repo, h));
@@ -1159,7 +1167,7 @@ module.exports = {
   SCHEMA, SCHEMA_NAME, ARTEN, STATUS, MASKE, ENDUNGEN, SPERR_ORDNERNAMEN, SPERR_DATEIMUSTER, MAX_BYTES, GEHEIMNIS_MUSTER,
   ausschlussGrund, maskiere, hatGeheimnis, findeSperrwort, pruefeSchema, pruefeEintrag, normalisiere, hauptprogramm, anlegen, aendere, Abbruch,
   orte, projektVonOrt, ticketVerbrauchen, leseRegister, alleDateien, sperrOrte, imSperrOrt,
-  ID_MUSTER, SPERRE_FEST, zielSlug, echtHash, kurzTitel,
+  ID_MUSTER, SPERRE_FEST, festGesperrt, zielSlug, echtHash, kurzTitel,
 };
 
 if (require.main === module) {

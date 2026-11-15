@@ -71,10 +71,10 @@ export function erstelleZustand(ordner) {
     fs.renameSync(tmp, ziel);
     return ziel;
   }
-  /** Löscht eine Datei oder einen Unterordner im Zustandsordner; fehlt sie schon, ist das kein Fehler. */
+  /** Löscht eine Datei oder einen Unterordner im Zustandsordner; fehlt sie (oder ihr Elternordner) schon, ist das kein Fehler. */
   function loesche(relpfad) {
     const ziel = innen(relpfad);
-    pruefeEcht(path.dirname(ziel));
+    try { pruefeEcht(path.dirname(ziel)); } catch (err) { if (err.code === 'ENOENT') return; throw err; }
     fs.rmSync(ziel, { recursive: true, force: true });
   }
   return { ordner, lies, schreibe, instanzSchluessel, ordnerFuer, schreibeRoh, loesche };
