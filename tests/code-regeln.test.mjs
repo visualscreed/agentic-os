@@ -70,7 +70,11 @@ test('E8 Phase 2: Kindprozesse nur über hilfen.mjs (Git, lesend) und kind.mjs (
 test('claude startet nur der Bote, über das Kindprozess-Tor, mit fester Werkzeugliste', () => {
   const mit = dateien('server', ['.mjs']).filter((p) => /schreiben\.claude/.test(lies(p))).map(rel).sort();
   assert.deepEqual(mit, ['server/config.mjs', 'server/schreiben/bote.mjs']);
-  assert.match(lies(path.join(REPO, 'server/schreiben/bote.mjs')), /'--tools', 'ListAgents,SendMessage'/);
+  const bote = lies(path.join(REPO, 'server/schreiben/bote.mjs'));
+  assert.match(bote, /'--tools', 'ListAgents,SendMessage'/);
+  // SendMessage nur über das Hook-allow (Review 6): nie ohne Rückfrage erlaubt
+  assert.match(bote, /'--allowedTools', 'ListAgents',/);
+  assert.ok(!/allowedTools[^\n]*SendMessage/.test(bote), 'SendMessage steht nicht in --allowedTools');
 });
 
 test('Der Server schreibt ausschließlich über zustand.mjs in seinen eigenen Zustandsordner, kein fs.watch', () => {

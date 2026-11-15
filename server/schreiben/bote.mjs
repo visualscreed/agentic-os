@@ -1,7 +1,9 @@
 // Bote (SPEC 9, Design 10): stößt nach einer Antwort, einem Auftrag oder einem Ticket den Reiter des Ziels an.
 // Ein kurzer Lauf „claude -p“ über das Kindprozess-Tor (schwer: einer nach dem anderen) mit genau zwei Werkzeugen,
 // ListAgents und SendMessage. Das Ziel nagelt der Hook werkzeuge/bote-ziel.cjs fest: genau die Sitzung mit tmux-Namen
-// rc-<slug>, nur der feste Text, nur einmal, die Finanz-Sitzung nie. Die Botschaft nennt nur Kennung und Slug (F17).
+// rc-<slug> (als „<name> [<ref>]“), nur der feste Text, nur einmal, die Finanz-Sitzung nie. SendMessage steht bewusst
+// nicht in --allowedTools: Mit --permission-prompts none geht es nur durch das allow des Hooks – ein stummer oder
+// abgestürzter Hook lässt nichts durch (Review 6). Die Botschaft nennt nur Kennung und Slug (F17).
 // Zustellung: gespeichert → angekommen (tool_result von SendMessage mit "success":true) | nicht_erreicht (Fehler, kein Ziel,
 // oder nach zustellMs ohne Bestätigung; ein späterer Erfolg setzt noch „angekommen“).
 // Grenzen: höchstens 60 Anstöße je Stunde, höchstens 10 wartende schwere Läufe. Protokoll nur Anlass, Ergebnis, Code,
@@ -111,7 +113,7 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
       };
       const modell = config.schreiben.bote_modell;
       const r = await kind.fuehreAus(config.schreiben.claude, [
-        '-p', auftrag, '--tools', 'ListAgents,SendMessage', '--allowedTools', 'ListAgents SendMessage', '--permission-prompts', 'none',
+        '-p', auftrag, '--tools', 'ListAgents,SendMessage', '--allowedTools', 'ListAgents', '--permission-prompts', 'none',
         '--setting-sources', 'project', '--settings', einstellungen, '--strict-mcp-config', '--no-session-persistence',
         '--max-budget-usd', '0.2', '--output-format', 'stream-json', '--verbose', ...(modell ? ['--model', modell] : []),
       ], { cwd: ort, env, zeitlimit_ms: laufMs, schwer: true });

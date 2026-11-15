@@ -2,63 +2,99 @@
 'use strict';
 /*
  * Hook im Boten (claude -p nur mit ListAgents und SendMessage), eingetragen in <zustand>/bote/settings.json:
- *   PostToolUse „ListAgents“: stellt das Ziel fest – genau eine Sitzung, deren tmux-Name rc-<slug> ist – und merkt es in
- *                             <marke>/ziel. Keine oder mehrere passende Zeilen, gesperrter Slug oder Name: kein Ziel.
- *   PreToolUse „SendMessage“: `allow` nur an dieses Ziel, nur mit dem festen Text und nur einmal (<marke>/gesendet, „wx“);
- *                             sonst `deny` mit Grund kein_ziel | anderes_ziel | anderer_text | schon_gesendet | gesperrt.
+ *   PostToolUse „ListAgents“: stellt das Ziel fest und merkt es als „<name> [<ref>]“ in <marke>/ziel (die Ref ist eindeutig,
+ *                             Namen sind es nicht und können selbst gewählt werden).
+ *   PreToolUse „SendMessage“: `allow` nur, wenn `to` genau „<name> [<ref>]“ ist, nur mit dem festen Text und nur einmal
+ *                             (<marke>/gesendet, „wx“); sonst `deny` mit Grund kein_ziel | anderes_ziel | anderer_text |
+ *                             schon_gesendet | gesperrt. Der Bote hat SendMessage nicht in --allowedTools: ohne dieses `allow`
+ *                             (auch bei stummem oder abgestürztem Hook) lehnt Claude Code die Sendung ab.
  * Die Umgebung setzt nur der Server: COCKPIT_BOTE_SLUG, COCKPIT_BOTE_TEXT, COCKPIT_BOTE_MARKE (absoluter Ordner je Lauf).
  * Die feste Sperre (Finanz-Sitzung) kommt aus ./cockpit-inbox.cjs (festGesperrt), keine eigene Kopie.
- * Fehler schließen: Jeder Fehler und jede unlesbare Eingabe ergibt `deny` (Claude Code ließe einen stummen oder
- * abgestürzten Hook als „keine Entscheidung“ durch). Kein Protokoll: Sitzungsliste und Namen bleiben im Lauf.
+ * Fehler schließen: Jeder Fehler und jede unlesbare Eingabe ergibt `deny`. Kein Protokoll: Sitzungsliste und Namen bleiben im Lauf.
  *
  * Form der Hook-Eingabe (echter Lauf, Step 0, 15.11.2026, claude 2.1.311; nur Schlüssel und Typen):
  *   {session_id:string,transcript_path:string,cwd:string,prompt_id:string,permission_mode:string,effort:object(1),
  *    hook_event_name:string,tool_name:string,tool_input:object(0),tool_response:object(3),tool_use_id:string,duration_ms:number}
  *   tool_response (ListAgents): {listing:string,sections:array(1),notes:array(0)}
- *     listing  – Text: Kopfzeilen („This session is <name> [<ref>] — …“, „Peer sessions (n):“), dann je Sitzung eine Zeile
- *                „  <name> [<ref>]  ·  interactive  ·  idle  ·  tmux rc-<slug>:@0.%0  ·  started 1d ago“.
- *                <name> kann Leerzeichen enthalten (umbenannte Sitzung); das tmux-Feld fehlt bei Sitzungen ohne tmux.
- *     sections – [{kind:'sessions', total, rows:[{name, ref, type, status}]}] (ohne tmux-Namen, darum zählt nur listing).
+ *     listing  – Text: „This session is <name> [<ref>] — …“, „Peer sessions (n):“, dann je Sitzung eine Zeile
+ *                „  <name> [<ref>]  ·  <typ>  ·  <status>  ·  tmux rc-<slug>:@0.%0  ·  started 1d ago“
+ *                (tmux-Feld fehlt bei Sitzungen ohne tmux; <name> kann Leerzeichen enthalten).
+ *     sections – [{kind:'sessions', total, rows:[{name, ref, type, status}]}] (ohne tmux-Namen).
  *   tool_input (SendMessage, Probe 15.11.2026): {to:string, message:string, …}
+ *
+ * Zielerkennung (Review 6), von hinten verankert: Eine Zeile zählt nur in genau der Form oben – Felder von hinten
+ * „started …“ (optional), dann „tmux rc-<slug>[:<fenster>]“, davor genau <typ> und <status>; die Ref ist das [hex] direkt
+ * vor diesen Feldern. Der Namensteil darf weder „·“, „[“, „]“, „tmux“ noch Steuerzeichen enthalten. Kein Ziel, wenn
+ *   - nicht genau eine Zeile rc-<slug> nennt (auch unlesbare Zeilen zählen mit),
+ *   - derselbe Name auf einer anderen Zeile steht (auch „This session is …“, auch mit gesperrtem tmux-Namen),
+ *   - Slug oder Name die feste Sperre trifft,
+ *   - in der Objekt-Form sections.rows fehlt oder den Namen nicht genau einmal mit genau dieser Ref enthält
+ *     (fängt Namen mit Zeilenumbruch ab, die eine ganze Zeile vortäuschen).
  */
 const fs = require('node:fs');
 const path = require('node:path');
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const REF = /^\s*(\S.*?) \[[0-9a-f]{4,64}\]((?:\s+·\s+[^·]*)+)$/;
+const NAME = '([^·\\[\\]\\r\\n]+?)';
+const ZEILE = new RegExp(`^ {2}${NAME} \\[([0-9a-f]{4,64})\\]((?:\\s+·\\s+[^·\\[\\]]*)+)$`);
+const SELBST = new RegExp(`^This session is ${NAME} \\[([0-9a-f]{4,64})\\]`);
+const FELD = /^[a-z][a-z-]{0,30}$/;
+const TMUX = /^tmux (\S+?)(?::\S*)?$/;
 const MAX_NAME = 200;
 const istObjekt = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const festGesperrt = (name) => require(path.join(__dirname, 'cockpit-inbox.cjs')).festGesperrt(name);
+const nameGueltig = (n) => n.length <= MAX_NAME && !/[\x00-\x1f\x7f·[\]]/.test(n) && !/tmux/i.test(n) && n.trim() === n;
 
-/** Text der Sitzungsliste aus tool_response: Text, Objekt mit „listing“ oder Inhaltsblöcke mit „text“. */
-function listenText(antwort) {
-  if (typeof antwort === 'string') return antwort;
-  if (Array.isArray(antwort)) return antwort.map((b) => (istObjekt(b) && typeof b.text === 'string' ? b.text : '')).join('\n');
-  if (istObjekt(antwort)) {
-    if (typeof antwort.listing === 'string') return antwort.listing;
-    if (antwort.content !== undefined) return listenText(antwort.content);
+/** Eine Sitzungszeile → { name, ref, tmux } (tmux null, wenn das Feld fehlt), sonst null (Form nicht erkannt). */
+function zeileLesen(zeile) {
+  const m = ZEILE.exec(zeile.trimEnd());
+  if (!m) return null;
+  const felder = m[3].split('·').slice(1).map((f) => f.trim());
+  if (felder.length && felder[felder.length - 1].startsWith('started ')) felder.pop();
+  let tmux = null;
+  if (felder.length && felder[felder.length - 1].startsWith('tmux ')) {
+    const t = TMUX.exec(felder.pop());
+    if (!t) return null;
+    tmux = t[1];
   }
-  return '';
+  if (felder.length !== 2 || !felder.every((f) => FELD.test(f))) return null;
+  return { name: m[1], ref: m[2], tmux };
 }
 
 /**
- * Name der einen Sitzung mit tmux-Namen rc-<slug> aus dem Text der Sitzungsliste, sonst null.
- * Eine Zeile zählt, wenn sie „tmux rc-<slug>:“, „tmux rc-<slug> “ enthält oder auf „tmux rc-<slug>“ endet; es muss genau
- * eine sein, und dort muss das tmux-Feld hinter „<name> [<ref>]“ stehen (nicht im Namen). Name = Text vor „ [<ref>]“.
+ * Ziel „<name> [<ref>]“ der einen Sitzung mit tmux-Namen rc-<slug>, sonst null (Regeln oben).
+ * `rows` (optional): sections.rows der echten Antwort; undefined = kein Abgleich (nur Text), alles andere als ein Array = kein Ziel.
  */
-function zielAusListe(text, slug) {
-  if (typeof text !== 'string' || typeof slug !== 'string' || !SLUG.test(slug) || festGesperrt(slug)) return null;
-  const tmux = `tmux rc-${slug}`;
-  if (festGesperrt(`rc-${slug}`)) return null;
-  const zeilen = text.split(/\r?\n/).filter((z) => z.includes(`${tmux}:`) || z.includes(`${tmux} `) || z.trimEnd().endsWith(tmux));
-  if (zeilen.length !== 1) return null;
-  const m = REF.exec(zeilen[0].trimEnd());
-  if (!m) return null;
-  const felder = m[2].split('·').map((f) => f.trim());
-  if (!felder.some((f) => f === tmux || f.startsWith(`${tmux}:`))) return null;
-  const name = m[1];
-  if (name.length > MAX_NAME || /[\x00-\x1f\x7f]/.test(name) || festGesperrt(name)) return null;
-  return name;
+function zielAusListe(text, slug, rows) {
+  if (typeof text !== 'string' || typeof slug !== 'string' || !SLUG.test(slug) || festGesperrt(slug) || festGesperrt(`rc-${slug}`)) return null;
+  if (rows !== undefined && !Array.isArray(rows)) return null;
+  const tmux = `rc-${slug}`;
+  const nennt = new RegExp(`${tmux}(?![a-z0-9-])`);
+  const zeilen = text.split(/\r?\n/);
+  const gelesen = zeilen.map((z) => zeileLesen(z));
+  const selbst = zeilen.map((z) => SELBST.exec(z)).filter(Boolean).map((m) => m[1]);
+  const nennen = zeilen.map((z, i) => i).filter((i) => nennt.test(zeilen[i]));
+  if (nennen.length !== 1) return null;
+  const t = gelesen[nennen[0]];
+  if (!t || t.tmux !== tmux || !nameGueltig(t.name) || festGesperrt(t.name)) return null;
+  // Name eindeutig: keine andere gelesene Zeile, keine „This session is“-Zeile, keine andere Zeile, die mit „<name> [“ beginnt.
+  if (gelesen.some((g, i) => g && i !== nennen[0] && g.name === t.name) || selbst.includes(t.name)) return null;
+  if (zeilen.some((z, i) => i !== nennen[0] && z.trimStart().startsWith(`${t.name} [`))) return null;
+  if (rows !== undefined) {
+    const gleich = rows.filter((r) => istObjekt(r) && r.name === t.name);
+    if (gleich.length !== 1 || gleich[0].ref !== t.ref) return null;
+  }
+  return `${t.name} [${t.ref}]`;
+}
+
+/** Text und rows aus tool_response: Text (nur Tests) oder die echte Objekt-Form { listing, sections }. */
+function listeAus(antwort) {
+  if (typeof antwort === 'string') return { text: antwort, rows: undefined };
+  if (istObjekt(antwort) && typeof antwort.listing === 'string') {
+    const s = Array.isArray(antwort.sections) ? antwort.sections.filter((x) => istObjekt(x) && x.kind === 'sessions' && Array.isArray(x.rows)) : [];
+    return { text: antwort.listing, rows: s.length ? s.flatMap((x) => x.rows) : null };
+  }
+  return { text: null, rows: null };
 }
 
 /** Umgebung des Servers, geprüft; sonst null. */
@@ -89,7 +125,8 @@ function entscheide(eingabe, env) {
       if (!u) return { entscheidung: null, grund: 'kein_ziel' };
       const datei = path.join(u.marke, 'ziel');
       fs.rmSync(datei, { force: true });
-      const name = zielAusListe(listenText(eingabe.tool_response), u.slug);
+      const { text, rows } = listeAus(eingabe.tool_response);
+      const name = zielAusListe(text, u.slug, rows);
       if (!name) return { entscheidung: null, grund: 'kein_ziel' };
       fs.writeFileSync(datei, name, { mode: 0o600, flag: 'wx' });
       return { entscheidung: null, grund: 'ziel_gemerkt' };

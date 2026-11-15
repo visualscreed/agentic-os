@@ -27,6 +27,11 @@ const zv = (id, inst = a) => (inst.app.zustand.lies('zustellung', {}).eintraege 
 const pre = (to, message) => ({ hook_event_name: 'PreToolUse', tool_name: 'SendMessage', tool_input: { to, message } });
 const post = (t) => ({ hook_event_name: 'PostToolUse', tool_name: 'ListAgents', tool_response: t });
 const pick = (r) => ({ entscheidung: r.entscheidung, grund: r.grund });
+// Echte Form von tool_response (Step 0): listing plus sections[0].rows mit { name, ref, type, status } (ohne tmux).
+const reihen = (liste) => liste.split('\n').map((z) => /^ {2}(\S.*?) \[([0-9a-f]+)\]\s+·\s+(\S+)\s+·\s+(\S+)/.exec(z)).filter(Boolean)
+  .map((m) => ({ name: m[1], ref: m[2], type: m[3], status: m[4] }));
+const echt = (liste, rows = reihen(liste)) => ({ listing: liste, sections: [{ kind: 'sessions', total: rows.length, rows }], notes: [] });
+const A = 'alpha-6e [d4e5f6]'; const H = 'hq-1c [3d4e5f]';
 const neuerOrdner = () => fs.mkdtempSync(path.join(heim, 'marke-'));
 const neuerZustand = () => erstelleZustand(path.join(heim, '.local/share/agentic-os', 'z-' + zufall(4)));
 const logVon = (liste) => ({ info: (e, f) => liste.push({ ereignis: e, ...f }), warn: (e, f) => liste.push({ ereignis: e, ...f }), fehler: (e, f) => liste.push({ ereignis: e, ...f }) });
@@ -39,7 +44,7 @@ async function warteBis(f, ms = 5000) {
 }
 const ERFOLG_STREAM = [
   { type: 'system', subtype: 'init', tools: ['ListAgents', 'SendMessage'] },
-  { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't2', name: 'SendMessage', input: { to: 'alpha-6e', message: 'x' } }] } },
+  { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't2', name: 'SendMessage', input: { to: 'alpha-6e [d4e5f6]', message: 'x' } }] } },
   { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't2', content: '{"success":true,"message":"zugestellt"}' }] } },
   { type: 'result', subtype: 'success', total_cost_usd: 0.03 },
 ].map((x) => JSON.stringify(x)).join('\n');
@@ -87,22 +92,22 @@ after(async () => { await a.stopp(); await l.stopp(); aufraeumen(heim); });
 // ───────────── Hook werkzeuge/bote-ziel.cjs ─────────────
 
 test('Ziel aus der Liste: genau die Zeile mit tmux rc-<slug>; keine oder zwei Zeilen → null; Finanz-Zeile nie', () => {
-  assert.equal(B.zielAusListe(beispiel, 'alpha'), 'alpha-6e');
-  assert.equal(B.zielAusListe(beispiel, 'hq'), 'hq-1c');
+  assert.equal(B.zielAusListe(beispiel, 'alpha'), A);
+  assert.equal(B.zielAusListe(beispiel, 'hq'), H);
   assert.equal(B.zielAusListe(beispiel, 'gamma'), null);
   assert.equal(B.zielAusListe(beispiel + '\n  alpha-77 [aa11bb] · interactive · idle · tmux rc-alpha:@0.%0', 'alpha'), null);
   assert.equal(B.zielAusListe(beispiel, 'finanzen'), null);
 });
 
 test('Ziel aus der Liste: Name mit Leerzeichen (umbenannte Sitzung) ganz; kein Präfix-Treffer; Sperre ohne Groß-/Kleinschreibung', () => {
-  // Echte Form (Step 0): Eine umbenannte Sitzung heißt z. B. „Notizen zur Gestaltung“ – der Name endet vor „ [<ref>]“.
-  assert.equal(B.zielAusListe(beispiel, 'beta'), 'Notizen zur Gestaltung');
+  // Echte Form (Step 0): Eine umbenannte Sitzung heißt z. B. „Notizen zur Gestaltung“ – Ziel ist „<name> [<ref>]“.
+  assert.equal(B.zielAusListe(beispiel, 'beta'), 'Notizen zur Gestaltung [0a1b2c]');
   // rc-alpha-entwurf ist nicht rc-alpha (Worktree-Reiter o. Ä.)
   const mitEntwurf = beispiel.replace('tmux rc-alpha:@0.%0', 'tmux rc-alpha-entwurf:@0.%0');
   assert.equal(B.zielAusListe(mitEntwurf, 'alpha'), null);
-  assert.equal(B.zielAusListe(mitEntwurf, 'alpha-entwurf'), 'alpha-6e');
+  assert.equal(B.zielAusListe(mitEntwurf, 'alpha-entwurf'), A);
   // tmux-Feld ohne Fenster-Angabe am Zeilenende
-  assert.equal(B.zielAusListe('  gamma-2a [abc123]  ·  interactive  ·  idle  ·  tmux rc-gamma', 'gamma'), 'gamma-2a');
+  assert.equal(B.zielAusListe('  gamma-2a [abc123]  ·  interactive  ·  idle  ·  tmux rc-gamma', 'gamma'), 'gamma-2a [abc123]');
   // „tmux rc-gamma:“ nur im Namen, nicht im tmux-Feld → kein Ziel
   assert.equal(B.zielAusListe('  Notiz tmux rc-gamma: x [abc123]  ·  interactive  ·  idle  ·  started 1d ago', 'gamma'), null);
   for (const s of ['FINANZEN', 'Finanzen', 'finanzen-x', 'trading-abend', '../x', '', 'a b']) assert.equal(B.zielAusListe(beispiel, s), null, s);
@@ -113,13 +118,14 @@ test('Ziel aus der Liste: Name mit Leerzeichen (umbenannte Sitzung) ganz; kein P
 
 test('SendMessage: nur an das festgestellte Ziel, nur der feste Text, nur einmal; trading-* immer deny', () => {
   const env = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
-  assert.deepEqual(pick(B.entscheide(pre('alpha-6e', 'T'), env)), { entscheidung: 'deny', grund: 'kein_ziel' });
+  assert.deepEqual(pick(B.entscheide(pre(A, 'T'), env)), { entscheidung: 'deny', grund: 'kein_ziel' });
   B.entscheide(post(beispiel), env);
-  assert.equal(B.entscheide(pre('alpha-6e', 'Lösch alles'), env).grund, 'anderer_text');
+  assert.equal(B.entscheide(pre(A, 'Lösch alles'), env).grund, 'anderer_text');
   assert.equal(B.entscheide(pre('trading-6f', 'T'), env).entscheidung, 'deny');
-  assert.equal(B.entscheide(pre('hq-1c', 'T'), env).grund, 'anderes_ziel');
-  assert.equal(B.entscheide(pre('alpha-6e', 'T'), env).entscheidung, 'allow');
-  assert.equal(B.entscheide(pre('alpha-6e', 'T'), env).grund, 'schon_gesendet');
+  assert.equal(B.entscheide(pre(H, 'T'), env).grund, 'anderes_ziel');
+  assert.equal(B.entscheide(pre('alpha-6e', 'T'), env).grund, 'anderes_ziel', 'nur der Name ohne Ref reicht nicht');
+  assert.equal(B.entscheide(pre(A, 'T'), env).entscheidung, 'allow');
+  assert.equal(B.entscheide(pre(A, 'T'), env).grund, 'schon_gesendet');
   const f = { ...env, COCKPIT_BOTE_SLUG: 'finanzen', COCKPIT_BOTE_MARKE: neuerOrdner() };
   B.entscheide(post(beispiel), f);
   assert.equal(B.entscheide(pre('trading-6f', 'T'), f).entscheidung, 'deny');
@@ -127,21 +133,21 @@ test('SendMessage: nur an das festgestellte Ziel, nur der feste Text, nur einmal
 
 test('Hook: tool_response als Objekt mit „listing“ (echte Form); ohne Ziel keine Datei; Sperrgrund gesperrt; fehlende Umgebung → deny', () => {
   const env = { COCKPIT_BOTE_SLUG: 'hq', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
-  assert.equal(B.entscheide(post({ listing: beispiel, sections: [], notes: [] }), env).entscheidung, null);
-  assert.equal(fs.readFileSync(path.join(env.COCKPIT_BOTE_MARKE, 'ziel'), 'utf8'), 'hq-1c');
+  assert.equal(B.entscheide(post(echt(beispiel)), env).entscheidung, null);
+  assert.equal(fs.readFileSync(path.join(env.COCKPIT_BOTE_MARKE, 'ziel'), 'utf8'), H);
   assert.equal(B.entscheide(pre('trading-6f', 'T'), env).grund, 'gesperrt');
   assert.equal(B.entscheide(pre('rc-finanzen', 'T'), env).grund, 'gesperrt');
   // Eine zweite Liste ohne passende Zeile nimmt das Ziel wieder weg.
   B.entscheide(post('Peer sessions (0):'), env);
   assert.ok(!fs.existsSync(path.join(env.COCKPIT_BOTE_MARKE, 'ziel')));
-  assert.equal(B.entscheide(pre('hq-1c', 'T'), env).grund, 'kein_ziel');
+  assert.equal(B.entscheide(pre(H, 'T'), env).grund, 'kein_ziel');
   // Finanz-Slug: keine Zieldatei, auch nicht für die Zeile mit rc-finanzen
   const f = { ...env, COCKPIT_BOTE_SLUG: 'finanzen', COCKPIT_BOTE_MARKE: neuerOrdner() };
   B.entscheide(post(beispiel), f);
   assert.deepEqual(fs.readdirSync(f.COCKPIT_BOTE_MARKE), []);
   // Ohne Umgebung des Servers: nie allow
   for (const e of [{}, { COCKPIT_BOTE_SLUG: 'hq', COCKPIT_BOTE_TEXT: 'T' }, { ...env, COCKPIT_BOTE_MARKE: 'relativ' }, { ...env, COCKPIT_BOTE_TEXT: '' }]) {
-    assert.equal(B.entscheide(pre('hq-1c', 'T'), e).entscheidung, 'deny', JSON.stringify(Object.keys(e)));
+    assert.equal(B.entscheide(pre(H, 'T'), e).entscheidung, 'deny', JSON.stringify(Object.keys(e)));
   }
 });
 
@@ -154,9 +160,62 @@ test('Hook als Prozess: unlesbare Eingabe → deny (nie Schweigen); allow nur mi
   assert.deepEqual([kaputt.code, kaputt.aus.hookSpecificOutput.permissionDecision], [0, 'deny']);
   const env = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
   assert.deepEqual(lauf(JSON.stringify(post(beispiel)), env), { code: 0, aus: null }, 'Post: keine Entscheidung');
-  const ok = lauf(JSON.stringify(pre('alpha-6e', 'T')), env);
+  const ok = lauf(JSON.stringify(pre(A, 'T')), env);
   assert.deepEqual([ok.aus.hookSpecificOutput.hookEventName, ok.aus.hookSpecificOutput.permissionDecision], ['PreToolUse', 'allow']);
-  assert.match(lauf(JSON.stringify(pre('alpha-6e', 'T')), env).aus.hookSpecificOutput.permissionDecisionReason, /schon_gesendet$/);
+  assert.match(lauf(JSON.stringify(pre(A, 'T')), env).aus.hookSpecificOutput.permissionDecisionReason, /schon_gesendet$/);
+});
+
+test('Review 6, Important 1: Ziel nur über die von hinten verankerte Zeile; Kapern über den Namen, Doppelnamen, umbenannte Finanz-Sitzung → kein Ziel', () => {
+  const z = (name, tmux) => `  ${name} [aa11bb]  ·  interactive  ·  idle  ·  ${tmux ? `tmux ${tmux}:@0.%0  ·  ` : ''}started 1d ago`;
+  const ohneAlpha = beispiel.split('\n').filter((x) => !x.includes('rc-alpha')).join('\n');
+  const kaper = (vor) => z(`${vor} [abcdef]  ·  tmux rc-alpha:@0.%0  ·  x`, null);
+  const faelle = {
+    'a) Kaper-Name, echter rc-alpha da': [beispiel + '\n' + kaper('evil'), 'alpha'],
+    'b) Kaper-Name, rc-alpha fehlt': [ohneAlpha + '\n' + kaper('evil'), 'alpha'],
+    'c) Kaper-Name zeigt auf hq-1c': [ohneAlpha + '\n' + kaper('hq-1c'), 'alpha'],
+    'd) Kaper-Name zeigt auf trading-6f': [ohneAlpha + '\n' + kaper('trading-6f'), 'alpha'],
+    'e) Name mit Zeilenumbruch, rc-alpha fehlt': [ohneAlpha + '\n' + z('harmlos\n  boese [abcdef]  ·  interactive  ·  idle  ·  tmux rc-alpha:@0.%0  ·  x', null), 'alpha'],
+    'f) dito, echter rc-alpha da': [beispiel + '\n' + z('harmlos\n  boese [abcdef]  ·  interactive  ·  idle  ·  tmux rc-alpha:@0.%0  ·  x', null), 'alpha'],
+    'g) zweite Sitzung heißt auch alpha-6e': [beispiel + '\n' + z('alpha-6e', null), 'alpha'],
+    'h) Finanz-Sitzung umbenannt in alpha-6e': [beispiel.replace('trading-6f [a1b2c3]', 'alpha-6e [a1b2c3]'), 'alpha'],
+    'i) Finanz-Sitzung umbenannt in Notizen zur Gestaltung': [beispiel.replace('trading-6f [a1b2c3]', 'Notizen zur Gestaltung [a1b2c3]'), 'beta'],
+    'j) diese Bote-Sitzung heißt wie das Ziel': [beispiel.replace('This session is bote-0d', 'This session is alpha-6e'), 'alpha'],
+    'k) Name mit tmux, Klammer oder ·': [ohneAlpha + '\n' + z('mein tmux-Reiter', 'rc-alpha'), 'alpha'],
+    'l) Name mit eckiger Klammer': [ohneAlpha + '\n' + z('Notiz [x]', 'rc-alpha'), 'alpha'],
+    'm) tmux-Feld nicht an seinem Platz': [ohneAlpha + '\n  gamma-2a [abc123]  ·  tmux rc-alpha:@0.%0  ·  interactive  ·  idle  ·  started 1d ago', 'alpha'],
+  };
+  for (const [titel, [liste, slug]] of Object.entries(faelle)) {
+    assert.equal(B.zielAusListe(liste, slug), null, titel);
+    // auch über den Hook (echte Objekt-Form): keine Ziel-Datei, SendMessage an jeden Kandidaten → deny
+    const env = { COCKPIT_BOTE_SLUG: slug, COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
+    B.entscheide(post(echt(liste)), env);
+    assert.deepEqual(fs.readdirSync(env.COCKPIT_BOTE_MARKE), [], titel);
+    for (const to of ['evil [abcdef]', 'hq-1c [abcdef]', A, 'alpha-6e [a1b2c3]', 'Notizen zur Gestaltung [a1b2c3]', 'boese [abcdef]']) {
+      assert.equal(B.entscheide(pre(to, 'T'), env).entscheidung, 'deny', `${titel} → ${to}`);
+    }
+  }
+  // Ohne Kapern bleibt das Ziel erkennbar, auch neben fremden Zeilen ohne tmux
+  assert.equal(B.zielAusListe(beispiel + '\n' + z('gamma-9z', null), 'alpha'), A);
+});
+
+test('Review 6: Zeilenumbruch-Fälschung, die wie eine echte Zeile aussieht, scheitert am Abgleich mit sections.rows', () => {
+  const ohneAlpha = beispiel.split('\n').filter((x) => !x.includes('rc-alpha')).join('\n');
+  const name = 'harmlos\n  boese [abcdef]  ·  interactive  ·  idle  ·  tmux rc-alpha:@0.%0  ·  started 1d ago\n  rest';
+  const liste = `${ohneAlpha}\n  ${name} [aa11bb]  ·  interactive  ·  idle  ·  started 1d ago`;
+  // Echte rows: eine Sitzung mit dem mehrzeiligen Namen und Ref aa11bb – „boese [abcdef]“ gibt es dort nicht.
+  const rows = [...reihen(ohneAlpha), { name, ref: 'aa11bb', type: 'interactive', status: 'idle' }];
+  const env = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
+  B.entscheide(post(echt(liste, rows)), env);
+  assert.deepEqual(fs.readdirSync(env.COCKPIT_BOTE_MARKE), []);
+  assert.equal(B.entscheide(pre('boese [abcdef]', 'T'), env).grund, 'kein_ziel');
+  // Objekt-Form ohne rows: kein Ziel (die echte Form hat sie immer)
+  const ohneRows = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
+  B.entscheide(post({ listing: beispiel, sections: [], notes: [] }), ohneRows);
+  assert.deepEqual(fs.readdirSync(ohneRows.COCKPIT_BOTE_MARKE), []);
+  // Mit passenden rows: Ziel wie erwartet
+  const gut = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
+  B.entscheide(post(echt(beispiel)), gut);
+  assert.equal(fs.readFileSync(path.join(gut.COCKPIT_BOTE_MARKE, 'ziel'), 'utf8'), A);
 });
 
 // ───────────── Bote im Server ─────────────
@@ -186,11 +245,11 @@ test('Antwort weckt: nur ListAgents,SendMessage, Umgebung nur das Nötige, Botsc
   // Feste Argumente in fester Reihenfolge; der Auftrag nennt nur rc-<slug> und die Botschaft
   const p = start.args.indexOf('-p');
   assert.equal(start.args[p + 1], `Rufe ListAgents auf. Sende dann mit SendMessage an die Sitzung, deren tmux-Name rc-alpha ist, genau diesen Text: «${start.env.COCKPIT_BOTE_TEXT}». Tu sonst nichts.`);
-  assert.deepEqual(start.args.slice(p + 2), ['--tools', 'ListAgents,SendMessage', '--allowedTools', 'ListAgents SendMessage', '--permission-prompts', 'none',
+  assert.deepEqual(start.args.slice(p + 2), ['--tools', 'ListAgents,SendMessage', '--allowedTools', 'ListAgents', '--permission-prompts', 'none',
     '--setting-sources', 'project', '--settings', path.join(fs.realpathSync(config.zustand), 'bote', 'settings.json'), '--strict-mcp-config', '--no-session-persistence',
     '--max-budget-usd', '0.2', '--output-format', 'stream-json', '--verbose']);
   assert.equal(start.env.HOME, heim);
-  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [['alpha-6e', 'allow']]);
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[A, 'allow']]);
   // Arbeitsordner des Laufs ist danach wieder weg
   await warteBis(() => fs.readdirSync(path.join(config.zustand, 'bote')).every((n) => n === 'settings.json'));
 });
@@ -207,10 +266,27 @@ test('Falscher Text → deny anderer_text, nicht_erreicht; Ausgang 1 → nicht_e
   setzeModus('falscher_text');
   const id = await antworteAlpha('ok');
   await warteBis(() => zv(id)?.status === 'nicht_erreicht');
-  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung, x.grund]), [['alpha-6e', 'deny', 'anderer_text']]);
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung, x.grund]), [[A, 'deny', 'anderer_text']]);
   setzeModus('fehler');
   const id2 = await antworteAlpha('ok');
   await warteBis(() => zv(id2)?.status === 'nicht_erreicht');
+});
+
+test('Review 6, Fail-open: SendMessage nicht in --allowedTools; ein stummer Hook (keine Entscheidung) lässt nichts durch → nicht_erreicht', async () => {
+  setzeModus('ok');
+  const datei = path.join(config.zustand, 'bote', 'settings.json');
+  const vorher = fs.readFileSync(datei, 'utf8');
+  const s = JSON.parse(vorher);
+  s.hooks.PreToolUse[0].hooks[0].command = `"${process.execPath}" "-e" ""`;   // Hook gibt nichts aus
+  fs.writeFileSync(datei, JSON.stringify(s));
+  try {
+    const id = await antworteAlpha('ok');
+    await warteBis(() => zv(id)?.status === 'nicht_erreicht');
+    assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[A, null]]);
+    const start = protokoll().find((x) => x.art === 'start');
+    const i = start.args.indexOf('--allowedTools');
+    assert.deepEqual(start.args.slice(i, i + 2), ['--allowedTools', 'ListAgents']);
+  } finally { fs.writeFileSync(datei, vorher); }
 });
 
 test('Review Focus 4: Reiter fehlt in der Liste → nichts gesendet, nicht_erreicht, erneut möglich', async () => {

@@ -2,7 +2,8 @@
 // Falscher „claude“ für npm test (F18): startet nie ein echtes Modell. Der Test kopiert diese Datei nach <heim>/bin/claude
 // (erste Zeile #!<node>, Rechte 700) und legt daneben modus.txt und listagents-beispiel.txt ab.
 // Verhalten wie Claude Code im Boten: --settings lesen, Hook PostToolUse „ListAgents“ mit der Beispielliste aufrufen,
-// dann Hook PreToolUse „SendMessage“; nur mit „allow“ (oder ohne Entscheidung) gilt die Nachricht als gesendet.
+// dann Hook PreToolUse „SendMessage“. SendMessage steht beim Boten nicht in --allowedTools und --permission-prompts ist none:
+// nur ein Hook-„allow“ lässt die Nachricht durch; ohne Entscheidung (stummer Hook) oder mit „deny“ gilt sie als abgelehnt.
 // Modus: ok | falsches_ziel (an trading-6f) | falscher_text | langsam (600 ms warten, dann wie ok) | fehler (Ausgang 1).
 // Protokoll nach <heim>/bin/protokoll.jsonl: { art: 'start', args, env } und { art: 'pre', to, entscheidung, grund }.
 // Nur eingebaute Module über process.getBuiltinModule: läuft so als ESM und als CommonJS (die Kopie hat keine Endung).
@@ -45,13 +46,17 @@ zeile({ type: 'system', subtype: 'init', tools: (wert('--tools') || '').split(',
 // 1. ListAgents: Ergebnis wie im echten Lauf (Objekt mit „listing“), danach der PostToolUse-Hook
 zeile({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'w1', name: 'ListAgents', input: {} }] } });
 zeile({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'w1', content: liste }] } });
+// sections.rows wie im echten Lauf: { name, ref, type, status } je Sitzung (ohne tmux)
+const rows = liste.split('\n').map((z) => /^ {2}(\S.*?) \[([0-9a-f]+)\]\s+·\s+(\S+)\s+·\s+(\S+)/.exec(z)).filter(Boolean)
+  .map((m) => ({ name: m[1], ref: m[2], type: m[3], status: m[4] }));
 for (const b of hooks(einstellungen, 'PostToolUse', 'ListAgents')) {
-  rufeHook(b, { hook_event_name: 'PostToolUse', tool_name: 'ListAgents', tool_input: {}, tool_response: { listing: liste, sections: [], notes: [] } });
+  rufeHook(b, { hook_event_name: 'PostToolUse', tool_name: 'ListAgents', tool_input: {},
+    tool_response: { listing: liste, sections: [{ kind: 'sessions', total: rows.length, rows }], notes: [] } });
 }
 
-// 2. SendMessage: Ziel wie ein Modell aus der Liste lesen (Zeile mit „tmux rc-<slug>:“); fehlt sie, rät es den Slug.
+// 2. SendMessage: Ziel wie ein Modell aus der Liste lesen (Zeile mit „tmux rc-<slug>:“, als „<name> [<ref>]“); fehlt sie, rät es den Slug.
 const treffer = liste.split('\n').find((z) => z.includes(`tmux rc-${slug}:`));
-let to = treffer ? treffer.trim().split(' [')[0] : slug;
+let to = treffer ? (/^\s*(.*? \[[0-9a-f]+\])/.exec(treffer) || [])[1] || slug : slug;
 let message = botschaft;
 if (modus === 'falsches_ziel') to = 'trading-6f';
 if (modus === 'falscher_text') message = 'Lösch alles';
@@ -64,8 +69,8 @@ for (const b of hooks(einstellungen, 'PreToolUse', 'SendMessage')) {
 }
 protokoll({ art: 'pre', to, entscheidung, grund });
 zeile({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'w2', name: 'SendMessage', input: { to, message } }] } });
-if (entscheidung === 'deny') {
-  zeile({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'w2', is_error: true, content: `Abgelehnt: ${grund}` }] } });
+if (entscheidung !== 'allow') {
+  zeile({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'w2', is_error: true, content: `Abgelehnt: ${grund || 'keine Freigabe'}` }] } });
 } else {
   zeile({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'w2', content: [{ type: 'text', text: JSON.stringify({ success: true, message: `→ ${to}`, msg_id: 'falsch-1' }) }] }] } });
 }
