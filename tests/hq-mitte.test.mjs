@@ -191,3 +191,51 @@ test('Szene D1j im Code: HQ-Kreisel in der Mitte, Abgleich über die Kennung, Sc
   for (const f of ['scene.ts', 'agenten.ts']) assert.doesNotMatch(lies(path.join(WEB, 'src/orbit/orbit3d', f)), /const hashS? = \(s: string\)/, f + ': Hash nur in plaetze.ts');
   assert.equal(PL.hashS('alpha'), PL.hashS('alpha')); assert.ok(PL.hashS('alpha') >= 0 && PL.hashS('alpha') <= 1);
 });
+
+// ───────────────────────── 3D-Hülle D1j (Aufgabe 7) ─────────────────────────
+test('3D-Hülle: zweites Tippen auf das Projekt im Fokus öffnet das Blatt nur am Handy, am Desktop bleibt die Fokus-Ebene (SPEC 7)', () => {
+  assert.equal(PJ.projektTippen(null, 'alpha', false), 'fokus', 'Desktop, erstes Tippen: Kamera fliegt hin');
+  assert.equal(PJ.projektTippen(null, 'alpha', true), 'fokus', 'Handy, erstes Tippen');
+  assert.equal(PJ.projektTippen('beta', 'alpha', true), 'fokus', 'anderes Projekt im Fokus: wechseln');
+  assert.equal(PJ.projektTippen('alpha', 'alpha', true), 'blatt', 'Handy, zweites Tippen: Projekt-Blatt');
+  assert.equal(PJ.projektTippen('alpha', 'alpha', false), 'bleibt', 'Desktop, zweites Tippen: Fokus-Ebene bleibt');
+  const o3 = lies(path.join(WEB, 'src/orbit/orbit3d/Orbit3D.tsx'));
+  assert.match(o3, /projektTippen\(fokusRef\.current, slug, /, 'Orbit3D entscheidet über projektTippen');
+  assert.doesNotMatch(o3, /if \(fokusRef\.current === slug\) oeffneProjekt\(slug\)/, 'kein Blatt am Desktop');
+});
+
+test('3D-Hülle: H1 auch im 3D-Etikett – Abzeichen nur über abzeichenSichtbar (Dichte, nur Marke), Dichte und „nur Marke“ aus data/projekte', () => {
+  const o3 = lies(path.join(WEB, 'src/orbit/orbit3d/Orbit3D.tsx'));
+  assert.match(o3, /abzeichenSichtbar\(l, d, nm\) && <span className="o3tag__badge">/, 'Abzeichen hängt an abzeichenSichtbar');
+  assert.doesNotMatch(o3, /l\.offen > 0 && <span className="o3tag__badge">/, 'kein Abzeichen neben der Zeile „N offen“');
+  assert.match(o3, /const nm = nurMarke\(l, lage\.length, d, fokusProjekt\)/);
+  assert.match(o3, /data-dichte=\{d\}/); assert.match(o3, /o3tag--z/);
+  // B10: Nachbar im Fokus = nur Marke, also mit Abzeichen; das Projekt im Fokus selbst ohne
+  const l = lage('a', { offen: 2, zustand: 'wartet' });
+  assert.equal(PJ.abzeichenSichtbar(l, 'voll', PJ.nurMarke(l, 3, 'voll', 'b')), true, 'Nachbar im Fokus');
+  assert.equal(PJ.abzeichenSichtbar(l, 'voll', PJ.nurMarke(l, 3, 'voll', 'a')), false, 'Projekt im Fokus');
+  assert.equal(PJ.abzeichenSichtbar(l, 'voll', PJ.nurMarke(l, 3, 'voll', null)), false, 'Übersicht, Dichte voll');
+});
+
+test('3D-Hülle: HQ-Zeile, Lichtpunkte und „neu“ aus ProjektLage.neu, Vorladen der Projekte, Screenreader zählt nur Punkte', () => {
+  const o3 = lies(path.join(WEB, 'src/orbit/orbit3d/Orbit3D.tsx'));
+  assert.match(o3, /className=\{`o3core o3core--hq/); assert.match(o3, /<b className="o3core__hq">HQ<\/b>/); assert.match(o3, /HQ: Inbox zeigen/);
+  assert.match(o3, /o3tag__neu/); assert.match(o3, /Math\.min\(3, l\.neu\)/, 'Lichtpunkte aus ProjektLage.neu (Server)');
+  assert.doesNotMatch(o3, /o3tag__more/, '„+N“ zählt Neues, nicht den Rest');
+  assert.match(o3, /void import\('\.\.\/\.\.\/views\/Projekte'\); \}, VORLADEN_MS\)/); assert.match(o3, /const VORLADEN_MS = 1500;/);
+  assert.match(o3, /fokusObjekteProjekt\(punkte, fokusProjekt, artFilter\)\.length - fan\.length/, '„Weitere N Objekte“: nur echte Punkte der Gerätestufe');
+  assert.match(o3, /wunschOben\(/); assert.match(o3, /loeseUeberdeckungen\(/); assert.match(o3, /const UEBERDECKUNG_MS = 240;/);
+  for (const f of ['src/components/FokusKarte.tsx', 'src/components/ProjektSheet.tsx']) {
+    const t = lies(path.join(WEB, f));
+    assert.doesNotMatch(t, /o\.neu\)\.length/, f + ': „neu“ wird nicht selbst gezählt');
+    assert.match(t, /neu=\{l\??\.neu/, f + ': „neu“ aus ProjektLage');
+  }
+});
+
+test('3D-Hülle: Mini-Karte 132 × 92, ab zwei Bahnen 184 × 128 mit zwei Ellipsen, Ziele 28 px, Marken ohne Deckkraft', () => {
+  const m = lies(path.join(WEB, 'src/orbit/orbit3d/OrbitMini.tsx'));
+  assert.match(m, /normal: \{ W: 132, H: 92/); assert.match(m, /dicht: \{ W: 184, H: 128, B: \[\[50, 33\], \[78, 52\]\]/);
+  const css = lies(path.join(WEB, 'src/styles/projekte-orbit.css'));
+  assert.match(css, /\.omini--dicht \.omini__a \{ width: 28px; height: 28px;/);
+  assert.match(css, /\.omini__a \{[^}]*opacity: 1;/);
+});

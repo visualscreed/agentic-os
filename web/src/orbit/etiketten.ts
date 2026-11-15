@@ -1,4 +1,4 @@
-// Lage der Agenten-Etiketten am Handy: Das Etikett (Kapsel mit Name und Zustand) bleibt im freien Bereich der Bühne, also unter der
+// Lage der Etiketten (Projekte im Orbit) am Handy: Das Etikett (Kapsel mit Name und Zustand) bleibt im freien Bereich der Bühne, also unter der
 // Kopfzeile und über Griff, Suche und Navigation. Passt es auf der Wunschseite des Körpers nicht, wechselt es auf die andere Seite;
 // passt es auf keiner, wird es in den freien Bereich geschoben. Rein gerechnet (geprüft in tests/darstellung.test.mjs); die Maße unten
 // folgen den Regeln in styles/orbit3d.css und styles/v6.css (.o3tag, .o3tag__hit, .o3tag__pill, .o3tag--up). Der Browser-Test
@@ -45,4 +45,37 @@ export function platziere(p: Punkt, m: Mass, frei: Rechteck, wunschOben: boolean
 export function kastenMitLage(p: Punkt, m: Mass, l: EtikettLage): Rechteck {
   const k = kapselKasten(p, m, l.oben);
   return { l: k.l + l.sx, t: k.t + l.sy, r: k.r + l.sx, b: k.b + l.sy };
+}
+
+// ───────── D1j: Seite der Projekt-Etiketten und Überdeckungen (SPEC 3.3) ─────────
+
+/** Unterer Rand, den ein Etikett unter dem Körper freihält: Desktop das Dock (104 px), Handy der Griff mit Suche und Navigation (214 px) */
+export const UNTEN_FREI = { desktop: 104, handy: 214 } as const;
+
+/** Wunschseite: über dem Körper, wenn er oberhalb des Kerns steht oder unter ihm kein Platz ist (Etikett reicht bis r + 50 px unter die Mitte). */
+export function wunschOben(p: Punkt, kernY: number, hoehe: number, desktop: boolean): boolean {
+  return p.y < kernY - 6 || p.y + p.r + 50 > hoehe - (desktop ? UNTEN_FREI.desktop : UNTEN_FREI.handy);
+}
+
+/** Kasten eines Etiketts mit Tiefe `z` der Szene (kleiner = weiter vorn) */
+export interface Kasten { id: string; l: number; t: number; r: number; b: number; z: number }
+/** Hindernis; trägt es eine `id`, gilt es nicht für das Etikett mit dieser Kennung (das eigene Zahl-Abzeichen) */
+export type Hindernis = Rechteck & { id?: string };
+
+const schneidet = (a: Rechteck, b: Rechteck) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+
+/**
+ * Überdeckungen auflösen: Etiketten nach `z` (vorn zuerst) einordnen; überdeckt eines ein schon gesetztes Etikett oder ein Hindernis
+ * (HQ-Zeile, sichtbare Zahl-Abzeichen), wechselt es auf die andere Seite seines Körpers, aber nur, wenn dort frei ist. Gerechnet wird
+ * immer von der Grundlage aus (nicht von den Wechseln der letzten Runde): stabil, kein Flackern. Liefert die Kennungen, die wechseln.
+ */
+export function loeseUeberdeckungen(basis: Kasten[], gegenseite: Map<string, Kasten>, fest: Hindernis[]): Set<string> {
+  const gesetzt: Rechteck[] = []; const wechsel = new Set<string>();
+  const frei = (k: Kasten) => !gesetzt.some((g) => schneidet(k, g)) && !fest.some((f) => f.id !== k.id && schneidet(k, f));
+  for (const k of [...basis].sort((a, b) => a.z - b.z)) {
+    if (frei(k)) { gesetzt.push(k); continue; }
+    const g = gegenseite.get(k.id);
+    if (g && frei(g)) { gesetzt.push(g); wechsel.add(k.id); } else gesetzt.push(k);
+  }
+  return wechsel;
 }

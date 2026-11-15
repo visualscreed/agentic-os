@@ -15,6 +15,11 @@ export const nurMarke = (l: ProjektLage, n: number, d: Dichte, fokus: string | n
 /** Zahl-Abzeichen (offene Fragen): nie doppelt zur Zeile (H1). Bei Dichte „voll“ nur, wenn das Etikett ohne Zeile steht (nurMarke, B10). */
 export const abzeichenSichtbar = (l: ProjektLage, d: Dichte, nurMarke: boolean): boolean => l.offen > 0 && (d !== 'voll' || nurMarke);
 
+/** Tippen auf ein Projekt in 3D (Etikett oder Körper): erstes Tippen fliegt hin („fokus“); zweites Tippen auf das Projekt im Fokus öffnet
+ *  nur am Handy das Projekt-Blatt („blatt“, SPEC 7). Am Desktop steht der Inhalt schon in der Fokus-Ebene, sie bleibt („bleibt“). */
+export const projektTippen = (fokus: string | null, slug: string, handy: boolean): 'fokus' | 'blatt' | 'bleibt' =>
+  fokus !== slug ? 'fokus' : handy ? 'blatt' : 'bleibt';
+
 /** Zeile unter dem Namen: überfällig vor allem, sonst gedämpfter Status mit offenen Fragen, sonst „N offen“ oder „ruhig“ */
 export const zeile = (l: ProjektLage): string =>
   l.ueberfaellig ? 'überfällig'

@@ -23,13 +23,12 @@ export function FokusKarte({ objs }: { objs: ProjektObj[] }) {
   if (!p || !l) return null;
   // Punkte des Projekts wie im Fächer der Szene (neueste zuerst, Art-Filter, höchstens 8): nur diese Zeilen sind mit einem Punkt verbunden
   const punkte = fokusObjekteProjekt(objs, fokusProjekt, orbitKinds, FAECHER_MAX_PROJEKT);
-  const neu = objs.filter((o) => o.gruppe === fokusProjekt && o.neu).length;
   const offene = k.inbox.filter((e) => e.projekt === fokusProjekt && e.status === 'offen' && e.art !== 'info');
   const erste = offene[0]; const f = erste ? frist(erste.frist) : null;
   return (
     <section className="fokus fokus--projekt idc" style={projVariablen(l) as CSSProperties} aria-labelledby="fokus-t" data-z={l.zustand}>
       <div className="fokus__grip" aria-hidden="true" />
-      <ProjektKopf p={p} l={l} neu={neu} size={40} idName="fokus-t">
+      <ProjektKopf p={p} l={l} neu={l.neu} size={40} idName="fokus-t">
         <button type="button" className="fokus__x" aria-label="Zurück zum Überblick (Esc)" onClick={() => setFokusProjekt(null)}><Icon name="x" size={20} /></button>
       </ProjektKopf>
       {erste && <a className="fokus__offen" href={href('inbox', erste.id)}><Icon name="msg" size={16} /><span><b>{offene.length === 1 ? 'Eine Frage wartet' : `${offene.length} Fragen warten`}:</b> {erste.titel}</span>{f && <small className={f.over ? 'is-danger' : 'is-acc'}>{f.short}</small>}</a>}

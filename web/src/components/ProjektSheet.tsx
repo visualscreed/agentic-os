@@ -5,7 +5,6 @@ import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type R
 import { useKern } from '../data/Daten';
 import { STATUS_CHIP, vorschauVon } from '../data/ableitungen';
 import { ABSCHNITT_SUFFIX, projVariablen } from '../data/projekte';
-import type { ProjektObj } from '../data/orbit-projekte';
 import type { Projekt, ProjektLage } from '../api/typen';
 import { href } from '../lib/router';
 import { Chip } from './ui';
@@ -39,7 +38,7 @@ export function ProjektKopf({ p, l, neu, size, idName, children }: { p: Projekt;
   );
 }
 
-export function ProjektSheet({ objs, slug, onClose }: { objs: ProjektObj[]; slug: string | null; onClose: () => void }) {
+export function ProjektSheet({ slug, onClose }: { slug: string | null; onClose: () => void }) {
   const k = useKern();
   const p = slug ? k.register.projekte.find((x) => x.slug === slug) : undefined;
   const l = slug ? k.orbit.projekte.find((x) => x.slug === slug) : undefined;
@@ -72,13 +71,12 @@ export function ProjektSheet({ objs, slug, onClose }: { objs: ProjektObj[]; slug
   };
 
   if (!p) return null;
-  const neu = objs.filter((o) => o.gruppe === p.slug && o.neu).length;
   return (
     <div className={`sheet sheet--projekt${shown ? ' is-open' : ''}`} data-z={l?.zustand}>
       <button type="button" className="sheet__scrim" tabIndex={-1} aria-hidden="true" onClick={onClose} />
       <div className="sheet__panel idc" style={l ? projVariablen(l) as CSSProperties : undefined} ref={panel} role="dialog" aria-modal="true" aria-labelledby="psheet-t">
         <div className="sheet__grab" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}><span className="sheet__handle" /></div>
-        <ProjektKopf p={p} l={l} neu={neu} size={46} idName="psheet-t">
+        <ProjektKopf p={p} l={l} neu={l?.neu ?? 0} size={46} idName="psheet-t">
           <button ref={closeBtn} type="button" className="sheet__close" onClick={onClose} aria-label="Schließen"><Icon name="x" /></button>
         </ProjektKopf>
         <div className="sheet__body fokus__inhalt">

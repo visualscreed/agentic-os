@@ -213,7 +213,7 @@ export default function Heute() {
           </div>
         </div>
       </div>
-      <ProjektSheet objs={objs} slug={projektSheet} onClose={() => setProjektSheet(null)} />
+      <ProjektSheet slug={projektSheet} onClose={() => setProjektSheet(null)} />
       <p className="sr-only" aria-live="polite">{naechste ? `Nächste Entscheidung: ${naechste.titel}` : ''}</p>
     </div>
   );

@@ -169,6 +169,26 @@ test('Etiketten: an jedem Ort der Bühne im freien Bereich (390 × 844 und 375 �
   }
 });
 
+test('Etiketten D1j: unten kein Platz → darüber; Überdeckungen wechseln die Seite, Abzeichen und HQ-Zeile sind Hindernisse', () => {
+  assert.equal(E.wunschOben({ x: 200, y: 300, r: 20 }, 400, 900, true), true, 'über dem Kern');
+  assert.equal(E.wunschOben({ x: 200, y: 760, r: 20 }, 400, 900, true), true, 'unten Dock');
+  assert.equal(E.wunschOben({ x: 200, y: 500, r: 20 }, 400, 900, true), false);
+  assert.equal(E.wunschOben({ x: 200, y: 600, r: 20 }, 400, 844, false), true, 'Handy: Griff 214 px');
+  const k = (id, l, t, z) => ({ id, l, t, r: l + 100, b: t + 30, z });
+  const basis = [k('a', 0, 0, 0.1), k('b', 50, 10, 0.5), k('c', 400, 0, 0.2)];
+  const gegen = new Map([['a', k('a', 0, 100, 0.1)], ['b', k('b', 50, 100, 0.5)], ['c', k('c', 400, 100, 0.2)]]);
+  assert.deepEqual([...E.loeseUeberdeckungen(basis, gegen, [])], ['b'], 'das hintere weicht aus');
+  assert.deepEqual([...E.loeseUeberdeckungen(basis, gegen, [{ l: 390, t: 0, r: 520, b: 40 }])].sort(), ['b', 'c'], 'Abzeichen als Hindernis');
+  assert.deepEqual([...E.loeseUeberdeckungen([k('a', 0, 0, 0)], new Map([['a', k('a', 0, 100, 0)]]), [{ l: 0, t: 90, r: 200, b: 200 }, { l: 0, t: 0, r: 200, b: 40 }])], [], 'Gegenseite belegt: bleibt');
+});
+
+test('Etiketten D1j: das eigene Abzeichen ist für das eigene Etikett kein Hindernis (sonst wechselt ein Etikett über dem Körper grundlos)', () => {
+  const k = (id, l, t) => ({ id, l, t, r: l + 56, b: t + 30, z: 0.3 });
+  const eigenes = { l: 40, t: 25, r: 62, b: 47, id: 'a' };
+  assert.deepEqual([...E.loeseUeberdeckungen([k('a', 0, 0)], new Map([['a', k('a', 0, 100)]]), [eigenes])], [], 'eigenes Abzeichen');
+  assert.deepEqual([...E.loeseUeberdeckungen([k('b', 0, 0)], new Map([['b', k('b', 0, 100)]]), [eigenes])], ['b'], 'fremdes Abzeichen bleibt Hindernis');
+});
+
 // ───────────────────────── Schutz gegen Ausreißer ─────────────────────────
 
 test('Schutz: die Ansatzstellen in den Shadern des installierten three-Pakets sind noch da', async () => {
