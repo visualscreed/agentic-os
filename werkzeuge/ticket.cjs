@@ -81,7 +81,12 @@ const ZEILENZEICHEN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 /** git-Schalter, die Ablageort, Einstellungen oder ausgeführte Programme ändern (auch Kurzformen von --receive-pack/--exec). */
 const GIT_SCHALTER = /^(-C|-c|--(git-dir|work-tree|exec-path|config-env)(=.*)?|--rece[a-z-]*(=.*)?|--(e|ex|exe|exec)(=.*)?)$/;
 /** git-Schalter vor dem Unterbefehl, die das nächste Wort als Wert nehmen. */
-const GIT_MIT_WERT = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
+const GIT_MIT_WERT = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source']);
+/** git-Schalter ohne Wert, die vor `stash` stehen dürfen, ohne dass `git stash` seine Ausnahme verliert. */
+const STASH_SCHALTER = new Set(['-p', '-P', '--paginate', '--no-pager']);
+/** Begriffe für den git- bzw. Deploy-Bezug (Fix-Runde 2) und die Aktion, die sie nahelegen. */
+const BEZUG_BEGRIFFE = ['push', 'merge', 'deploy', 'send-pack', 'http-push', 'upload', 'rsync', 'scp', 'ftp', 'netlify'];
+const BEZUG_AKTION = { push: 'push', 'send-pack': 'push', 'http-push': 'push', merge: 'merge' };
 const ZUWEISUNG = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const GIT_UMGEBUNG = /^GIT_[A-Za-z0-9_]*=/i;
 /** Vorsätze, die einen anderen Befehl ausführen. Alle folgenden Wörter gelten als mögliche Befehlswörter; nie einfach. */
@@ -189,21 +194,89 @@ function klammerExpansion(text) {
 }
 
 /**
- * Verschleierung? Liefert die vermutete Aktion ('push' | 'merge' | 'deploy' | '' für „unklar“) oder null (nichts gefunden).
- * Prüft den Befehl selbst und die Lesart ohne Quoting.
+ * Ist dieser Satz ein Aufruf von `git stash …`? Nur wenn der Satz (nach Zuweisungen) mit dem Wort `git` beginnt und davor
+ * höchstens Schalter stehen, deren Wirkung sicher bekannt ist (`-C <ordner>`, `-c <wert>`, `-p`, `-P`, `--paginate`,
+ * `--no-pager`). Andere Schalter könnten das nächste Wort als Wert nehmen (`git --attr-source stash push` ist ein Push).
  */
-function verschleierung(roh, ohne) {
+function istGitStash(satz) {
+  const w = satz.trim().split(/\s+/).filter(Boolean);
+  let i = 0;
+  while (i < w.length && ZUWEISUNG.test(w[i])) i++;
+  if (w[i] !== 'git') return false;
+  let j = i + 1;
+  while (j < w.length) {
+    if (w[j] === '-C' || w[j] === '-c') j += 2;
+    else if (STASH_SCHALTER.has(w[j])) j += 1;
+    else break;
+  }
+  return w[j] === 'stash';
+}
+
+/** Text ohne die Sätze, die `git stash …` sind (Fix-Runde 2: git stash push ist lokal und nicht bewacht). */
+function ohneStash(text) {
+  const teile = text.split(/([;&|()`\n])/);
+  for (let i = 0; i < teile.length; i += 2) if (istGitStash(teile[i])) teile[i] = ' ';
+  return teile.join('');
+}
+
+/** Kann das Wort (mit Glob-Zeichen) den Begriff enthalten? `?` und `[…]` stehen für ein Zeichen; `*` nur im Befehlswort für alles. */
+function koennteEnthalten(wort, begriff, sternIstAlles) {
+  const w = wort.toLowerCase();
+  if (!/[?*[]/.test(w)) return w.includes(begriff);
+  if (w.includes('*') && sternIstAlles) return true;
+  const stellen = [];
+  for (let i = 0; i < w.length; i++) {
+    const z = w[i];
+    if (z === '?') stellen.push(null);
+    else if (z === '[' && w.indexOf(']', i + 2) > 0) { stellen.push(null); i = w.indexOf(']', i + 2); } else if (z !== '*') stellen.push(z);
+  }
+  for (let o = 0; o + begriff.length <= stellen.length; o++) {
+    let passt = true;
+    for (let k = 0; k < begriff.length && passt; k++) passt = stellen[o + k] === null || stellen[o + k] === begriff[k];
+    if (passt) return true;
+  }
+  return false;
+}
+
+/**
+ * git- oder Deploy-Bezug? Liefert { ja, aktion }: ja, wenn ein Wort `git` ist (auch `X=git`, `/usr/bin/git`) oder einen
+ * bewachten Begriff enthalten kann; aktion aus dem ersten sicheren Begriff (nicht nur über `*`), sonst null.
+ */
+function bezug(texte) {
+  let ja = false, aktion = null;
+  for (const text of texte) {
+    for (const { woerter } of saetze(text)) {
+      const stellen = new Set(befehlsStellen(woerter));
+      woerter.forEach((wort, k) => {
+        if (/(^|[=/])git$/i.test(wort)) { ja = true; aktion = aktion || 'push'; return; }
+        for (const begriff of BEZUG_BEGRIFFE) {
+          if (koennteEnthalten(wort, begriff, false)) { ja = true; aktion = aktion || BEZUG_AKTION[begriff] || 'deploy'; return; }
+          if (koennteEnthalten(wort, begriff, stellen.has(k))) ja = true;
+        }
+      });
+    }
+  }
+  return { ja, aktion };
+}
+
+/**
+ * Verschleierung? Liefert die vermutete Aktion ('push' | 'merge' | 'deploy' | '' für „unklar“) oder null (nichts gefunden).
+ * Prüft den Befehl selbst und die Lesart ohne Quoting (beide ohne `git stash`-Sätze).
+ * Immer: git-push/git-merge/send-pack/http-push, Aliase, $'…', Pipe in eine Shell, eval/Shell mit Ersetzung, ungewöhnliches
+ * Wort nach git. Nur mit git- oder Deploy-Bezug (Fix-Runde 2): Klammer-Expansion, Glob oder $ im Befehlswort.
+ */
+function verschleierung(roh, ohne, mitBezug) {
   const texte = roh === ohne ? [roh] : [roh, ohne];
   if (texte.some((x) => /(^|[\s/=])git-merge\b/i.test(x))) return 'merge';
   if (texte.some((x) => /(^|[\s/=])git-(push|send-pack|http-push|receive-pack)\b|\b(send-pack|http-push)\b/i.test(x))) return 'push';
   if (texte.some((x) => /\bgit\b/i.test(x)) && texte.some((x) => /\balias\./i.test(x))) return 'push';
-  if (roh.includes("$'") || texte.some(klammerExpansion)) return '';
+  if (roh.includes("$'")) return '';
+  if (mitBezug && texte.some(klammerExpansion)) return '';
   for (const text of texte) {
     for (const { woerter, nachPipe } of saetze(text)) {
-      const stellen = befehlsStellen(woerter);
-      for (const k of stellen) {
+      for (const k of befehlsStellen(woerter)) {
         const wort = woerter[k];
-        if (/[?*[\]$]/.test(wort)) return '';
+        if (mitBezug && /[?*[\]$]/.test(wort)) return '';
         if (SHELL.has(basis(wort)) && (nachPipe || woerter.slice(k + 1).some((w) => /[$`]/.test(w)))) return '';
         if (basis(wort) === 'git') {
           let j = k + 1;
@@ -216,18 +289,20 @@ function verschleierung(roh, ohne) {
   return null;
 }
 
-/** Erkennung: regulärer Treffer (Priorität über alle Lesarten) und ob der Befehl verschleiert ist. */
+/** Erkennung: regulärer Treffer (Priorität über alle Lesarten) und ob der Befehl verschleiert ist. `git stash`-Sätze zählen nicht. */
 function analyse(befehl) {
   const ohne = ohneQuoting(befehl);
-  const texte = [...new Set([befehl, ohne, entschaerft(ohne)])];
+  const rohS = ohneStash(befehl), ohneS = ohneStash(ohne);
+  const texte = [...new Set([rohS, ohneS, ohneStash(entschaerft(ohne))])];
   let treffer = null;
   for (const [muster, aktion, stichwort] of MUSTER) {
     if (texte.some((x) => muster.test(x))) { treffer = { stichwort, aktion }; break; }
   }
-  const hinweis = verschleierung(befehl, ohne);
+  const b = bezug(texte);
+  const hinweis = verschleierung(rohS, ohneS, b.ja);
   if (!treffer && hinweis !== null) {
-    const aktion = hinweis || (texte.some((x) => /\bgit\b/i.test(x)) ? 'push' : 'deploy');
-    treffer = { stichwort: STICHWORT_VERSCHLEIERT, aktion };
+    const gitDa = [befehl, ohne].some((x) => /\bgit\b/i.test(x));
+    treffer = { stichwort: STICHWORT_VERSCHLEIERT, aktion: hinweis || (gitDa ? 'push' : b.aktion || 'deploy') };
   }
   return { treffer, verschleiert: hinweis !== null, ohne };
 }

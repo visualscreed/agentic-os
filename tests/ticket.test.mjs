@@ -325,7 +325,7 @@ test('Fix (a): gewöhnliche Befehle bleiben unbewacht (keine Nachfrage ohne Grun
     'curl -s -d \'{"a":1,"b":2}\' https://api.example.invalid/x', "awk '{print $1,$2}' datei.txt", 'mkdir -p src/a', 'cat .git/config', 'grep -n git README.md',
     'echo "{a:1,b:2}"', 'gh pr view 3', 'gh pr list', 'npm test', 'find . -name "*.ts" -exec grep -l foo {} \\;', 'cat a.json | jq ".[] | {a: .x, b: .y}"'])
     assert.equal(T.bewacht(b), null, b);
-  assert.equal(T.bewacht('echo {a,b}')?.aktion, 'deploy', 'Klammer-Expansion gilt im Zweifel als bewacht');
+  assert.equal(T.bewacht('echo {a,b}'), null, 'Klammer-Expansion ohne git- oder Deploy-Bezug (Fix-Runde 2)');
 });
 
 test('Fix (b): gh pr merge (merge), rsync und scp (deploy) sind bewacht', () => {
@@ -387,4 +387,38 @@ test('Fix (e): Skript-Bindung – welche Datei, Inhalt mit sha256, Prüfung gege
   assert.equal(ps(es({ skript_sha256: undefined }), { skriptSha256: H }).grund, 'anderes_skript');
   // Befehle ohne Skript brauchen keinen Hash
   assert.deepEqual(pruef(eintrag(), { skriptSha256: undefined }), { ok: true });
+});
+
+// ───────────────────────────── Fix-Runde 2: Fehlalarme der täglichen Arbeit ─────────────────────────────
+
+test('Fix 2: $VAR als Befehlswort, git stash push, Klammer/Glob ohne Bezug sind nicht bewacht', () => {
+  for (const b of ['$CHROME_PATH --headless --screenshot=a.png http://127.0.0.1:8000/', '${CHROME_PATH} --headless --no-sandbox --screenshot=b.png x.html',
+    '$EDITOR README.md', '"$PW" test', 'git stash', 'git stash push', 'git stash push -u -m "tag"', 'git stash push -u -m "vor deploy, merge und push"',
+    'git stash push -- src/a.ts', 'git -C ../x stash push -m "wip"', 'git -c core.quotepath=off stash push', 'git --no-pager stash push -p',
+    'git stash push -m "{a,b}"', 'mkdir -p x/{a,b}', 'ls -la ~/x/{a,b}', 'cp datei{,.bak}', 'ls *.png', 'echo {1..3}', './node_modules/.bin/v?te build',
+    'touch docs/{readme,notiz}.md', '$CHROME_PATH --headless --screenshot=a.png http://x && ls *.png'])
+    assert.equal(T.bewacht(b), null, b);
+});
+
+test('Fix 2: mit git- oder Deploy-Bezug bleibt alles bewacht; keine Umgehung über die neuen Ausnahmen', () => {
+  for (const [b, a] of [
+    // $VAR mit bewachtem Begriff
+    ['$X push origin main', 'push'], ['X=git; $X push origin main', 'push'], ['$T upload dist', 'deploy'], ['$T --mode=RSYNC dist', 'deploy'],
+    ['$T send-pack x', 'push'], ['$T Netlify', 'deploy'], ['$T pu?h origin main', 'push'], ['$T dep[l]oy', 'deploy'], ['${T} merge feat/x', 'merge'],
+    // stash nur, wenn der Satz wirklich git stash ist
+    ['git -C stash push origin main', 'push'], ['git --attr-source stash push origin main', 'push'], ['git --git-dir stash push origin main', 'push'],
+    ['git stash push && git push origin main', 'push'], ['git stash push; git push origin main', 'push'], ['git stash push $(git push origin main)', 'push'],
+    ['git stash push `git push origin main`', 'push'], ['netlify deploy git stash push', 'push'], ['env netlify deploy git stash push', 'push'],
+    ['"git" -C stash push origin main', 'push'], ['git push origin stash', 'push'], ['git stash push | sh', 'push'], ['timeout 5 git stash push', 'push'],
+    // Klammer/Glob mit Bezug
+    ['mkdir -p deploy/{a,b}', 'deploy'], ['git add src/{a,b}.ts', 'push'], ['./scripts/*.sh', 'deploy'],
+  ]) assert.equal(T.bewacht(b)?.aktion, a, b);
+  // alle Formen aus dem Review weiter bewacht
+  for (const b of ['git {push,} origin main', 'git ${u:-push} origin main', "git $'\\x70ush' origin main", 'git$IFS$9push origin main',
+    'git${IFS:0:1}push origin main', 'git pu?h origin main', 'git [p]ush origin main', '/usr/lib/git-core/git-push origin main', 'git send-pack origin main',
+    'git -c alias.x=push x origin main', 'git {merge,} feat/x', './scripts/dep?oy.sh', './scripts/de{p,}loy.sh', '/usr/lib/git-core/git-merge feat/x',
+    'git http-push https://h.example.invalid/r main', 'echo Z2l0IHB1c2g= | base64 -d | sh', 'eval "$(echo Z2l0IHB1c2g= | base64 -d)"', "$'\\x67it' push origin main"])
+    assert.ok(T.bewacht(b), b);
+  // git stash push bleibt ohne Ticket-Fähigkeit irrelevant: nicht bewacht heißt auch nicht einfach
+  assert.equal(T.einfacherBefehl('git stash push'), false);
 });
