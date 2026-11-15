@@ -11,6 +11,7 @@
 //   bild        390 × 844 und 1440 × 900: HQ-Kern mit „HQ“, je Projekt im Orbit genau eine Scheibe, gedämpfte Projekte erkennbar.
 //   hq          Antippen des HQ: Desktop öffnet die Ebene „Als Nächstes“ und setzt den Fokus darauf, Handy scrollt zu „Als Nächstes“.
 //   blatt       Antippen eines Projekts öffnet das Projekt-Blatt mit dem Projektinhalt (Abschnitt „Stand“) und „Projektseite öffnen“.
+//   verdeckt    (nur 390) Blatt ganz oben: Bühne (Szene, Etiketten, Kopfzeile, Griff) unsichtbar; Blatt zurück: Bühne sichtbar, Leinwand unverändert
 //   leiste      Taste P (Desktop): Ebene „Projekte“, Zeilen im Uhrzeigersinn wie im Bild, zuletzt „Alle Projekte“.
 //   leer        Register ohne Projekte: HQ allein, keine Scheibe, „0 im Orbit“, keine Fehler in der Konsole.
 //   bereinigung Projekt verschwindet nach einem Scan: das offene Blatt schließt, es bleibt kein Fokus zurück.
@@ -18,7 +19,8 @@
 //               je Projekt ein Etikett, alpha mit Zeile „… offen“ und ohne Abzeichen (H1), beta gedämpft „pausiert · 1 offen“; Klick auf
 //               alpha → Fokus-Ebene mit „Stand“ in höchstens 2 s, Mini-Karte, Nachbarn nur Marke; Pfeil rechts im Uhrzeigersinn; Esc zurück;
 //               zweiter Klick am Desktop lässt die Fokus-Ebene stehen (kein Blatt); HQ → „Als Nächstes“.
-//               390: Etiketten im freien Bereich (Kopfzeile, Griff, Suche, Navigation), zweites Tippen auf alpha → Projekt-Blatt.
+//               390: Etiketten im freien Bereich (Kopfzeile, Griff, Suche, Navigation), Bühne unter dem Blatt unsichtbar (3D, gleiche Leinwand), zweites Tippen auf alpha → Projekt-Blatt.
+//   Optional: --bilder <Ordner> legt Bilder der Prüfung „verdeckt“ ab (Ordner unter .tmp/, nicht ins Repo).
 // Das Skript startet Instanz und Browser selbst und beendet beide am Ende (auch bei einem Fehler).
 import path from 'node:path';
 import { REPO } from './hilfen.mjs';
@@ -29,6 +31,8 @@ const arg = (name, std) => { const i = process.argv.indexOf('--' + name); return
 const WEB = path.resolve(arg('web', path.join(REPO, 'web/dist')));
 const WEB3D = arg('web3d', null) ? path.resolve(arg('web3d', '')) : null;
 const GROESSEN = [{ width: 390, height: 844 }, { width: 1440, height: 900 }];
+
+const BILDER = arg('bilder', null) ? path.resolve(arg('bilder', '')) : null;
 
 const fehler = [];
 const pruefe = (ok, text) => { if (!ok) { fehler.push(text); console.log('  ✖ ' + text); } else console.log('  ✔ ' + text); return ok; };
@@ -54,6 +58,35 @@ try {
 console.log(`\n${fehler.length} Abweichungen`);
 process.exit(fehler.length ? 1 : 0);
 
+
+/** Handy: Blatt ganz nach oben → Bühne unsichtbar (alle Kinder von .buehne), Blatt zurück → sichtbar. Die Leinwand der 3D-Szene bleibt dieselbe, ihre Größe ändert sich nicht. */
+async function verdecktPruefen(page, w, name) {
+  console.log(`[verdeckt] ${w} ${name}`);
+  const sicht = () => page.evaluate(() => {
+    const vis = (q) => { const e = document.querySelector(q); return e ? getComputedStyle(e).visibility : null; };
+    const c = document.querySelector('.o3__canvas');
+    return { verdeckt: document.querySelector('.heute').dataset.verdeckt, wrap: vis('.o3wrap'), kopf: vis('.kopf__titel'), griff: vis('.griff'), ziel: vis('.o3tag--projekt, .stage .orb'), buehne: vis('.buehne'),
+      leinwand: c ? { id: (c.__id ||= Math.random()), b: c.width, h: c.height, cb: c.clientWidth, ch: c.clientHeight } : null };
+  });
+  await page.evaluate(() => window.scrollTo(0, 0)); await warte(page, () => document.querySelector('.heute').dataset.verdeckt === '0');
+  const vor = await sicht();
+  pruefe(vor.verdeckt === '0' && vor.wrap === 'visible' && vor.kopf === 'visible', `${w} ${name}: oben steht die Bühne (Szene ${vor.wrap}, Kopfzeile ${vor.kopf})`);
+  await page.evaluate(() => document.getElementById('lage').scrollIntoView({ block: 'start', behavior: 'instant' }));
+  const zu = await warte(page, () => document.querySelector('.heute').dataset.verdeckt === '1', null, 4000);
+  await schlaf(300);
+  const unter = await sicht();
+  pruefe(zu && unter.wrap === 'hidden' && unter.kopf === 'hidden' && unter.ziel === 'hidden', `${w} ${name}: Blatt offen → Bühne unsichtbar (Szene ${unter.wrap}, Kopfzeile ${unter.kopf}, Etiketten/Scheiben ${unter.ziel})`);
+  pruefe(unter.buehne === 'visible', `${w} ${name}: der Kasten der Bühne selbst bleibt (Hintergrund hinter den Rundungen des Blatts)`);
+  if (BILDER) await page.screenshot({ path: path.join(BILDER, `390_verdeckt-${name}-offen.png`) });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const auf = await warte(page, () => document.querySelector('.heute').dataset.verdeckt === '0', null, 4000);
+  await schlaf(300);
+  const nach = await sicht();
+  pruefe(auf && nach.wrap === 'visible' && nach.kopf === 'visible' && nach.ziel === 'visible', `${w} ${name}: Blatt zu → Bühne wieder sichtbar (Szene ${nach.wrap}, Kopfzeile ${nach.kopf})`);
+  if (vor.leinwand) pruefe(JSON.stringify(vor.leinwand) === JSON.stringify(nach.leinwand) && JSON.stringify(unter.leinwand) === JSON.stringify(vor.leinwand), `${w} ${name}: dieselbe Leinwand in derselben Größe (${JSON.stringify(vor.leinwand)}), kein Neuaufbau`);
+  if (BILDER) await page.screenshot({ path: path.join(BILDER, `390_verdeckt-${name}-zu.png`) });
+}
+
 async function zweiDTeil() {
   // ---------- Testdaten wie in der Fixture ----------
   const s = await starteInstanz(WEB, 'hq-mitte'); instanzen.push(s);
@@ -68,6 +101,8 @@ async function zweiDTeil() {
     const orbs = await page.evaluate(() => [...document.querySelectorAll('.stage .orb[data-id]')].map((b) => ({ id: b.dataset.id, ged: b.classList.contains('orb--ged') })));
     pruefe(orbs.length === kern.orbit.projekte.length && orbs.every((o) => slugs.includes(o.id)), `${w}: je Projekt eine Scheibe (${orbs.map((o) => o.id).join(', ')})`);
     pruefe(orbs.find((o) => o.id === 'beta')?.ged === true && orbs.filter((o) => o.ged).length === 1, `${w}: beta gedämpft, sonst keines`);
+
+    if (w < 900) await verdecktPruefen(page, w, '2d');
 
     console.log(`[hq] ${w}`);
     await page.click('.stage .core');
@@ -202,6 +237,7 @@ async function dreiDTeil() {
     }
     pruefe(lagen > 0 && koll.length === 0, `390: Etiketten im freien Bereich in ${lagen} Lagen${koll.length ? ' – ' + koll.slice(0, 6).join(', ') : ''}`);
     pruefe(await page.evaluate(() => !!document.querySelector('.griff')), '390: Griff „Lage und Inbox“ da (H2)');
+    await verdecktPruefen(page, 390, '3d');
     await page.evaluate(() => window.__orbit.takt(false));
     await klick(page, '.o3tag--projekt[data-id="alpha"]');
     pruefe(await warte(page, () => !!document.querySelector('.fokus') || document.querySelector('.o3tag--projekt[data-id="alpha"]')?.classList.contains('is-on'), null, 4000), '390: erstes Tippen fliegt zu alpha');

@@ -269,6 +269,11 @@ test('Rückfall im Quelltext: three.js nur im nachgeladenen Teil, kein Prüfscha
   assert.match(huelle, /document\.hidden \|\| !inView\.current \|\| verdecktRef\.current\) scene\.stop\(\)/, 'pausiert im Hintergrund, außerhalb des Bildes und unter dem Blatt');
   assert.match(lies(path.join(WEB, 'src/views/Heute.tsx')), /setBuehneVerdeckt\(es\[es\.length - 1\]\.isIntersecting\), \{ rootMargin: '0px 0px -100% 0px' \}/, 'Heute meldet, wenn das Blatt die Bühne ganz verdeckt');
   assert.match(lies(path.join(WEB, 'src/styles/orbit-einbau.css')), /\.heute\[data-verdeckt='1'\] \.stage \* \{ animation-play-state: paused; \}/, '2D-Animationen pausieren unter dem Blatt');
+  // B1 (Design-Review): Deckt das Blatt die Bühne am Handy ganz, wird sie ausgeblendet (nur Sichtbarkeit: kein Neuaufbau der Leinwand, kein setSize)
+  const einbau = lies(path.join(WEB, 'src/styles/orbit-einbau.css'));
+  assert.match(einbau, /@media \(max-width: 899\.98px\) \{\s*\.heute\[data-verdeckt='1'\] \.buehne > \* \{ visibility: hidden; \}\s*\}/, 'Bühne unter dem Blatt unsichtbar (Handy, 2D und 3D)');
+  assert.ok(!/data-verdeckt='1'\][^{]*\{[^}]*(display\s*:|width\s*:|height\s*:)/.test(einbau + lies(path.join(WEB, 'src/styles/v4.css'))), 'Ausblenden ändert weder Anzeige noch Größe der Bühne');
+  assert.match(huelle, /useEffect\(\(\) => \{ sichtRef\.current\(\); \}, \[verdeckt\]\);/, 'verdeckt löst nur die Sichtprüfung (Schleife an/aus) aus, keinen Neuaufbau');
   assert.match(lies(path.join(WEB, 'src/orbit/orbit3d/scene.ts')), /this\.calm = matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches/, 'Ruhefassung in der Szene');
 });
 
