@@ -13,7 +13,7 @@ import {
 import { abstandRuhig, alterNorm, deckkraft, helligkeit, type OrbitArt } from '../../data/orbit';
 import { uebersichtMax, type ProjektObj as OrbitObj } from '../../data/orbit-projekte';
 import { buildEnv, buildNoiseTile, pointLayer, skyDome, SKY_DUNKEL, SKY_HELL, type PointLayer } from './sky';
-import { PROJEKT, STIMMUNG } from './stimmung';
+import { PROJEKT, STIMMUNG, zeichenGedaempft } from './stimmung';
 import { bahnRadius, gleite, hashS, hqRingRadius, projektHoehe, RING, schrumpfe, wachse } from './plaetze';
 import { makePost, type Post } from './post';
 import { buildAgentForm, buildProjektForm, famEdge, FORM_SCALE, type AgentForm, type FormState, type ProjektForm } from './agenten';
@@ -452,7 +452,6 @@ export class OrbitScene {
       if (ao.weg) { ao.weg = false; ao.zeit = zeitWachse(ao.gr); neuLegen = struktur = true; }
       if (prev.farbe.join() !== p.farbe.join() || prev.zeichen !== p.zeichen) this.ersetzeForm(ao);
       if (prev.platz.bahn !== p.platz.bahn || prev.platz.winkel !== p.platz.winkel) { this.zielPlatz(ao, false); neuLegen = struktur = true; }
-      if (prev.gedaempft !== p.gedaempft) { ao.form.gedaempft(p.gedaempft); ao.form.mood(this.mood); }
       if (prev.zustand !== p.zustand || prev.ueber !== p.ueber) this.tintAgent(ao, false);
       if (prev.offen !== p.offen) neuLegen = true;
       neu.push(ao);
@@ -498,7 +497,7 @@ export class OrbitScene {
     const g = new Group();
     const rimMat = new ShaderMaterial({ vertexShader: RIM_V, fragmentShader: RIM_F, transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { uC: { value: new Color(.7, .85, 1) }, uK: { value: .5 }, uP: { value: 4.2 } } });
     this.additive.push(rimMat);
-    const form = buildProjektForm(this.identitaet(p), p.zeichen, { hi, rimMat }); form.zeichen(this.zeichenAn); form.gedaempft(p.gedaempft);
+    const form = buildProjektForm(this.identitaet(p), p.zeichen, { hi, rimMat }); form.zeichen(this.zeichenAn); form.gedaempft(zeichenGedaempft(p.gedaempft, PROJEKT.gedaempftKoerper));
     const mkRing = (rad: number, tube: number) => {
       const m = new ShaderMaterial({ vertexShader: RING_V, fragmentShader: RING_F, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, uniforms: { uC: { value: new Color() }, uArc: { value: 1 }, uSpin: { value: 0 }, uDash: { value: 0 }, uA: { value: 1 } } });
       this.additive.push(m);
@@ -509,7 +508,7 @@ export class OrbitScene {
     g.add(form.group, r1.mesh, r2.mesh, halo, ping); this.scene.add(g);
     const ao: AgentObj = { a: p, idx: i, g, form, rimMat, ring: r1.mesh, ringMat: r1.m, ring2: r2.mesh, ring2Mat: r2.m, halo, ping,
       pos: new Vector3(), posT: new Vector3(), w: 0, wT: 0, r: 0, rT: 0, h: 0, hT: 0, s: 1, sT: 1, gleitet: false, zeit: spaeter ? 0 : 1, gr: spaeter ? 0 : 1, weg: false, ph: hashS(p.id) * 6.283,
-      c: new Color(), cur: new Color(), k: 1, pulse: 0, pingT: -1, slow: 1, hl: 0, dim: 1, idc: new Color(), fD: new Color(p.farbe[0]), fH: new Color(p.farbe[2]) };
+      c: new Color(), cur: new Color(), k: 1, pulse: 0, pingT: -1, slow: 1, hl: 0, dim: p.gedaempft ? PROJEKT.gedaempftKoerper : 1, idc: new Color(), fD: new Color(p.farbe[0]), fH: new Color(p.farbe[2]) };
     this.zielPlatz(ao, true); g.position.copy(ao.pos); g.scale.setScalar(Math.max(.001, ao.s * ao.gr));
     this.moodAgent(ao, this.mood); this.tintAgent(ao, true);
     return ao;
@@ -517,7 +516,7 @@ export class OrbitScene {
   /** Neue Farbe oder neues Zeichen (Register geändert): nur die Form tauschen, Platz und Zustand bleiben */
   private ersetzeForm(ao: AgentObj) {
     ao.g.remove(ao.form.group); ao.form.dispose();
-    ao.form = buildProjektForm(this.identitaet(ao.a), ao.a.zeichen, { hi: this.tier !== 'niedrig', rimMat: ao.rimMat }); ao.form.zeichen(this.zeichenAn); ao.form.gedaempft(ao.a.gedaempft); ao.g.add(ao.form.group);
+    ao.form = buildProjektForm(this.identitaet(ao.a), ao.a.zeichen, { hi: this.tier !== 'niedrig', rimMat: ao.rimMat }); ao.form.zeichen(this.zeichenAn); ao.form.gedaempft(zeichenGedaempft(ao.a.gedaempft, ao.dim)); ao.g.add(ao.form.group);
     ao.fD.set(ao.a.farbe[0]); ao.fH.set(ao.a.farbe[2]); this.moodAgent(ao, this.mood); this.tintAgent(ao, true);
   }
   /** Geschrumpften Körper entsorgen: Geometrien, Form und seine Materialien (auch aus der Liste der Mischmodi) */
@@ -910,6 +909,8 @@ export class OrbitScene {
       ao.slow = damp(ao.slow, swarmSlow, 5, dt);
       // Nachbarn im Fokus auf 34 %, pausierte/abgeschlossene Projekte mit Offenem gedämpft (Körper 46 %, Ring 60 %)
       ao.dim = damp(ao.dim, (this.fcs.agent >= 0 && !isF ? 1 - (1 - PROJEKT.nachbarFokus) * e : 1) * (ao.a.gedaempft && !isF ? PROJEKT.gedaempftKoerper : 1), 5, dt);
+      // Zeichenfarbe folgt dem gezeichneten Zustand (H3): gedämpft und im Fokus = ungedämpfter Kugelton. Neu gezeichnet wird nur beim Wechsel.
+      ao.form.gedaempft(zeichenGedaempft(ao.a.gedaempft, ao.dim));
       ao.pulse = Math.max(0, ao.pulse - dt);
       const hit = this.hl?.has('projekt:' + ao.a.id) ? 1 : 0; ao.hl = damp(ao.hl, hit, 6, dt);
       ao.ring.rotation.z = t * (z === 'wartet' ? .15 : .03);

@@ -155,6 +155,9 @@ export const misch = (a: string, b: string, t: number): string => '#' + [0, 1, 2
 export function kugelTon(farbe: readonly [string, string, string], stimmung: 'dunkel' | 'hell', gedaempft = false): string {
   return stimmung === 'dunkel' ? misch(ZEICHEN.dunkel.grund, farbe[2], ZEICHEN.dunkel.anteil) : misch(farbe[2], ZEICHEN.weiss, gedaempft ? ZEICHEN.hell.weissGedaempft : ZEICHEN.hell.weiss);
 }
+/** Gilt für das Zeichen gerade der gedämpfte Kugelton? Nur wenn das Projekt gedämpft ist UND der Körper auch so gezeichnet wird:
+ *  im Fokus hebt die Szene die Dämpfung auf (dim → 1), dann gilt der ungedämpfte Ton. Schwelle = Mitte zwischen voll und gedämpft. */
+export const zeichenGedaempft = (gedaempft: boolean, dim: number): boolean => gedaempft && dim < (1 + PROJEKT.gedaempftKoerper) / 2;
 /** Farbe des Zeichens auf der Kugel je Stimmung (farbe = [dunkel, hell, Körper] des Projekts; gedaempft = pausiert/abgeschlossen mit Offenem).
  *  Dunkel: Akzentton farbe[0], wenn er gegen den Kugelton 3 : 1 erreicht, sonst Weiß.
  *  Hell: Weiß oder Tinte, je nachdem, was gegen den Kugelton mehr Kontrast hat (Gravur im Farbglas).

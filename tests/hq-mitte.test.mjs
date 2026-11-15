@@ -143,7 +143,7 @@ test('Urheber: geerbte Eigenschaften sind keine Namen (constructor, toString)', 
 
 // ───────────────────────── 3D-Szene D1j (Aufgabe 6) ─────────────────────────
 const PL = await import('../web/src/orbit/orbit3d/plaetze.ts');
-const { zeichenFarbe, kontrast, PROJEKT, ZEICHEN } = await import('../web/src/orbit/orbit3d/stimmung.ts');
+const { zeichenFarbe, zeichenGedaempft, kontrast, PROJEKT, ZEICHEN } = await import('../web/src/orbit/orbit3d/stimmung.ts');
 const SATZ = JSON.parse(lies(path.join(REPO, 'server/projekt-farben.json'))).satz;
 const misch = (a, b, t) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('');
 
@@ -172,6 +172,15 @@ test('H3: Zeichen auf der Kugel mindestens 3 : 1 in beiden Stimmungen, für den 
   // Beleg, warum gedämpft eigens zählt: auf der gedämpften Tanne-Kugel wäre das weiße Zeichen unter 3 : 1 (gemessen 1,77), die Tinte darüber
   const tanne = SATZ.find((s) => s.name === 'Tanne').farbe;
   assert.equal(zeichenFarbe(tanne, 'hell').fill, '#ffffff'); assert.equal(zeichenFarbe(tanne, 'hell', true).fill, '#0b0f18');
+  // Fix-Runde 2: gedämpft + Fokus. Die Szene hebt die Dämpfung im Fokus auf (dim → 1); das Zeichen folgt dem gezeichneten Zustand.
+  assert.equal(zeichenGedaempft(true, PROJEKT.gedaempftKoerper), true, 'gedämpft in der Übersicht');
+  assert.equal(zeichenGedaempft(true, 1), false, 'gedämpft im Fokus = ungedämpfter Kugelton');
+  assert.equal(zeichenGedaempft(false, PROJEKT.gedaempftKoerper), false, 'nicht gedämpft bleibt ungedämpft');
+  for (const f of faelle) for (const [stimmung, ton] of [['hell', misch(f[2], '#ffffff', ZEICHEN.hell.weiss)], ['dunkel', misch(ZEICHEN.dunkel.grund, f[2], ZEICHEN.dunkel.anteil)]]) {
+    assert.ok(kontrast(zeichenFarbe(f, stimmung, zeichenGedaempft(true, 1)).fill, ton) >= 3, 'gedämpft + Fokus ' + stimmung + ' ' + f);
+  }
+  const sz = lies(path.join(WEB, 'src/orbit/orbit3d/scene.ts'));
+  assert.match(sz, /ao\.form\.gedaempft\(zeichenGedaempft\(ao\.a\.gedaempft, ao\.dim\)\);/, 'Szene: Zeichenfarbe je Bild nach der gezeichneten Dämpfung');
   assert.equal(PROJEKT.ringBereit, 0.1); assert.equal(PROJEKT.innerK, 0.5);
 });
 
