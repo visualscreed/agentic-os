@@ -394,7 +394,6 @@ test('Fix (e): Skript-Bindung – welche Datei, Inhalt mit sha256, Prüfung gege
 test('Fix 2: $VAR als Befehlswort, git stash push, Klammer/Glob ohne Bezug sind nicht bewacht', () => {
   for (const b of ['$CHROME_PATH --headless --screenshot=a.png http://127.0.0.1:8000/', '${CHROME_PATH} --headless --no-sandbox --screenshot=b.png x.html',
     '$EDITOR README.md', '"$PW" test', 'git stash', 'git stash push', 'git stash push -u -m "tag"', 'git stash push -u -m "vor deploy, merge und push"',
-    'git stash push -- src/a.ts', 'git -C ../x stash push -m "wip"', 'git -c core.quotepath=off stash push', 'git --no-pager stash push -p',
     'git stash push -m "{a,b}"', 'mkdir -p x/{a,b}', 'ls -la ~/x/{a,b}', 'cp datei{,.bak}', 'ls *.png', 'echo {1..3}', './node_modules/.bin/v?te build',
     'touch docs/{readme,notiz}.md'])
     assert.equal(T.bewacht(b), null, b);
@@ -425,14 +424,17 @@ test('Fix 2: mit git- oder Deploy-Bezug bleibt alles bewacht; keine Umgehung üb
 
 // ───────────────────────────── Fix-Runde 3: Umgehungen der Lockerungen schließen ─────────────────────────────
 
-test('Fix 3: stash-Ausnahme nur mit sauberem Kopf (kein \\ " \' $, Glob, Klammer, nur Leerzeichen/Tab als Trenner)', () => {
+test('Fix 3: stash-Ausnahme nicht über \\, Anführungszeichen, $, Glob, Klammer oder fremde Trenner', () => {
   for (const [b, a] of [['git -c x.y=b\\ stash push origin main', 'push'], ['git -C dir\\ stash push origin main', 'push'],
     ['git -c x.y=b\\ stash merge feat/x', 'merge'], ['git -c x.y=b\u00a0stash push origin main', 'push'], ['git -c "x.y=b stash" push origin main', 'push'],
     ["git -c 'x.y=b' stash push origin main", 'push'], ['git -C $D stash push origin main', 'push'], ['git -C d* stash push origin main', 'push'],
     ['git -C {a,b} stash push origin main', 'push'], ['X=1 git stash push origin main', 'push'], ['git\\ stash push origin main', 'push']])
     assert.equal(T.bewacht(b)?.aktion, a, JSON.stringify(b));
-  for (const b of ['git stash push -m "vor deploy"', "git stash push -m 'merge und push'", 'git -C ../x stash push -m "wip $X"', 'git stash push -- "pfad mit leer"'])
-    assert.equal(T.bewacht(b), null, b);
+  // Fix-Runde 4: nur noch die strenge Ganzbefehl-Form ist ausgenommen; diese Formen gehen durch die normale Prüfung.
+  for (const b of ["git stash push -m 'merge und push'", 'git -C ../x stash push -m "wip $X"', 'git stash push -- "pfad mit leer"',
+    'git stash push -- src/a.ts', 'git -C ../x stash push -m "wip"', 'git -c core.quotepath=off stash push', 'git --no-pager stash push -p'])
+    assert.equal(T.bewacht(b)?.aktion, 'push', b);
+  assert.equal(T.bewacht('git stash push -m "vor deploy"'), null);
 });
 
 test('Fix 3: $VAR und Glob werden nur bei einem einzigen, schlichten Befehl ohne Zuweisung gelockert', () => {
@@ -457,4 +459,121 @@ test('Fix 3: Dateikopf nennt das Restrisiko', () => {
   assert.match(quelle, /Restrisiko/);
   assert.match(quelle, /demselben\s+\*?\s*Linux-Konto/);
   assert.match(quelle, /Auto-Prüfung/);
+});
+
+// ───────────────────────────── Fix-Runde 4: stash nur als ganzer Befehl, xargs, Funktionen, Aliase ─────────────────────────────
+
+test('Fix 4: Trennzeichen in Anführungszeichen erzeugen keinen git-stash-Satz mehr, der den Push ausblendet', () => {
+  for (const [b, a] of [
+    ['git -c "x.y=;git stash " push origin main', 'push'], ['git -c "x.y=;git stash;" push origin main', 'push'],
+    ["git -c 'x.y=|git stash ' push origin main", 'push'], ['git -c "x.y=(git stash " push origin main', 'push'],
+    ["git -c 'x.y=`git stash ' push origin main", 'push'], ['git -c "x.y=\ngit stash " push origin main', 'push'],
+    ['git -c "x.y=&git stash " merge feat/x', 'merge'], ['env "A=;git stash " ./scripts/deploy.sh', 'deploy'],
+    ['env "A=;git stash " netlify deploy --prod', 'deploy'], ['true "A=;git stash " && git push origin main', 'push'],
+    ['git -c "x.y=;git stash push;" push origin main', 'push'], ['git -c x.y=b\\\nstash push origin main', 'push'],
+    // dieselbe Art ohne stash: Trennzeichen in Anführungszeichen dürfen das git-Muster nicht abschneiden
+    ['git -c "x.y=;" push origin main', 'push'], ["git -c 'x.y=|' push origin main", 'push'], ['git -c "x.y=&" merge feat/x', 'merge'],
+    ['git -c "x.y=\n" push origin main', 'push'],
+  ]) {
+    assert.equal(T.bewacht(b)?.aktion, a, JSON.stringify(b));
+    assert.ok(!T.einfacherBefehl(b), 'einfach: ' + JSON.stringify(b));
+  }
+});
+
+test('Fix 4: -c-Werte im stash-Kopf werden nicht mehr ausgeblendet', () => {
+  for (const [b, a] of [['git -c core.fsmonitor=./scripts/deploy.sh stash', 'deploy'], ['git -c x.y=deploy stash', 'deploy'],
+    ['git -c core.fsmonitor=./scripts/deploy.sh stash push -m wip', 'push'], ['git -C deploy stash', 'deploy'], ['git --git-dir=x/.git stash push', 'push']])
+    assert.equal(T.bewacht(b)?.aktion, a, b);
+});
+
+test('Fix 4: stash-Ausnahme nur bei exakter Ganzbefehl-Form, sonst normale Prüfung', () => {
+  // ausgenommen (nicht bewacht, aber nie ein einfacher Befehl: dafür gibt es kein Ticket)
+  for (const b of ['git stash', 'git stash pop', 'git stash list', 'git stash drop', 'git stash show -p', 'git stash apply', 'git stash push',
+    'git stash push -m "vor deploy"', 'git stash push -u -m "vor deploy, merge und push"', 'git stash push --message "push {a,b} [x] *"',
+    'git stash push -m "x" -u', 'git stash -m "wip"', ' git  stash  push  -m  "vor deploy" ', 'git stash push --include-untracked --keep-index']) {
+    assert.equal(T.bewacht(b), null, b);
+    assert.ok(!T.einfacherBefehl(b), 'einfach: ' + b);
+  }
+  // jede Abweichung von der Form → normale Prüfung (hier: push)
+  for (const b of ['git stash push -m "x" && git push origin main', 'git stash push -m "x"; true', 'git stash push -m "a" -m "b"',
+    'git stash push --message="x"', "git stash push -m 'x'", 'git stash push -m "x" -- push', 'git stash push -m "x" origin', 'git stash push -mx',
+    'git stash push -m"x"', 'git stash push -m "vor deploy"\t', 'git\tstash push', 'git stash push -m "x\n"', 'git stash push -m "x\ngit push origin main"',
+    'git stash push -m "!!"', 'git stash push -m "$(id)"', 'git stash push -m "`id`"', 'git stash push -m "a\\"b"', 'git stash push -m "a;b"',
+    'git stash push -m "a|b"', 'git stash push -m "a&b"', 'git stash push -m "a(b)"', 'git stash push -m "a<b"', 'git stash push -m "a>b"',
+    'git stash push -m "\u00fc"', 'git stash push -m "a\u00a0b"', 'GIT_DIR=/x git stash push', 'X=1 git stash push', 'env git stash push',
+    'git --no-pager stash push', 'git -c a=b stash push', 'git -C x stash push', 'git --work-tree x stash push', 'git stash push <<E\nx\nE',
+    'git stash push --pathspec-from-file=x', 'git stash push -- x', 'timeout 5 git stash push', '"git" stash push', 'git stash push > x',
+    'git stash push -m "x" -c', 'git stash push --git-dir', 'git stash push --work-tree', 'Git stash push'])
+    assert.equal(T.bewacht(b)?.aktion, 'push', JSON.stringify(b));
+  assert.equal(T.bewacht('cat <<E\ngit stash\nE\ngit push origin main')?.aktion, 'push');
+});
+
+test('Fix 4: xargs mit Bezug, Funktionen, Aliase und hash im selben Befehl sind bewacht', () => {
+  for (const [b, a] of [
+    ['echo push origin main | xargs git', 'push'], ['g(){ git "$@"; }; g push origin main', 'push'],
+    ['shopt -s expand_aliases\nalias g=git\ng push origin main', 'push'], ['alias g=git; g push origin main', 'push'],
+    ['echo push origin main | sudo xargs git', 'push'], ['echo push origin main | parallel git', 'push'], ["printf '%s\\n' push | xargs -I{} git {} origin main", 'push'],
+    ['echo cHVzaA== | base64 -d | xargs -I{} git {} origin main', 'push'], ['xargs -a /tmp/cmds git', 'push'], ['echo x | xargs ./scripts/deploy.sh', 'deploy'],
+    ['function g { git "$@"; }; g push origin main', 'push'], ['g ( ) { git "$@"; }; g push origin main', 'push'], ['g() ( git "$@" ); g push origin main', 'push'],
+    ['g()\n{ git "$@"; }\ng push origin main', 'push'], ['a/b(){ git "$@"; }; a/b push origin main', 'push'], ['eval "alias g=git"; g status', 'push'],
+    ['hash -p /usr/bin/git g; g status', 'push'], ['bash <<\'E\'\ng(){ git "$@"; }\ng push origin main\nE', 'push'],
+    ['g(){ git "$@"; }; g pu""sh origin main', 'push'], ['n(){ netlify "$@"; }; n d""eploy', 'deploy'],
+  ]) {
+    assert.equal(T.bewacht(b)?.aktion, a, JSON.stringify(b));
+    assert.ok(!T.einfacherBefehl(b), 'einfach: ' + JSON.stringify(b));
+  }
+  // xargs mit einer Shell ist immer unlesbar
+  for (const b of ['xargs -a /tmp/cmds sh -c', 'echo x | xargs bash -c']) assert.ok(T.bewacht(b), b);
+});
+
+test('Fix 4: push/merge als Wort hinter einem anderen Befehl (umbenanntes git, Link, Wrapper) und hinter Shell-Wörtern', () => {
+  for (const [b, a] of [
+    ['ln -s /usr/bin/git ./g && ./g push origin main', 'push'], ['cp /usr/bin/git /tmp/g; /tmp/g push origin main', 'push'],
+    ['~/bin/g push origin main', 'push'], ['g push origin main', 'push'], ['"./g" push origin main', 'push'], ["./g pu''sh origin main", 'push'],
+    ['./g {push,} origin main', 'push'], ['./g p\\ush origin main', 'push'], ['./g PUSH origin main', 'push'], ['./g -c a=b push origin main', 'push'],
+    ['/tmp/g merge feat/x', 'merge'], ['X=git; "$X" push origin main', 'push'], ['docker push bild:neu', 'push'], ['make push', 'push'],
+    ['{ $X push origin main; }', 'push'], ['if true; then $X push origin main; fi', 'push'], ['! $X push origin main', 'push'],
+    ['while $X push origin main; do :; done', 'push'], ['until $X merge feat/x; do :; done', 'merge'], ['coproc $X push origin main', 'push'],
+    ['case x in x) $X push origin main;; esac', 'push'], ['[[ 1 ]] && $X push origin main', 'push'],
+  ]) {
+    assert.equal(T.bewacht(b)?.aktion, a, JSON.stringify(b));
+    assert.ok(!T.einfacherBefehl(b), 'einfach: ' + JSON.stringify(b));
+  }
+});
+
+test('Fix 4: eigene Umgehungsversuche der Prüfung (Trenner in Anführungszeichen, Glob, Ersetzung, Kopie von git, Shell-Eingabe)', () => {
+  for (const [b, a] of [
+    // Trennzeichen in Anführungszeichen vor einem verschleierten Unterbefehl
+    ["git -c 'x=|' p''ush origin main", 'push'], ['git -c "x=;" pu""sh origin main', 'push'], ["git -c 'x=;' {push,} origin main", 'push'],
+    ['git -c "x=$(echo \';\')" push origin main', 'push'], ['gh api "x;" repos/o/r/pulls/1/merge -X PUT', 'merge'], ["gh -R 'a;b' pr merge 1", 'merge'],
+    // Wrapper mit Glob, Ersetzung oder Variable aus demselben Befehl
+    ['./g p*sh origin main', 'push'], ['./g [p]ush origin main', 'push'], ['./g m?rge feat/x', 'merge'], ['./g $(echo push) origin main', 'push'],
+    ['./g `echo push` origin main', 'push'], ['P=push; ./g $P origin main', 'push'], ['node ./g.mjs $(echo push) origin main', 'push'],
+    // git unter anderem Namen, Funktionen aus einer Datei, Pager als Programm
+    ['ln -s $(which git) ~/bin/gg; gg $(echo push) origin main', 'push'], ['cat /usr/bin/git > ./gg; chmod +x gg; ./gg status', 'push'],
+    ['dd if=/usr/bin/git of=gg; ./gg status', 'push'], ['source ~/.bash_aliases; g $(echo push) origin main', 'push'], ['man -P "./g push" x', 'push'],
+    // Heredocs: nur echte Datenzeilen zählen nicht; ein `<<` in Anführungszeichen oder in Datenzeilen beginnt keinen Heredoc
+    ['echo "<<\'E\'"\n./g push origin main\nE', 'push'], ["cat <<'A' <<'B'\nx\nA\n./g push\nB\n./g push origin main", 'push'],
+    ["cat <<'A'\n<<'B'\nA\n./g push origin main\nB", 'push'], ["cat <<'E'\nwir push\nE\n./g push origin main", 'push'],
+    ["bash <<'E'\n./g push origin main\nE", 'push'], ["cat <<E\n$(./g push origin main)\nE", 'push'],
+  ]) {
+    assert.equal(T.bewacht(b)?.aktion, a, JSON.stringify(b));
+    assert.ok(!T.einfacherBefehl(b), 'einfach: ' + JSON.stringify(b));
+  }
+  // nicht lesbarer Inhalt (Aktion unklar): bewacht
+  for (const b of ['X=pu; ./g ${X}sh origin main', 'read p; ./g $p origin main', "./g $(printf '\\160ush') origin main", "./g `printf '\\160ush'` origin main",
+    'source <(echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d)', 'bash <(echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d)', 'bash < /tmp/x.sh', 'sh 3< /tmp/x /dev/fd/3'])
+    assert.ok(T.bewacht(b), JSON.stringify(b));
+});
+
+test('Fix 4: gewöhnliche Befehle bleiben unbewacht, Tickets für git push, git merge und gh pr merge bleiben möglich', () => {
+  for (const b of ['git stash push -m "vor deploy"', 'git stash', 'git stash pop', '$CHROME_PATH --headless --screenshot=a.png', 'mkdir -p x/{a,b}', 'ls *.png',
+    'echo push', 'grep -rn merge src/', 'rg push werkzeuge', 'ls | xargs wc -l', 'find . -name "*.md" | xargs grep -l Titel', 'git commit -m "parse() korrigiert"',
+    'git commit -m "neue function und alias erklärt"', 'git log --oneline', 'node --test tests/ticket.test.mjs', 'cat push.txt',
+    'git add -A && git commit -m "Fix: a; b | c (d)"', 'cd web && ./node_modules/.bin/vite build --outDir $OUT', 'git add docs && cp $SRC docs/',
+    'git commit -m "$(cat <<\'EOF\'\nLogik: push und merge getrennt; don\'t\n\nalias und function erklärt; g(){ x; } als Beispiel\n./g push origin main\nEOF\n)"',
+    "git commit -F- <<'EOF'\nText\npush later\nmerge later\nEOF", "cat > notiz.md <<'EOF'\nwe push later\nEOF", 'git log --oneline | grep -i merge',
+    'kill $(cat serve.pid)', 'for f in *.md; do wc -l "$f"; done', 'git worktree add ../x -b feat/y', 'git pull --ff-only', 'git stash show -c'])
+    assert.equal(T.bewacht(b), null, b);
+  for (const b of ['git push origin feat/x', 'git merge feat/x', 'gh pr merge 12 --squash']) assert.ok(T.einfacherBefehl(b), b);
 });
