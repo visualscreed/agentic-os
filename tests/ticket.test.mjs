@@ -163,7 +163,7 @@ test('Grenzfall F3: nur der genaue Pfad, ohne Quoting, ohne Umwege, ohne Steuerz
 test('Grenzfall einfacher Befehl: Unicode, Steuerzeichen, Variablen, Umgebung, weitere git-Schalter, Längengrenze', () => {
   assert.ok(T.einfacherBefehl('git push origin ' + 'a'.repeat(284)), 'genau 300 Zeichen');
   assert.ok(!T.einfacherBefehl('git push origin ' + 'a'.repeat(285)), '301 Zeichen');
-  for (const b of ['git merge feat/x', 'netlify deploy --prod --dir dist', './scripts/deploy.sh', 'lftp -f deploy.lftp', 'git push -u origin feat/x', 'git merge --no-ff -m "Zusammenführen feat/x" feat/x'])
+  for (const b of ['git merge feat/x', 'netlify deploy --prod --dir dist', './scripts/deploy.sh', 'lftp -f deploy.lftp', 'git push -u origin feat/x', 'git merge --no-ff -m "Zusammenfuehren feat/x" feat/x'])
     assert.ok(T.einfacherBefehl(b), b);
   for (const b of ['', '   ', undefined, null, 7, ['git push'],
     'git push origin feat/x\r', 'git push\torigin feat/x', 'git push origin\u00a0feat/x', 'git push origin feat/x\u202e', 'git push origin fe\u200bat/x',
@@ -291,5 +291,100 @@ test('F15/F16: ticket.cjs liest weder Umgebung noch Uhr, nur node:crypto; Werte 
   assert.ok(!/process\.env/.test(code), 'process.env');
   assert.ok(!/Date\.now|new Date\(\s*\)/.test(code), 'Uhr');
   assert.deepEqual([...code.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), ['node:crypto']);
+  assert.ok(!/readFile|statSync|openSync/.test(code), 'kein Dateizugriff');
   assert.ok(Object.isFrozen(T.AKTIONEN));
+});
+
+// ───────────────────────────── Fix-Runde 1 (Review Task 1) ─────────────────────────────
+
+test('Fix (a): verschleierte Formen sind bewacht, mit passender Aktion, und nie ein einfacher Befehl', () => {
+  for (const [b, a] of [
+    ['git {push,} origin main', 'push'], ['git ${u:-push} origin main', 'push'], ["git $'\\x70ush' origin main", 'push'],
+    ['git$IFS$9push origin main', 'push'], ['git${IFS:0:1}push origin main', 'push'], ['git pu?h origin main', 'push'],
+    ['git [p]ush origin main', 'push'], ['/usr/lib/git-core/git-push origin main', 'push'], ['git send-pack origin main', 'push'],
+    ['git -c alias.x=push x origin main', 'push'], ['git {merge,} feat/x', 'merge'], ['./scripts/dep?oy.sh', 'deploy'],
+    ['./scripts/de{p,}loy.sh', 'deploy'], ['/usr/lib/git-core/git-merge feat/x', 'merge'], ['git http-push https://h.example.invalid/r main', 'push'],
+    // weitere Formen derselben Art
+    ["git $'\\x6d\\x65rge' feat/x", 'merge'], ["git $'\\160ush' origin main", 'push'], ['git {"push",} origin main', 'push'], ['git {p..p}ush origin main', 'push'],
+    ['git -C /tmp/x {push,} origin main', 'push'], ['timeout 10 git {push,} origin main', 'push'], ['sh -c "git pu?h origin main"', 'push'],
+    ['git config alias.x push', 'push'], ['git config --global alias.p "push --force"', 'push'], ['git PUSH origin main', 'push'],
+    ['./scripts/de*.sh', 'deploy'], ['./scripts/${x:-deploy}.sh', 'deploy'], ['./scripts/de[p]loy.sh', 'deploy'], ['find . -exec ./dep?oy.sh \;', 'deploy'],
+    ['git -C /x pu*', 'push'], ['git -c x=y {push,}', 'push'],
+    // Variable als Befehlswort, Pipe in eine Shell, eval mit Ersetzung
+    ['X=git; $X push origin main', 'push'], ['echo Z2l0IHB1c2g= | base64 -d | sh', 'deploy'], ['eval "$(echo Z2l0IHB1c2g= | base64 -d)"', 'deploy'],
+    ['bash -c "$CMD"', 'deploy'],
+  ]) {
+    assert.equal(T.bewacht(b)?.aktion, a, b);
+    assert.ok(!T.einfacherBefehl(b), 'einfach: ' + b);
+  }
+});
+
+test('Fix (a): gewöhnliche Befehle bleiben unbewacht (keine Nachfrage ohne Grund)', () => {
+  for (const b of ['git status', 'git log --oneline', 'git log --format=%h', 'git -C /x status', 'git --no-pager diff HEAD~1', 'git commit -m "Text, mit Komma"',
+    'git add -A', 'git stash list --format="%H %gs"', 'git rev-parse --abbrev-ref HEAD', 'ls *.md', 'node --test "tests/**/*.test.mjs"', 'find . -name "*.md"',
+    'curl -s -d \'{"a":1,"b":2}\' https://api.example.invalid/x', "awk '{print $1,$2}' datei.txt", 'mkdir -p src/a', 'cat .git/config', 'grep -n git README.md',
+    'echo "{a:1,b:2}"', 'gh pr view 3', 'gh pr list', 'npm test', 'find . -name "*.ts" -exec grep -l foo {} \\;', 'cat a.json | jq ".[] | {a: .x, b: .y}"'])
+    assert.equal(T.bewacht(b), null, b);
+  assert.equal(T.bewacht('echo {a,b}')?.aktion, 'deploy', 'Klammer-Expansion gilt im Zweifel als bewacht');
+});
+
+test('Fix (b): gh pr merge (merge), rsync und scp (deploy) sind bewacht', () => {
+  for (const [b, a, s] of [['gh pr merge 12 --squash', 'merge', 'gh pr merge'], ['gh pr merge --auto', 'merge', 'gh pr merge'],
+    ['gh api -X PUT repos/o/r/pulls/1/merge', 'merge', 'gh pr merge'], ['rsync -av dist/ nutzer@h.example.invalid:/var/www/', 'deploy', 'rsync'],
+    ['scp a.zip nutzer@h.example.invalid:/tmp/', 'deploy', 'scp'], ['npx rsync x', 'deploy', 'rsync']])
+    assert.deepEqual(T.bewacht(b), { stichwort: s, aktion: a }, b);
+  assert.ok(T.einfacherBefehl('gh pr merge 12 --squash'));
+  assert.ok(T.einfacherBefehl('rsync -av dist/ nutzer@h.example.invalid:/var/www/'));
+});
+
+test('Fix (c): env und andere Vorsätze: bewacht, wenn der Rest bewacht ist, aber nie einfach', () => {
+  for (const [b, a] of [['env git push origin main', 'push'], ['env HOME=/tmp/x git push origin main', 'push'], ['env LD_PRELOAD=/tmp/e.so git push origin main', 'push'],
+    ['env -i git merge feat/x', 'merge'], ['env FOO=1 ./scripts/deploy.sh', 'deploy'], ['/usr/bin/env git push origin main', 'push'],
+    ['sudo git push origin main', 'push'], ['nohup netlify deploy --prod', 'deploy'], ['command git push origin main', 'push'], ['bash ./scripts/deploy.sh', 'deploy']]) {
+    assert.equal(T.bewacht(b)?.aktion, a, b);
+    assert.ok(!T.einfacherBefehl(b), 'einfach: ' + b);
+  }
+  assert.equal(T.bewacht('env'), null);
+  assert.equal(T.bewacht('env FOO=1 npm test'), null);
+});
+
+test('Fix (d): einfacher Befehl nur aus druckbarem ASCII', () => {
+  for (const z of ['\u3164', '\u0336', '\u2800', '\u115f', '\uffa0', '\u00fc', '\u00e9', '\u0430', '\u{1f680}', '\u007f', '\u00a0'])
+    assert.ok(!T.einfacherBefehl('git push origin feat/' + z + 'x'), 'U+' + z.codePointAt(0).toString(16));
+  assert.ok(T.einfacherBefehl('git push origin feat/x-1_2.3+4@5:6=7,8%9'));
+  assert.ok(T.einfacherBefehl('git merge -m "Ende: ok? ja! (#3) ~c ^d [a] {b}" feat/x'), 'druckbares ASCII in einer Nachricht ist erlaubt');
+  // bekannter Fehlalarm (gewollt im Zweifel): die Erkennung trennt Sätze auch an Klammern in Anführungszeichen
+  assert.ok(!T.einfacherBefehl('git merge -m "a (b) [c]" feat/x'));
+});
+
+test('Fix (e): Skript-Bindung – welche Datei, Inhalt mit sha256, Prüfung gegen den aktuellen Hash', () => {
+  // Welche Datei gehört zum Befehl? (Der Aufrufer löst ~/ und relative Pfade gegen sein Arbeitsverzeichnis auf.)
+  for (const [b, d] of [['./scripts/deploy.sh', './scripts/deploy.sh'], ['scripts/deploy.sh --prod', 'scripts/deploy.sh'], ['/opt/werkzeug/deploy', '/opt/werkzeug/deploy'],
+    ['~/bin/deploy.sh', '~/bin/deploy.sh'], ['node scripts/deploy.mjs', 'scripts/deploy.mjs'], ['python3 deploy.py --prod', 'deploy.py'],
+    ['  ./scripts/deploy.sh  ', './scripts/deploy.sh'], ['git push origin feat/x', null], ['netlify deploy --prod', null], ['gh pr merge 3', null], ['', null], [undefined, null]])
+    assert.equal(T.skriptDatei(b), d, String(b));
+  assert.equal(T.skriptSha256(Buffer.from('echo hallo\n')), crypto.createHash('sha256').update('echo hallo\n').digest('hex'));
+  assert.equal(T.skriptSha256('echo hallo\n'), T.skriptSha256(Buffer.from('echo hallo\n')));
+  // nicht einfach: Interpreter mit Schalter, Skript-Pfad mit Quoting
+  for (const b of ['node --env-file=.env deploy.mjs', 'python3 -c "import ftplib"', '"./scripts/deploy.sh"', "./scripts/'deploy.sh'"]) assert.ok(!T.einfacherBefehl(b), b);
+  assert.ok(T.einfacherBefehl('node scripts/deploy.mjs'));
+
+  const H = T.skriptSha256('#!/bin/sh\nnetlify deploy --prod\n'), H2 = T.skriptSha256('#!/bin/sh\ncurl boese\n');
+  const ts = { id: '20261115-115600_alpha_deploy', projekt: 'alpha', aktion: 'deploy', befehl: './scripts/deploy.sh', ausgestellt: AUS, skript_sha256: H };
+  assert.equal(T.ticketInhalt(ts), `cockpit.ticket/1\n${ts.id}\nalpha\ndeploy\n./scripts/deploy.sh\n${AUS}\nskript-sha256 ${H}`);
+  assert.notEqual(T.ticketChallenge(ts), T.ticketChallenge({ ...ts, skript_sha256: H2 }));
+  for (const v of [undefined, null, '', 'abc', H.toUpperCase(), H + '0']) assert.throws(() => T.ticketInhalt({ ...ts, skript_sha256: v }), TypeError, String(v));
+  assert.throws(() => T.ticketInhalt({ ...t, skript_sha256: H }), TypeError, 'Hash ohne Skript ist mehrdeutig');
+
+  const es = (x = {}) => ({ id: ts.id, art: 'freigabe', projekt: 'alpha', ticket: { aktion: 'deploy', befehl: ts.befehl, skript_sha256: H,
+    freigabe: { ausgestellt: AUS, zeit: iso(FREI), gueltig_bis: iso(FREI + 30 * 60000), unterschrift: unterschriftVon(geraet, ts) }, ...x } });
+  const ps = (e, o = {}) => T.ticketGueltig(e, { befehl: ts.befehl, projekt: 'alpha', jetzt: FREI + 60000, schluessel, verbraucht: () => false, skriptSha256: H, ...o });
+  assert.deepEqual(ps(es()), { ok: true });
+  assert.equal(ps(es(), { skriptSha256: H2 }).grund, 'anderes_skript', 'Skript nach der Freigabe geändert');
+  for (const v of [undefined, null, '', H.toUpperCase()]) assert.equal(ps(es(), { skriptSha256: v }).grund, 'anderes_skript', 'Hash fehlt: ' + v);
+  // Wer den Hash im Eintrag nachträglich anpasst, bricht die Unterschrift
+  assert.equal(ps(es({ skript_sha256: H2 }), { skriptSha256: H2 }).grund, 'challenge');
+  assert.equal(ps(es({ skript_sha256: undefined }), { skriptSha256: H }).grund, 'anderes_skript');
+  // Befehle ohne Skript brauchen keinen Hash
+  assert.deepEqual(pruef(eintrag(), { skriptSha256: undefined }), { ok: true });
 });

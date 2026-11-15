@@ -12,10 +12,25 @@
  *   - Im Zweifel nie gültig: Jede Prüfung schlägt bei fehlenden, leeren oder kaputten Angaben fehl.
  *     `ticketGueltig`, `pruefeUnterschrift`, `pruefeZeit` und `ticketZustand` werfen nie.
  *
+ * Skript-Bindung (für Wache, cockpit-inbox und Server):
+ *   Führt ein bewachter Befehl eine lokale Datei aus, nennt `skriptDatei(befehl)` deren Pfad so, wie er im Befehl steht
+ *   (erstes Wort mit `/`, z. B. `./scripts/deploy.sh`, `~/bin/x`, `/opt/x`; oder bei einem Interpreter wie `node`/`python3`
+ *   das erste Argument). Der Aufrufer löst `~/` mit dem Heimatordner und relative Pfade gegen das Arbeitsverzeichnis des
+ *   Befehls auf, liest die Datei und bildet `skriptSha256(inhalt)` (sha256, 64 Kleinbuchstaben hex). Dieses Modul greift
+ *   selbst nie auf Dateien zu.
+ *   - Beim Anlegen des Tickets (cockpit-inbox) steht der Hash in `ticket.skript_sha256`; er ist Teil des unterschriebenen
+ *     Inhalts (7. Zeile `skript-sha256 <hex>`). Ohne Skript darf das Feld nicht gesetzt sein.
+ *   - Beim Ausführen übergibt die Wache den aktuellen Hash als `ticketGueltig(…, { skriptSha256 })`. Fehlt die Datei oder
+ *     weicht der Hash ab → `anderes_skript`.
+ *
  * Bekannte Restrisiken (bewusst so):
- *   - Die Muster erkennen Befehle am Text. Umwege über Variablen, eval, Aliase oder kodierte Skripte erkennen sie nicht;
- *     dann entscheidet die Auto-Prüfung von Claude Code wie bisher. Ein Ticket gibt es für solche Befehle nie, weil
- *     ein Ticket einen einfachen Befehl verlangt, der wörtlich dem freigegebenen entspricht.
+ *   - Die Erkennung arbeitet am Text. Verschleierung (Klammer-Expansion, $'…', Glob oder $ im Befehlswort, ungewöhnliches
+ *     Wort nach git, git-push/send-pack, Aliase, Pipe in eine Shell, eval mit Ersetzung) gilt im Zweifel als bewacht und ist
+ *     nie ein einfacher Befehl. Nicht erkennbar bleiben: Code in Interpretern (`python3 -c` mit kodiertem Inhalt), Aliase und
+ *     Skripte, die vorher in einem anderen Aufruf angelegt wurden, Programme, die über PATH gefunden werden. Dann entscheidet
+ *     die Auto-Prüfung von Claude Code wie bisher. Ein Ticket gibt es für solche Befehle nie.
+ *   - Die Skript-Bindung umfasst nur die eine aufgerufene Datei, nicht was sie selbst lädt (`npm run`, `make`, `npx`,
+ *     Unterskripte, node_modules).
  *   - Die Freigabe-Zeit `zeit` ist nicht unterschrieben. Wer die Datei ändert, kann sie höchstens innerhalb des
  *     Challenge-Fensters (CHALLENGE_MIN ab der unterschriebenen Ausstellzeit) verschieben.
  */
@@ -33,17 +48,25 @@ const MINUTE = 60 * 1000;
 /** Die Freigabe-Zeit darf höchstens so weit nach `jetzt` liegen (Uhren-Spielraum). */
 const VORLAUF_MS = 60 * 1000;
 
-/** Bewachte Muster, Reihenfolge = Priorität. [Muster, Aktion, Stichwort]. Das Stichwort ist ein fester Name, nie Befehlstext. */
+/**
+ * Bewachte Muster, Reihenfolge = Priorität. [Muster, Aktion, Stichwort]. Das Stichwort ist ein fester Name, nie Befehlstext.
+ * Die ersten acht stehen so im Plan; dazu (Fix-Runde 1): `gh pr merge` und die Merge-Schnittstelle der GitHub-API als merge,
+ * `rsync` und `scp` als deploy (Upload; die Aktionsarten bleiben push/merge/deploy, weil Ticket-Anfragen sie so nennen).
+ */
 const MUSTER = [
   [/\bgit\b[^|;&\n]*\spush\b/i, 'push', 'git push'],
   [/\bgit\b[^|;&\n]*\smerge\b/i, 'merge', 'git merge'],
+  [/\bgh\b[^|;&\n]*[\s/]merge\b/i, 'merge', 'gh pr merge'],
   [/\b(lftp|ncftp|ncftpput|sftp|ftps?)\b/i, 'deploy', 'FTP'],
   [/\bftps?:\/\//i, 'deploy', 'FTP-Adresse'],
   [/\bftplib\b/i, 'deploy', 'ftplib (Python-FTP)'],
   [/\bcurl\b[^\n]*ftp/i, 'deploy', 'curl mit FTP'],
+  [/\brsync\b/i, 'deploy', 'rsync'],
+  [/\bscp\b/i, 'deploy', 'scp'],
   [/\bnetlify\b/i, 'deploy', 'Netlify'],
   [/deploy/i, 'deploy', 'deploy'],
 ];
+const STICHWORT_VERSCHLEIERT = 'verschleierter Befehl';
 
 /** Verkettung, Umleitung, Befehls-Ersetzung, Zeilenumbruch. */
 const VERKETTUNG = /[;&|`<>\n]|\$\(/;
@@ -51,12 +74,29 @@ const VERKETTUNG = /[;&|`<>\n]|\$\(/;
 const STEUERZEICHEN = /[\u0000-\u001f\u007f-\u009f]/;
 /** Unsichtbares oder Täuschendes: Formatzeichen (Bidi, Nullbreite), Zeilen-/Absatztrenner, jeder Leerraum außer dem Leerzeichen. */
 const UNSICHTBAR = /[\p{Cf}\p{Zl}\p{Zp}]|[^\S ]/u;
+/** Ein einfacher Befehl besteht nur aus druckbarem ASCII (0x20–0x7E). */
+const NUR_ASCII = /^[\x20-\x7e]*$/;
 /** Zeichen, die im Ticket-Inhalt Zeilen verschieben oder verbergen könnten. */
 const ZEILENZEICHEN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 /** git-Schalter, die Ablageort, Einstellungen oder ausgeführte Programme ändern (auch Kurzformen von --receive-pack/--exec). */
 const GIT_SCHALTER = /^(-C|-c|--(git-dir|work-tree|exec-path|config-env)(=.*)?|--rece[a-z-]*(=.*)?|--(e|ex|exe|exec)(=.*)?)$/;
+/** git-Schalter vor dem Unterbefehl, die das nächste Wort als Wert nehmen. */
+const GIT_MIT_WERT = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']);
 const ZUWEISUNG = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const GIT_UMGEBUNG = /^GIT_[A-Za-z0-9_]*=/i;
+/** Vorsätze, die einen anderen Befehl ausführen. Alle folgenden Wörter gelten als mögliche Befehlswörter; nie einfach. */
+const VORSATZ = new Set(['env', 'sudo', 'doas', 'su', 'runuser', 'command', 'builtin', 'exec', 'eval', 'source', '.', 'nohup', 'setsid',
+  'time', 'nice', 'ionice', 'timeout', 'stdbuf', 'xargs', 'parallel', 'watch', 'flock', 'chronic', 'unbuffer', 'script', 'chroot',
+  'strace', 'ltrace', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'busybox']);
+/** Shells und eval: bekommen sie Text aus einer Pipe oder eine Ersetzung, ist der Inhalt nicht lesbar. */
+const SHELL = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'busybox', 'eval', 'source', '.']);
+/** Interpreter, deren erstes Argument die ausgeführte Skript-Datei ist. */
+const INTERPRETER = /^(node|nodejs|python[0-9.]*|perl|ruby|php|deno|bun|tsx|ts-node)$/;
+/** find-Schalter, nach denen ein Befehl folgt. */
+const FIND_EXEC = new Set(['-exec', '-execdir', '-ok', '-okdir']);
+/** Element einer Klammer-Expansion, aus dem ein Befehlswort entstehen kann. */
+const WORTARTIG = /^[A-Za-z0-9_./~+@%-]*$/;
+const HEX64 = /^[0-9a-f]{64}$/;
 const ISO_ZEIT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
 const BASE64URL = /^[A-Za-z0-9_-]*={0,2}$/;
 
@@ -66,23 +106,130 @@ const nichtLeer = (v) => typeof v === 'string' && v !== '';
 const gesetzt = (v) => v !== undefined && v !== null && v !== false;
 const nein = (grund) => ({ ok: false, grund });
 const sha256 = (daten) => crypto.createHash('sha256').update(daten).digest();
+const basis = (wort) => wort.slice(wort.lastIndexOf('/') + 1).toLowerCase();
 
 /** Trimmen, Leerraum-Folgen zu einem Leerzeichen. Keine Zeichenkette → ''. */
 function normiere(befehl) {
   return typeof befehl === 'string' ? befehl.trim().replace(/\s+/g, ' ') : '';
 }
 
+/** Inhalt von $'…' wie bash (ANSI-C) auflösen: \xHH, \NNN, \uHHHH, \UHHHHHHHH, \n usw. */
+function ansiC(inhalt) {
+  const kurz = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v' };
+  return inhalt.replace(/\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|[\s\S])/g, (_, e) => {
+    if (/^x[0-9A-Fa-f]/.test(e)) return String.fromCharCode(parseInt(e.slice(1), 16));
+    if (/^[uU][0-9A-Fa-f]/.test(e)) { const n = parseInt(e.slice(1), 16); return n <= 0x10ffff ? String.fromCodePoint(n) : ''; }
+    if (/^[0-7]/.test(e)) return String.fromCharCode(parseInt(e, 8) & 0xff);
+    return kurz[e] ?? e;
+  });
+}
+
 /**
- * Lesarten eines Befehls für die Mustersuche: der Text selbst und eine Fassung ohne Quoting
- * (Zeilenfortsetzung, $IFS, $'…', Anführungszeichen und Backslashes entfernt). So fallen `git pu""sh` und Ähnliches auf.
+ * Lesart ohne Quoting: Zeilenfortsetzung, $'…' (aufgelöst), $IFS/${IFS…}, Anführungszeichen und Backslashes entfernt.
+ * So fallen `git pu""sh`, `git $'\x70ush'` und `git${IFS:0:1}push` auf.
  */
-function lesarten(befehl) {
-  const ohneQuoting = befehl
+function ohneQuoting(befehl) {
+  return befehl
     .replace(/\\\r?\n/g, '')
-    .replace(/\$\{IFS\}|\$IFS(?![A-Za-z0-9_])/g, ' ')
+    .replace(/\$'((?:[^'\\]|\\[\s\S])*)'/g, (_, inhalt) => ansiC(inhalt))
+    .replace(/\$\{IFS[^}]*\}|\$IFS(?![A-Za-z0-9_])/g, ' ')
     .replace(/\$(?=['"])/g, '')
     .replace(/["'\\]/g, '');
-  return ohneQuoting === befehl ? [befehl] : [befehl, ohneQuoting];
+}
+
+/**
+ * Entschärfte Lesart (nur um zu erkennen, was gemeint ist): Klammer-Expansion zusammengezogen (`{push,}` → `push`,
+ * `{p..p}` → `p`), Vorgabewerte von Variablen eingesetzt (`${u:-push}` → `push`), sonstige Variablen und Glob-Zeichen entfernt.
+ */
+function entschaerft(text) {
+  let x = text;
+  for (let i = 0; i < 5; i++) {
+    const vorher = x;
+    x = x.replace(/\{([^{}\s]*?)\.\.[^{}\s]*\}/g, '$1').replace(/\{([^{}\s]*,[^{}\s]*)\}/g, (_, inhalt) => inhalt.split(',').join(''));
+    if (x === vorher) break;
+  }
+  return x
+    .replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=+?]([^}]*)\}/g, '$1')
+    .replace(/\$\{[^}]*\}|\$[A-Za-z0-9_@*#?$!-]/g, '')
+    .replace(/[?*[\]]/g, '');
+}
+
+/** Sätze eines Textes (getrennt an ; & | ( ) ` Zeilenumbruch) als Wortlisten; `nachPipe` = der Satz bekommt Text aus einer Pipe. */
+function saetze(text) {
+  const teile = text.split(/([;&|()`\n])/);
+  const out = [];
+  for (let i = 0; i < teile.length; i += 2) {
+    const woerter = teile[i].trim().split(/\s+/).filter(Boolean);
+    if (woerter.length) out.push({ woerter, nachPipe: i > 0 && teile[i - 1] === '|' && teile[i - 2] !== '' });
+  }
+  return out;
+}
+
+/** Indizes der Wörter in Befehlsstellung: erstes Wort nach Zuweisungen; nach einem Vorsatz oder find -exec alle weiteren (großzügig). */
+function befehlsStellen(woerter) {
+  const stellen = new Set();
+  let i = 0;
+  while (i < woerter.length && ZUWEISUNG.test(woerter[i])) i++;
+  if (i < woerter.length) {
+    stellen.add(i);
+    if (VORSATZ.has(basis(woerter[i]))) for (let j = i + 1; j < woerter.length; j++) stellen.add(j);
+  }
+  for (let j = 0; j < woerter.length - 1; j++) if (FIND_EXEC.has(woerter[j])) for (let k = j + 1; k < woerter.length; k++) stellen.add(k);
+  return [...stellen].sort((a, b) => a - b);
+}
+
+/** Klammer-Expansion, aus der ein Wort entstehen kann (`{push,}`, `de{p,}loy`, `{p..p}`)? JSON wie `{a:1,b:2}` zählt nicht. */
+function klammerExpansion(text) {
+  for (const m of text.matchAll(/\{([^{}\s]*)\}/g)) {
+    const inhalt = m[1];
+    if (inhalt.includes('..')) return true;
+    if (inhalt.includes(',') && inhalt.split(',').some((teil) => WORTARTIG.test(teil))) return true;
+  }
+  return false;
+}
+
+/**
+ * Verschleierung? Liefert die vermutete Aktion ('push' | 'merge' | 'deploy' | '' für „unklar“) oder null (nichts gefunden).
+ * Prüft den Befehl selbst und die Lesart ohne Quoting.
+ */
+function verschleierung(roh, ohne) {
+  const texte = roh === ohne ? [roh] : [roh, ohne];
+  if (texte.some((x) => /(^|[\s/=])git-merge\b/i.test(x))) return 'merge';
+  if (texte.some((x) => /(^|[\s/=])git-(push|send-pack|http-push|receive-pack)\b|\b(send-pack|http-push)\b/i.test(x))) return 'push';
+  if (texte.some((x) => /\bgit\b/i.test(x)) && texte.some((x) => /\balias\./i.test(x))) return 'push';
+  if (roh.includes("$'") || texte.some(klammerExpansion)) return '';
+  for (const text of texte) {
+    for (const { woerter, nachPipe } of saetze(text)) {
+      const stellen = befehlsStellen(woerter);
+      for (const k of stellen) {
+        const wort = woerter[k];
+        if (/[?*[\]$]/.test(wort)) return '';
+        if (SHELL.has(basis(wort)) && (nachPipe || woerter.slice(k + 1).some((w) => /[$`]/.test(w)))) return '';
+        if (basis(wort) === 'git') {
+          let j = k + 1;
+          while (j < woerter.length && woerter[j].startsWith('-')) j += GIT_MIT_WERT.has(woerter[j]) ? 2 : 1;
+          if (j < woerter.length && !/^[a-z-]+$/.test(woerter[j])) return 'push';
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/** Erkennung: regulärer Treffer (Priorität über alle Lesarten) und ob der Befehl verschleiert ist. */
+function analyse(befehl) {
+  const ohne = ohneQuoting(befehl);
+  const texte = [...new Set([befehl, ohne, entschaerft(ohne)])];
+  let treffer = null;
+  for (const [muster, aktion, stichwort] of MUSTER) {
+    if (texte.some((x) => muster.test(x))) { treffer = { stichwort, aktion }; break; }
+  }
+  const hinweis = verschleierung(befehl, ohne);
+  if (!treffer && hinweis !== null) {
+    const aktion = hinweis || (texte.some((x) => /\bgit\b/i.test(x)) ? 'push' : 'deploy');
+    treffer = { stichwort: STICHWORT_VERSCHLEIERT, aktion };
+  }
+  return { treffer, verschleiert: hinweis !== null, ohne };
 }
 
 /**
@@ -105,36 +252,63 @@ function werkzeugAufruf(befehl, ausnahme) {
 
 /**
  * Bewachter Befehl? Liefert `{ stichwort, aktion }` des ersten passenden Musters (Priorität über alle Lesarten) oder null.
+ * Verschleierte Befehle gelten im Zweifel als bewacht (Stichwort „verschleierter Befehl“, Aktion vermutet).
  * Mit `ausnahme` ist ein einfacher Aufruf des installierten cockpit-inbox ausgenommen (F3).
  */
 function bewacht(befehl, ausnahme) {
   if (typeof befehl !== 'string' || befehl.trim() === '') return null;
   if (ausnahme !== undefined && werkzeugAufruf(befehl, ausnahme)) return null;
-  const texte = lesarten(befehl);
-  for (const [muster, aktion, stichwort] of MUSTER) if (texte.some((x) => muster.test(x))) return { stichwort, aktion };
-  return null;
+  return analyse(befehl).treffer;
 }
 
 /**
- * Einfacher Befehl: höchstens 300 Zeichen, keine Verkettung/Umleitung/Ersetzung, keine Steuer- oder unsichtbaren Zeichen,
- * kein `$` (eine Ersetzung zeigt in der Freigabe nicht, was ausgeführt wird), keine Umgebungs-Zuweisung vorn,
- * bei git keine Schalter, die Ablage, Einstellungen oder ausgeführte Programme ändern; und der Befehl ist bewacht.
+ * Datei, die der Befehl ausführt (für die Skript-Bindung), so wie sie im Befehl steht; sonst null.
+ * Interpreter (`node`, `python3` …): das erste Argument. Sonst: das erste Wort, wenn es einen `/` enthält.
+ */
+function skriptDatei(befehl) {
+  const woerter = normiere(befehl).split(' ').filter(Boolean);
+  if (woerter.length === 0) return null;
+  if (INTERPRETER.test(basis(woerter[0]))) return woerter.length > 1 && !woerter[1].startsWith('-') ? woerter[1] : null;
+  return woerter[0].includes('/') ? woerter[0] : null;
+}
+
+/** sha256 eines Skript-Inhalts (Buffer oder Text) als 64 Kleinbuchstaben hex. Alle Aufrufer bilden den Hash hiermit. */
+function skriptSha256(inhalt) {
+  if (!Buffer.isBuffer(inhalt) && typeof inhalt !== 'string') throw new TypeError('Skript-Inhalt fehlt');
+  return crypto.createHash('sha256').update(inhalt).digest('hex');
+}
+
+/**
+ * Einfacher Befehl: höchstens 300 Zeichen, nur druckbares ASCII, keine Verkettung/Umleitung/Ersetzung, kein `$`,
+ * bewacht und nicht verschleiert, kein Vorsatz (`env`, `sudo`, `sh` …) und keine Umgebungs-Zuweisung vorn,
+ * bei git keine Schalter, die Ablage, Einstellungen oder ausgeführte Programme ändern; ein Skript-Pfad ohne Quoting,
+ * ein Interpreter nur mit Skript-Datei (kein Schalter davor).
  */
 function einfacherBefehl(befehl) {
-  if (typeof befehl !== 'string' || befehl.length > MAX_BEFEHL) return false;
-  if (VERKETTUNG.test(befehl) || STEUERZEICHEN.test(befehl) || UNSICHTBAR.test(befehl) || befehl.includes('$')) return false;
-  if (!bewacht(befehl)) return false;
-  const texte = lesarten(befehl);
-  if (texte.some((x) => ZUWEISUNG.test(normiere(x)))) return false;
+  if (typeof befehl !== 'string' || befehl.length > MAX_BEFEHL || !NUR_ASCII.test(befehl)) return false;
+  if (VERKETTUNG.test(befehl) || befehl.includes('$')) return false;
+  const { treffer, verschleiert, ohne } = analyse(befehl);
+  if (!treffer || verschleiert) return false;
+  const texte = befehl === ohne ? [befehl] : [befehl, ohne];
+  for (const x of texte) {
+    const erstes = normiere(x).split(' ')[0];
+    if (ZUWEISUNG.test(erstes) || VORSATZ.has(basis(erstes))) return false;
+  }
   if (texte.some((x) => /\bgit\b/i.test(x))) {
     for (const x of texte) for (const wort of normiere(x).split(' ')) if (GIT_SCHALTER.test(wort) || GIT_UMGEBUNG.test(wort)) return false;
   }
+  const woerter = normiere(befehl).split(' ');
+  if (INTERPRETER.test(basis(woerter[0])) && (woerter.length < 2 || woerter[1].startsWith('-'))) return false;
+  const skript = skriptDatei(befehl);
+  if (skript !== null && /["'\\]/.test(skript)) return false;
   return true;
 }
 
 /**
  * Unterschriebener Inhalt eines Tickets. Alle Felder müssen nicht leere Zeichenketten sein und dürfen keine
  * Zeilen- oder Steuerzeichen enthalten (sonst wäre der Inhalt mehrdeutig); sonst TypeError.
+ * Führt der Befehl ein Skript aus (`skriptDatei`), ist `t.skript_sha256` Pflicht und steht als 7. Zeile im Inhalt;
+ * sonst darf es nicht gesetzt sein.
  */
 function ticketInhalt(t) {
   if (!istObjekt(t)) throw new TypeError('Ticket fehlt');
@@ -142,7 +316,14 @@ function ticketInhalt(t) {
   for (const [name, wert] of felder) {
     if (!nichtLeer(wert) || ZEILENZEICHEN.test(wert)) throw new TypeError('Ticket-Feld ungültig: ' + name);
   }
-  return [FORMAT, ...felder.map(([, wert]) => wert)].join('\n');
+  const zeilen = [FORMAT, ...felder.map(([, wert]) => wert)];
+  if (skriptDatei(t.befehl) !== null) {
+    if (typeof t.skript_sha256 !== 'string' || !HEX64.test(t.skript_sha256)) throw new TypeError('Ticket-Feld ungültig: skript_sha256');
+    zeilen.push('skript-sha256 ' + t.skript_sha256);
+  } else if (t.skript_sha256 !== undefined && t.skript_sha256 !== null) {
+    throw new TypeError('Ticket-Feld ungültig: skript_sha256 ohne Skript');
+  }
+  return zeilen.join('\n');
 }
 
 /** SHA-256 des Ticket-Inhalts, 32 Bytes roh (für @simplewebauthn/server, F5). */
@@ -240,8 +421,9 @@ function pruefeZeit(freigabe, jetzt) {
 /**
  * Gilt das Ticket im Eintrag für genau diesen Befehl in genau diesem Projekt jetzt? Reihenfolge fest:
  * kein_ticket · nicht_freigegeben · abgelehnt · zurueckgezogen · verbraucht · kein_einfacher_befehl · andere_aktion ·
- * anderer_befehl · anderes_projekt · Zeit (zeitfenster/abgelaufen) · Unterschrift.
+ * anderer_befehl · anderes_projekt · anderes_skript · Zeit (zeitfenster/abgelaufen) · Unterschrift.
  * `verbraucht(id)` muss genau `false` liefern; fehlt die Hilfe oder wirft sie, gilt das Ticket als verbraucht.
+ * `skriptSha256`: aktueller Hash der Datei aus `skriptDatei(befehl)` (vom Aufrufer gelesen); nur bei Skript-Befehlen nötig.
  */
 function ticketGueltig(eintrag, optionen) {
   try {
@@ -258,9 +440,13 @@ function ticketGueltig(eintrag, optionen) {
     if (bewacht(o.befehl)?.aktion !== ticket.aktion) return nein('andere_aktion');
     if (typeof ticket.befehl !== 'string' || normiere(o.befehl) !== normiere(ticket.befehl)) return nein('anderer_befehl');
     if (!nichtLeer(o.projekt) || o.projekt !== eintrag.projekt) return nein('anderes_projekt');
+    if (skriptDatei(o.befehl) !== null) {
+      if (typeof o.skriptSha256 !== 'string' || !HEX64.test(o.skriptSha256) || o.skriptSha256 !== ticket.skript_sha256) return nein('anderes_skript');
+    }
     const zeit = pruefeZeit(ticket.freigabe, o.jetzt);
     if (!zeit.ok) return zeit;
-    const t = { id: eintrag.id, projekt: eintrag.projekt, aktion: ticket.aktion, befehl: ticket.befehl, ausgestellt: ticket.freigabe.ausgestellt };
+    const t = { id: eintrag.id, projekt: eintrag.projekt, aktion: ticket.aktion, befehl: ticket.befehl, ausgestellt: ticket.freigabe.ausgestellt,
+      skript_sha256: ticket.skript_sha256 };
     return pruefeUnterschrift(t, ticket.freigabe.unterschrift, o.schluessel);
   } catch {
     return nein('fehler');
@@ -290,7 +476,7 @@ function ticketZustand(ticket, optionen) {
 
 module.exports = {
   AKTIONEN, GUELTIG_MIN, CHALLENGE_MIN,
-  bewacht, werkzeugAufruf, normiere, einfacherBefehl,
+  bewacht, werkzeugAufruf, normiere, einfacherBefehl, skriptDatei, skriptSha256,
   ticketInhalt, ticketChallenge, challengeBytes,
   pruefeUnterschrift, pruefeZeit, ticketGueltig, ticketZustand,
 };
