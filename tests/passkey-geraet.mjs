@@ -24,10 +24,14 @@ export function neuesGeraet({ rpId, origin }) {
   const credId = crypto.randomBytes(32);
   const rpHash = crypto.createHash('sha256').update(rpId).digest();
   let nutzer = null;
-  const client = (typ, challenge, herkunft = origin) => Buffer.from(JSON.stringify({ type: typ, challenge, origin: herkunft, crossOrigin: false }));
+  const client = (typ, challenge, herkunft = origin, crossOrigin = false) => Buffer.from(JSON.stringify({ type: typ, challenge, origin: herkunft, crossOrigin }));
 
   return {
     id: b64(credId),
+    /** Öffentlicher Schlüssel als JWK (für die Schlüsseldatei der Ticket-Prüfung) */
+    jwk,
+    rpId,
+    origin,
     /** Antwort auf navigator.credentials.create() */
     registriere(optionen, { herkunft, ohneNutzerpruefung = false } = {}) {
       nutzer = optionen.user.id;
@@ -41,9 +45,9 @@ export function neuesGeraet({ rpId, origin }) {
       };
     },
     /** Antwort auf navigator.credentials.get() */
-    melde(optionen, { herkunft, andererSchluessel = false } = {}) {
-      const cdj = client('webauthn.get', optionen.challenge, herkunft);
-      const authData = Buffer.concat([rpHash, Buffer.from([0x01 | 0x04]), Buffer.alloc(4)]);
+    melde(optionen, { herkunft, andererSchluessel = false, ohneNutzerpruefung = false, typ = 'webauthn.get', crossOrigin = false } = {}) {
+      const cdj = client(typ, optionen.challenge, herkunft, crossOrigin);
+      const authData = Buffer.concat([rpHash, Buffer.from([ohneNutzerpruefung ? 0x01 : 0x01 | 0x04]), Buffer.alloc(4)]);
       const schluessel = andererSchluessel ? crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey : privateKey;
       const signatur = crypto.sign('sha256', Buffer.concat([authData, crypto.createHash('sha256').update(cdj).digest()]), schluessel);
       return {
