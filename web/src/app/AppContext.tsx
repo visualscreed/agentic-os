@@ -20,7 +20,7 @@ interface Ctx {
   orbit3d: boolean; setOrbit3d: (b: boolean) => void;
   /** Die Bühne auf „Heute“ ist ganz verdeckt (am Handy liegt das Blatt darüber): der Orbit ruht so lange */
   buehneVerdeckt: boolean; setBuehneVerdeckt: (b: boolean) => void;
-  /** Blatt eines Projekts (2D: Antippen; 3D: zweites Tippen auf das Projekt im Fokus) */
+  /** Blatt eines Projekts (2D: Antippen; 3D am Handy: zweites Tippen auf das Projekt im Fokus) */
   projektSheet: string | null; setProjektSheet: (slug: string | null) => void;
   /** Orbit: Projekt im Fokus und gewähltes Objekt */
   fokusProjekt: string | null; setFokusProjekt: (slug: string | null) => void;

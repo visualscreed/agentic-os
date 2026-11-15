@@ -112,7 +112,7 @@ Die Bühne hält diesen Zustand nicht selbst. Sie zeigt ihn an und meldet Wünsc
 | `setzeAuswahl(id \| null)` | Erstes Tippen auf einen Punkt im Fächer (Vorschau) |
 | `oeffne(objekt)` | Zweites Tippen oder „Öffnen“. Navigiert zu `objekt.ziel` mit Übergang (gemeinsames Element `obj`, siehe 3) |
 | `oeffneInbox()` | Tippen auf das HQ. Kein Seitenwechsel mehr: Desktop öffnet die Ebene „Als Nächstes“ (bleibt stehen, Fokus auf `#lay-next`), Handy scrollt zu „Als Nächstes“ (Ruhefassung ohne Animation). Die Hülle zählt dafür `inboxRuf` hoch (`rufeInbox()`) |
-| `oeffneProjekt(slug)` | Blatt des Projekts öffnen (`ProjektSheet`, Zustand `projektSheet` der Hülle): 2D beim Antippen, 3D beim zweiten Tippen auf das Projekt im Fokus |
+| `oeffneProjekt(slug)` | Blatt des Projekts öffnen (`ProjektSheet`, Zustand `projektSheet` der Hülle): 2D beim Antippen, 3D nur am Handy beim zweiten Tippen auf das Projekt im Fokus (am Desktop bleibt die Fokus-Ebene, SPEC 7) |
 
 ## 3. Was die Bühne zusätzlich nutzen darf
 

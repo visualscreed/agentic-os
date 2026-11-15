@@ -15,7 +15,7 @@ import { Zaehler } from '../Stage';
 import type { OrbitProps } from '../schnittstelle';
 import { OrbitScene, type LabelPos, type SceneProjekt, type Tier, type Tokens } from './scene';
 import { OrbitMini } from './OrbitMini';
-import { kapselKasten, loeseUeberdeckungen, platziere, wunschOben, type Hindernis, type Kasten, type Mass, type Rechteck } from '../etiketten';
+import { kapselKasten, kastenMitLage, loeseUeberdeckungen, platziere, wunschOben, type Hindernis, type Kasten, type Mass, type Rechteck } from '../etiketten';
 
 /** Freier Bereich der Bühne am Handy (Koordinaten der Bühne): unter der Kopfzeile, über dem Griff; darunter liegen Suche und Navigation.
  *  Gelesen werden Lage-Werte des Layouts (nicht getBoundingClientRect): sie stimmen auch, während Leisten ein- und ausfahren. */
@@ -74,7 +74,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
   const tags = useRef(new Map<string, HTMLElement>());
   const mass = useRef(new Map<string, Mass>());   // Größe der Etikett-Kapseln (gemessen, nicht je Bild)
   const frei = useRef<Rechteck | null>(null);     // freier Bereich der Bühne am Handy
-  const wechsel = useRef(new Set<string>()); const kollT = useRef(0); // Desktop: Etiketten, die wegen Überdeckung auf die andere Seite wechseln
+  const wechsel = useRef(new Set<string>()); const kollT = useRef(0); // Etiketten, die wegen Überdeckung auf die andere Seite wechseln
   const [tierNow, setTierNow] = useState<Tier>(tier);
   const [hint, setHint] = useState(false);
   const ruhig = wartet === 0;
@@ -122,7 +122,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
     const lbl = (l: LabelPos[]) => {
       const core = l.find((q) => q.id === 'core'); const mobil = window.innerWidth < 900; const fok = fokusRef.current;
       const W = h.clientWidth, H = h.clientHeight;
-      const basis: Kasten[] = []; const gegen = new Map<string, Kasten>(); // Desktop: Etiketten-Kästen auf der Wunschseite und auf der anderen Seite
+      const basis: Kasten[] = []; const gegen = new Map<string, Kasten>(); // Kästen der Etiketten auf ihrer Seite und auf der Gegenseite (für die Überdeckungen)
       for (const p of l) {
         const el = tags.current.get(p.id); if (!el) continue;
         const projekt = p.id !== 'core' && !p.id.startsWith('sat:');
@@ -139,14 +139,20 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
         let up = ty === p.y && wunschOben({ x: p.x, y: p.y, r }, core.y, H, !mobil) && !(fok && mobil && p.y - p.r - 46 < 104);
         const m = mass.current.get(p.id); const f = frei.current;
         if (mobil && !fok && f && m) {
-          // Handy, Übersicht: Etikett im freien Bereich halten (nie unter Kopfzeile, Griff, Suche, Navigation), notfalls auf der anderen Seite des Körpers
-          const lage = platziere({ x: p.x, y: ty, r }, m, f, up, el.dataset.up ? el.dataset.up === '1' : undefined);
-          up = lage.oben;
-          const sx = lage.sx.toFixed(1) + 'px', sy = lage.sy.toFixed(1) + 'px';
-          if (el.dataset.sxv !== sx) { el.dataset.sxv = sx; el.style.setProperty('--sx', sx); el.dataset.sx = lage.sx ? '1' : ''; }
+          // Handy, Übersicht: Etikett im freien Bereich halten (nie unter Kopfzeile, Griff, Suche, Navigation), notfalls auf der anderen Seite des Körpers.
+          // Überdeckt es ein anderes Etikett, wechselt es nur auf eine Gegenseite, die platziere ebenfalls im freien Bereich hält.
+          const q = { x: p.x, y: ty, r };
+          const lage = platziere(q, m, f, up, el.dataset.pl ? el.dataset.pl === '1' : undefined); el.dataset.pl = lage.oben ? '1' : '0';
+          const andere = platziere(q, m, f, !lage.oben);
+          basis.push({ id: p.id, ...kastenMitLage(q, m, lage), z: p.z });
+          if (andere.oben !== lage.oben) gegen.set(p.id, { id: p.id, ...kastenMitLage(q, m, andere), z: p.z });
+          const wahl = andere.oben !== lage.oben && wechsel.current.has(p.id) ? andere : lage;
+          up = wahl.oben;
+          const sx = wahl.sx.toFixed(1) + 'px', sy = wahl.sy.toFixed(1) + 'px';
+          if (el.dataset.sxv !== sx) { el.dataset.sxv = sx; el.style.setProperty('--sx', sx); el.dataset.sx = wahl.sx ? '1' : ''; }
           if (el.dataset.syv !== sy) { el.dataset.syv = sy; el.style.setProperty('--sy', sy); }
         } else {
-          if (el.dataset.syv) { delete el.dataset.syv; delete el.dataset.sxv; el.style.removeProperty('--sy'); }
+          if (el.dataset.syv) { delete el.dataset.syv; delete el.dataset.sxv; delete el.dataset.pl; el.style.removeProperty('--sy'); }
           // seitlich ganz im Bild, Rand nach der echten Breite des Etiketts
           const halb = Math.max(30, (m?.w ?? 132) / 2 + 6); const sh = Math.min(Math.max(p.x, halb), W - halb) - p.x;
           if (Math.abs(sh) > .5 || el.dataset.sx) { el.style.setProperty('--sx', sh.toFixed(1) + 'px'); el.dataset.sx = sh ? '1' : ''; }
@@ -158,9 +164,10 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
         }
         if (el.dataset.up !== (up ? '1' : '0')) { el.dataset.up = up ? '1' : '0'; el.classList.toggle('o3tag--up', up); }
       }
-      // Desktop: Überdeckungen auflösen. Hindernisse sind die HQ-Zeile (nur in der Übersicht sichtbar) und die sichtbaren Zahl-Abzeichen.
+      // Überdeckungen auflösen (in der Übersicht, am Desktop auch im Fokus). Hindernisse: die HQ-Zeile (nur in der Übersicht sichtbar) und die
+      // sichtbaren Zahl-Abzeichen. Am Handy im Fokus bleibt es bei der festen Regel oben (keine Kästen).
       const jetzt = performance.now();
-      if (mobil || !core) { if (wechsel.current.size) wechsel.current = new Set(); }
+      if (!core || !basis.length) { if (wechsel.current.size) wechsel.current = new Set(); }
       else if (jetzt - kollT.current > UEBERDECKUNG_MS) {
         kollT.current = jetzt; const hb = h.getBoundingClientRect(); const fest: Hindernis[] = [];
         const hq = tags.current.get('core')?.querySelector('.o3core__label'); if (hq && !fok) fest.push(relativ(hq.getBoundingClientRect(), hb));

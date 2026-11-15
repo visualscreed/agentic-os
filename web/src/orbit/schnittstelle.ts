@@ -42,7 +42,7 @@ export interface OrbitAktionen {
   oeffne: (objekt: OrbitObjekt) => void;
   /** Tippen auf das HQ: Desktop öffnet die Ebene „Als Nächstes“, Handy scrollt dorthin */
   oeffneInbox: () => void;
-  /** Blatt eines Projekts öffnen (2D: Antippen; 3D: zweites Tippen) */
+  /** Blatt eines Projekts öffnen (2D: Antippen; 3D: zweites Tippen, nur am Handy – am Desktop bleibt die Fokus-Ebene) */
   oeffneProjekt: (slug: string) => void;
 }
 
