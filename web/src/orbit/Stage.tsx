@@ -1,14 +1,14 @@
-// 2D-Fassung der Orbit-Bühne: sofort da, ohne Canvas. Sie ist der Stand beim Laden und der Rückfall (Bewegung reduziert, Datensparen,
-// kein WebGL, Software-Grafik, Akku, zu langsam). Agenten und Kern sind echte Schaltflächen; Antippen öffnet das Blatt des Agenten.
+// 2D-Fassung der Orbit-Bühne (D1j, SPEC 2 und 9): sofort da, ohne Canvas. Sie ist der Stand beim Laden und der Rückfall (Bewegung reduziert,
+// Datensparen, kein WebGL, Software-Grafik, Akku, zu langsam). HQ in der Mitte, Projekte als Scheiben in ihrer Farbe auf ihren Plätzen
+// (eine oder zwei Bahnen). HQ und Projekte sind echte Schaltflächen: HQ führt zu „Als Nächstes“, ein Projekt öffnet sein Blatt.
 import { useLayoutEffect, useRef, type CSSProperties } from 'react';
-import type { AgentLage } from '../api/typen';
-import { ZUSTAND_KURZ } from '../data/ableitungen';
+import type { ProjektLage } from '../api/typen';
+import { abzeichenSichtbar, bahn2d, bahnenVon, CY_2D, dichte2D, kurzName, pos2d, projVariablen, zeile } from '../data/projekte';
 import { Icon } from '../components/Icon';
-import { AgentMark, idStyle } from '../components/AgentGlyph';
-import { identitaetVon } from '../config/identitaeten';
+import { ProjektMark } from '../components/ProjektMark';
 
 /** Zahl am Kern: zählt beim ersten Erscheinen hoch (700 ms). Schreibt nur den Text dieses einen Elements, die Bühne wird dabei
- *  nicht neu aufgebaut (sonst kostet jedes Bild der Animation einen Durchlauf über alle Agenten). Ruhefassung: sofort der Endwert. */
+ *  nicht neu aufgebaut (sonst kostet jedes Bild der Animation einen Durchlauf über alle Projekte). Ruhefassung: sofort der Endwert. */
 export function Zaehler({ ziel, ms = 700 }: { ziel: number; ms?: number }) {
   const ref = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -26,50 +26,56 @@ export function Zaehler({ ziel, ms = 700 }: { ziel: number; ms?: number }) {
   return <span ref={ref} />;
 }
 
-// Plätze auf der Bahn (Prozent der Bühne): fünf im Fünfeck, oben beginnend; bei anderer Anzahl gleichmäßig verteilt
-const WINKEL = [-90, -18, 54, 126, 198];
-const RX = 37, RY = 33, CY = 47;
-export const orbPos = (i: number, n: number) => {
-  const a = ((n === 5 ? WINKEL[i] : -90 + (360 / Math.max(1, n)) * i) * Math.PI) / 180;
-  return { x: 50 + RX * Math.cos(a), y: CY + RY * Math.sin(a) };
-};
+/** Engerer Ring um das HQ (Objekte ohne Projekt kreisen in 3D dort; in 2D nur angedeutet) */
+const HQ_RING = { rx: 11, ry: 9.5 };
 
-interface Props { lage: readonly AgentLage[]; wartet: number; ueber: number; treffer: ReadonlySet<string>; aktiv: string | null; onAgent: (id: string) => void; onKern: () => void }
+interface Props { projekte: readonly ProjektLage[]; wartet: number; ueber: number; treffer: ReadonlySet<string>; aktiv: string | null; onProjekt: (slug: string) => void; onKern: () => void }
 
-export function Stage({ lage, wartet, ueber, treffer, aktiv, onAgent, onKern }: Props) {
+export function Stage({ projekte, wartet, ueber, treffer, aktiv, onProjekt, onKern }: Props) {
   const ruhig = wartet === 0;
+  const bahnen = bahnenVon(projekte);
+  // 2D richtet sich nur nach der Menge (Regel der schmalen Bühne): Scheibe 58 px mit Zeile bis 6, 46 px ohne Zeile bis 10, darüber 36 px nur Marke
+  const d = dichte2D(projekte.length);
   return (
-    <div className={`stage${ruhig ? ' stage--ruhig' : ''}${ueber ? ' stage--dringend' : ''}`} role="group" aria-label="Agenten-Team, Zustand auf einen Blick">
+    <div className={`stage stage--projekte${ruhig ? ' stage--ruhig' : ''}${ueber ? ' stage--dringend' : ''}`} data-dichte={d} data-bahnen={bahnen} role="group" aria-label="HQ und Projekte, Lage auf einen Blick">
       <div className="stage__sweep" aria-hidden="true" />
       <svg className="stage__svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-        <ellipse className="stage__orbit" cx="50" cy={CY} rx={RX} ry={RY} />
-        <ellipse className="stage__orbit stage__orbit--in" cx="50" cy={CY} rx={RX - 18} ry={RY - 16} />
-        {lage.map((l, i) => {
-          if (!l.offen) return null;
-          const p = orbPos(i, lage.length);
-          return <line key={l.agent.id} className="stage__beam" x1={p.x} y1={p.y} x2="50" y2={CY} vectorEffect="non-scaling-stroke" />;
+        {Array.from({ length: bahnen }, (_, b) => { const e = bahn2d(b, bahnen); return <ellipse key={b} className="stage__orbit" cx="50" cy={CY_2D} rx={e.rx} ry={e.ry} />; })}
+        <ellipse className="stage__orbit stage__orbit--in" cx="50" cy={CY_2D} rx={HQ_RING.rx} ry={HQ_RING.ry} />
+        {projekte.map((l) => {
+          if (!l.offen) return null; // Verbindung zum HQ nur bei offenen Fragen
+          const p = pos2d(l.platz, bahnen);
+          return <line key={l.slug} className={`stage__beam${l.ueberfaellig ? ' stage__beam--ueber' : ''}`} x1={p.x} y1={p.y} x2="50" y2={CY_2D} vectorEffect="non-scaling-stroke" />;
         })}
       </svg>
-      <button type="button" className={`core${ruhig ? ' core--ruhig' : ''}`} onClick={onKern}>
+      <button type="button" className={`core core--hq${ruhig ? ' core--ruhig' : ''}`} onClick={onKern}>
         <span className="core__glow" aria-hidden="true" />
+        <span className="core__hq" aria-hidden="true">HQ</span>
         <span className="core__num">{ruhig ? <Icon name="check" size={40} /> : <Zaehler ziel={wartet} />}</span>
         <span className="core__label">{ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}</span>
-        <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}. Zur Inbox</span>
+        {ueber > 0 && <span className="core__over" aria-hidden="true">{ueber} überfällig</span>}
+        <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}. HQ: Inbox zeigen</span>
       </button>
-      {lage.map((l, i) => {
-        const p = orbPos(i, lage.length);
-        const extra = `${l.offen ? `${l.offen} ${l.offen === 1 ? 'Frage' : 'Fragen'} offen. ` : ''}Details öffnen`;
+      {projekte.map((l) => {
+        const p = pos2d(l.platz, bahnen);
+        const oben = p.y < CY_2D - 18; // obere Hälfte: Name und Zeile über der Scheibe (sonst stoßen sie an den Kern)
         return (
-          <div key={l.agent.id} className="orbslot" style={{ left: `${p.x}%`, top: `${p.y}%`, '--i': i } as CSSProperties}>
-            <button type="button" className={`orb orb--${l.zustand}${treffer.has(l.agent.id) ? ' is-treffer' : ''}`} data-id={l.agent.id} aria-pressed={aktiv === l.agent.id} onClick={() => onAgent(l.agent.id)} style={idStyle(identitaetVon(lage, l.agent.id))}>
-              <span className="orb__disc" aria-hidden="true">
-                <span className="orb__glow" /><span className="orb__ring" /><span className="orb__pulse" />
-                <AgentMark id={l.agent.id} size={40} className="orb__mark" />
+          <div key={l.slug} className="orbslot" style={{ left: `${p.x}%`, top: `${p.y}%`, '--i': l.platz.index } as CSSProperties}>
+            <button type="button" className={`orb orb--projekt orb--${l.zustand}${oben ? ' orb--oben' : ''}${l.ueberfaellig ? ' orb--ueber' : ''}${l.gedaempft ? ' orb--ged' : ''}${treffer.has(l.slug) ? ' is-treffer' : ''}`}
+              data-id={l.slug} aria-pressed={aktiv === l.slug} onClick={() => onProjekt(l.slug)} style={projVariablen(l) as CSSProperties}>
+              {/* Zahl und Lichtpunkte hängen an der Scheibe, auch wenn Name und Zeile über ihr stehen (obere Hälfte) */}
+              <span className="orb__koerper" aria-hidden="true">
+                <span className="orb__disc">
+                  <span className="orb__glow" /><span className="orb__ring" /><span className="orb__pulse" />
+                  <ProjektMark l={l} size={40} className="orb__mark" />
+                </span>
+                {/* H1: Zeigt die Zeile „N offen“ (Dichte voll), entfällt die Zahl an der Scheibe. Kompakt blendet die Zeile aus (auch für Screenreader), Zeichen nur sichtbar. */}
+                {abzeichenSichtbar(l, d, false) && <span className="orb__badge">{l.offen}</span>}
+                {l.neu > 0 && <span className="orb__neu">{Array.from({ length: Math.min(3, l.neu) }, (_, i) => <i key={i} />)}</span>}
               </span>
-              {l.offen > 0 && <span className="orb__badge" aria-hidden="true">{l.offen}</span>}
-              <span className="orb__name">{l.agent.name}</span>
-              <span className="orb__state">{ZUSTAND_KURZ[l.zustand]}</span>
-              <span className="sr-only">, {extra}</span>
+              <span className="orb__name">{kurzName(l.name)}</span>
+              <span className="orb__state">{zeile(l)}</span>
+              <span className="sr-only">{d === 'kompakt' ? `, ${zeile(l)}` : ''}{l.neu ? `, ${l.neu} neu seit deinem letzten Besuch` : ''}. Projekt öffnen</span>
             </button>
           </div>
         );

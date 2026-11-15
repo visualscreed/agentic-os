@@ -21,6 +21,8 @@ import { suche as sucheImIndex, GRUPPEN } from '../suche.mjs';
 import { bildMass, dateiRegel } from '../quellen/dateien.mjs';
 import { diffFuer } from '../quellen/skills.mjs';
 import { renderMarkdown } from '../markdown.mjs';
+import { verteile, mitNeu, BUDGET_MAX } from '../orbit.mjs';
+import { urheberNamen } from '../urheber.mjs';
 import { ladeStatisch } from './statisch.mjs';
 import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, cspEntwurf, MIME } from './kopfzeilen.mjs';
 import { ausschlussGrund, ENDUNGEN, MAX_BYTES } from '../gemeinsam.mjs';
@@ -338,11 +340,20 @@ export function erstelleApp(config, opts = {}) {
         skills: s.skills.filter((x) => x.status !== 'unverändert' && x.zeit && Date.parse(x.zeit) > t).length,
       };
       const letzte = {};
-      for (const p of s.register.projekte) letzte[p.slug] = s.artefakte.filter((x) => x.projekt === p.slug).slice(0, 3).map(kurz);
+      for (const p of s.register.projekte) letzte[p.slug] = s.artefakte.filter((x) => x.projekt === p.slug).slice(0, 4).map(kurz);
+      // D1j: Verteilung für die höchste Stufe (die Bühne kürzt nach `rang`), `neu` je Projekt seit dem letzten Besuch
+      const orbit = { tage: s.orbit.tage, projekte: mitNeu(s.orbit.projekte, s.orbit.objekte, t), objekte: verteile(s.orbit.objekte, BUDGET_MAX, t) };
+      // Urheber-Namen für jede Kennung, die in dieser Antwort vorkommt (B12: die Oberfläche zeigt Namen nur aus dieser Liste)
+      const ids = new Set(s.agenten.map((l) => l.agent.id));
+      for (const c of Object.values(s.commits)) for (const x of [...(c.main || []), ...(c.branches || [])]) ids.add(x.agent);
+      for (const l of Object.values(letzte)) for (const x of l) ids.add(x.von);
+      for (const x of s.skills) ids.add(x.agent);
+      for (const e of s.inbox) ids.add(e.von.agent);
+      for (const o of orbit.objekte) ids.add(o.agent);
       return sendeJson(req, res, 200, {
         system: { anzeige_name: config.anzeige_name, version: VERSION, index_zeit: new Date(s.zeit).toISOString(), generation: s.generation, scan_sekunden: config.scan_sekunden, letzter_besuch: seit, quellen: s.quellen, gedaechtnis: gedaechtnis.aktiv, agenten_live: false },
         register: s.register, inbox: s.inbox, fehler: s.fehler, stand: s.stand, commits: s.commits, skills: s.skills, erkannt: s.erkannt,
-        agenten: s.agenten, orbit: s.orbit, neu, artefakte_anzahl: s.artefakte.length, artefakte_letzte: letzte,
+        agenten: s.agenten, orbit, neu, artefakte_anzahl: s.artefakte.length, artefakte_letzte: letzte, urheber: urheberNamen(ids, config),
       });
     }
     if (a === 'artefakte' && !b) {

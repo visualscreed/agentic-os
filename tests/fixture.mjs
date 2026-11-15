@@ -47,7 +47,9 @@ export function starteHindsight() {
   })));
 }
 
-export function baueHeim(name = 'cockpit') {
+/** Wegwerf-Home mit Testdaten. `opts.registerProjekte` ersetzt am Ende die Projektliste des Registers (z. B. [] für „Register leer“);
+ *  die Inbox-Einträge entstehen vorher gegen das vollständige Register. */
+export function baueHeim(name = 'cockpit', opts = {}) {
   const heim = neuesHeim(name);
   const hq = neuesHq(heim);
   const p = (...t) => path.join(heim, ...t);
@@ -155,6 +157,10 @@ export function baueHeim(name = 'cockpit') {
   schreibe(path.join(agents, 'designer.md'), '---\nname: designer\ndescription: Entwurf und Gestaltung\n---\nPrompt\n');
   commit(agents, 'Stand nach Umzug', isoHer(10), 'hq');
 
+  // ── Mehr Projekte (opts.projekte = 5 | 20): Register vor der Inbox erweitern, damit die Fragen an die neuen Slugs gültig sind ──
+  const mehr = weitereProjekte(p, opts.projekte ?? 3);
+  if (mehr.register.length) neuesHq(heim, { projekte: [...leseRegister(heim).projekte, ...mehr.register] });
+
   // ── Inbox ──
   const env = { COCKPIT_JETZT: isoHer(0, 3) };
   const frage = inboxKommando(heim, ['frage', '--agent', 'designer', '--projekt', 'alpha', '--titel', 'Farbwahl Kalender: Variante A oder B?', '--text', 'Welche **Variante**?', '--option', 'a=Variante A', '--option', 'b=Variante B', '--empfehlung', 'a', '--grund', 'Besser lesbar', '--anhang', p('projects/alpha/design/d2/kalender-a-390.png'), '--frist', isoHer(0, 1)], { env: { ...env, CLAUDE_CODE_BRIDGE_SESSION_ID: 'rc_abc123' } }).aus;
@@ -165,7 +171,54 @@ export function baueHeim(name = 'cockpit') {
   schreibe(path.join(hq.inbox, '20261112-090000_alpha_kaputt.json'), '{ "schema": "cockpit.inbox/1", ');
   schreibe(path.join(hq.inbox, '20261112-090001_alpha_geheim.json'), JSON.stringify({ schema: 'cockpit.inbox/1', id: '20261112-090001_alpha_geheim', version: 1, erstellt: isoHer(1), aktualisiert: isoHer(1), projekt: 'alpha', art: 'frage', titel: 'Von Hand geschrieben', frage: 'Nimm ' + GEHEIM.anthropic, status: 'offen', von: { agent: 'coder' }, verlauf: [{ zeit: isoHer(1), status: 'offen', von: 'coder' }] }));
 
+  for (const [projekt, titel, frist] of mehr.fragen) inboxKommando(heim, ['frage', '--agent', 'designer', '--projekt', projekt, '--titel', titel, '--text', 'Bitte entscheiden.', ...(frist ? ['--frist', frist] : [])], { env });
+
+  // Namen, Status, Farbe und Zeichen der ersten Einträge (Slugs bleiben): für Belege mit erfundenen Projektnamen
+  if (opts.namen?.length) {
+    const r = leseRegister(heim);
+    opts.namen.forEach((n, i) => { if (!r.projekte[i]) return; for (const k of ['name', 'status', 'farbe', 'zeichen']) if (n[k] !== undefined) r.projekte[i][k] = n[k]; });
+    neuesHq(heim, { projekte: r.projekte });
+  }
+  if (opts.registerProjekte) neuesHq(heim, { projekte: opts.registerProjekte });
+
   return { heim, hq, p, ids: { frage, freigabe, info, erledigt } };
+}
+
+const leseRegister = (heim) => JSON.parse(fs.readFileSync(path.join(heim, 'hq/cockpit/projekte.json'), 'utf8'));
+const eintrag = (slug, name, status = 'aktiv') => ({ slug, name, status, repo: `~/projects/${slug}`, artefakt_ordner: ['design'], research_stichworte: [slug], hindsight_stand: `stand:${slug}`, angelegt: '2026-01-10' });
+const tNamen = { t05: 'Testprojekt 05 (Kunde)', t06: 'Testprojekt 06 mit einem sehr langen Namen' };
+
+/** Legt die zusätzlichen Projekte der Testdaten an und liefert ihre Register-Einträge und offenen Fragen ([projekt, titel, frist]).
+ *  8, 10 und 15: die ersten Testprojekte von 20 (10 bzw. 15 sichtbar). 5: delta (2 Commits, ein Entwurf) und epsilon (1 Commit, Frage mit Frist in der Zukunft).
+ *  20: t04 … t21 neben alpha, beta, gamma; t07 pausiert ohne Offenes und t21 abgeschlossen: je ein Commit von vor 30 Tagen und keine Artefakte,
+ *  damit nichts aus den letzten 7 Tagen sie anregt (t07 = leerer Platz, t21 = kein Teilnehmer). t08 pausiert mit offener Frage,
+ *  t09 abgeschlossen mit Artefakt von gestern. Fünf offene Fragen verteilt, eine überfällig. */
+function weitereProjekte(p, menge) {
+  const register = []; const fragen = [];
+  const repo = (slug, commits) => { const o = p(`projects/${slug}`); fs.mkdirSync(o, { recursive: true }); git(o, ['init', '-q', '-b', 'main']); schreibe(p(`projects/${slug}/README.md`), `# ${slug}\n`); commits.forEach(([text, zeit, autor], i) => { if (i) schreibe(p(`projects/${slug}/notiz-${i}.md`), text); commit(o, text, zeit, autor); }); };
+  if (menge === 5) {
+    repo('delta', [['Start Delta', isoHer(3), 'coder'], ['Entwurf Startseite', isoHer(1, 2), 'designer']]);
+    schreibe(p('projects/delta/design/start/index.html'), '<!doctype html><title>Delta</title><h1>Startseite</h1>', tagHer(1, 2));
+    schreibe(p('projects/delta/design/start/ARTEFAKT.md'), 'Startseite Delta\nErster Entwurf.\nAgent: designer\n', tagHer(1, 2));
+    repo('epsilon', [['Start Epsilon', isoHer(2, 4), 'coder']]);
+    register.push(eintrag('delta', 'Delta'), eintrag('epsilon', 'Epsilon'));
+    fragen.push(['epsilon', 'Epsilon: Termin bestätigen?', new Date(Date.now() + 2 * 86400000).toISOString()]);
+  } else if (menge === 8 || menge === 10 || menge === 15 || menge === 20) {
+    // 8, 10 und 15: dieselben Testprojekte, gekürzt (t04 … t09, t11 bzw. t16; t07 leerer Platz, also 8, 10 bzw. 15 sichtbar)
+    for (let n = 4; n <= menge + 1; n++) {
+      const slug = 't' + String(n).padStart(2, '0'); const ruhig = slug === 't07' || slug === 't21';
+      const status = slug === 't07' || slug === 't08' ? 'pausiert' : slug === 't09' || slug === 't21' ? 'abgeschlossen' : 'aktiv';
+      if (ruhig) repo(slug, [['Start', isoHer(30), 'coder']]);
+      else repo(slug, Array.from({ length: 1 + (n % 3) }, (_, i) => [`Schritt ${i + 1}`, isoHer(1 + ((n + i) % 5), i), i % 2 ? 'designer' : 'coder']));
+      if (!ruhig && slug !== 't09') schreibe(p(`projects/${slug}/design/bild-${slug}.png`), PNG, tagHer(n % 6, 1));
+      if (slug === 't09') schreibe(p(`projects/${slug}/design/abschluss.png`), PNG, tagHer(1));
+      register.push(eintrag(slug, tNamen[slug] ?? `Testprojekt ${String(n).padStart(2, '0')}`, status));
+    }
+    const slugs = new Set(register.map((e) => e.slug));
+    fragen.push(...[['t08', 'Pausiert: trotzdem weitermachen?', null], ['t04', 'Farbe für t04?', null], ['t11', 'Text für t11 freigeben?', isoHer(0, 2)],
+      ['t15', 'Bild für t15 wählen?', new Date(Date.now() + 86400000).toISOString()], ['t18', 'Termin für t18?', null]].filter(([slug]) => slugs.has(slug)));
+  }
+  return { register, fragen };
 }
 
 export function testConfig(heim, hindsightUrl, extra = {}) {

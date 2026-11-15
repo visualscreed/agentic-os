@@ -7,11 +7,12 @@
 //  kapsel, kristall = Reserve. Die Akzentfarbe sitzt nur an kleinen Details (Ringmarken, Linie, Leiterbahnen, Herz), nie auf der ganzen Fläche.
 import {
   AdditiveBlending, CapsuleGeometry, Color, CylinderGeometry, DodecahedronGeometry, Group, LatheGeometry, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial,
-  NormalBlending, PlaneGeometry, ShaderChunk, SphereGeometry, SRGBColorSpace, CanvasTexture, TorusGeometry, TorusKnotGeometry, Vector2, BoxGeometry, type BufferGeometry, type Material, type ShaderMaterial,
+  NormalBlending, PlaneGeometry, ShaderChunk, SphereGeometry, SRGBColorSpace, CanvasTexture, TorusGeometry, TorusKnotGeometry, Vector2, BoxGeometry, Sprite, SpriteMaterial, type BufferGeometry, type Material, type ShaderMaterial, type Vector3,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { BewegungArt, Identitaet } from '../../data/identitaet';
-import { GLUT, STIMMUNG, type KoerperTon } from './stimmung';
+import { GLUT, PROJEKT, STIMMUNG, ZEICHEN, zeichenFarbe, type KoerperTon } from './stimmung';
+import { hashS } from './plaetze';
 import { GRENZEN, schuetzeMaterial } from './schutz';
 
 export interface FormState { z: 'arbeitet' | 'wartet' | 'bereit' | 'still' | 'fehler'; arb: number; dm: number; slow: number; hl: number; beat: number }
@@ -29,11 +30,12 @@ export interface AgentForm {
   dispose(): void;
 }
 export interface FormOpts { hi: boolean; rimMat: ShaderMaterial }
+/** D1j: Projektkörper mit dem Zeichen, das der Kamera zugewandt auf dem Glas liegt (Richtung zur Kamera, im Raum des Körpers, normiert) */
+export interface ProjektForm extends AgentForm { face(dir: Vector3): void; /** nur Kontrastmessung: Zeichen aus- und einblenden */ zeichen(an: boolean): void; /** gedämpft: Kugel heller (Hell), Zeichenfarbe danach (H3) */ gedaempft(an: boolean): void }
 /** Größe der Formen in der Szene (D1e: 1,2; D1f: 0,84; D1g: 0,96, damit das Material zur Geltung kommt, die Mitte bleibt frei) */
 export const FORM_SCALE = 0.96;
 
 const L = (a: number, b: number, m: number) => a + (b - a) * m;
-const hashS = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967295; };
 
 function circuitTex(): CanvasTexture {
   const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d')!;
@@ -68,8 +70,9 @@ function tonFarbe(s: KoerperTon, ton: Color): readonly [number, number, number] 
  *  Greift auch dort, wo kein Rim-Mantel liegt (Würfel). Werte setzt scene.ts je Stimmung über `famEdge`. */
 export const famEdge = { light: { value: new Color(.30, .42, .62) }, dark: { value: 0 }, pw: { value: 3.2 } };
 /** `ton` = Körperton der Identität (farbe[2]). Lichtkante und Innenleuchten sind je Material eigene Uniformen (Kantenfarbe = gemeinsames
- *  Kantenlicht, zum Glow-Ton gemischt); Abdunkelung und Potenz der Kante bleiben gemeinsam. Kein neues Shadermerkmal, keine Textur. */
-function famMat(kind: Kind, extra: ConstructorParameters<typeof MeshPhysicalMaterial>[0] = {}, ton: Color) {
+ *  Kantenlicht, zum Glow-Ton gemischt); Abdunkelung und Potenz der Kante bleiben gemeinsam. Kein neues Shadermerkmal, keine Textur.
+ *  innerK = Anteil des Innenleuchtens (D1j: Projektkugel 0,5, siehe PROJEKT.innerK). */
+function famMat(kind: Kind, extra: ConstructorParameters<typeof MeshPhysicalMaterial>[0] = {}, ton: Color, innerK = 1) {
   const { d, h } = FAM[kind];
   const cD = tonFarbe(d, ton), cH = tonFarbe(h, ton); const glow = glowTon(ton);
   const inner = { value: new Color(0, 0, 0) }; const edgeC = { value: new Color().copy(famEdge.light.value) };
@@ -83,7 +86,7 @@ function famMat(kind: Kind, extra: ConstructorParameters<typeof MeshPhysicalMate
   const mood = (mm: number) => {
     m.color.setRGB(L(cD[0], cH[0], mm), L(cD[1], cH[1], mm), L(cD[2], cH[2], mm));
     m.metalness = L(d.met, h.met, mm); m.roughness = Math.max(GRENZEN.rauMin, L(d.ro, h.ro, mm)); m.clearcoat = L(d.cc, h.cc, mm); m.clearcoatRoughness = Math.max(GRENZEN.rauMin, L(d.ccr, h.ccr, mm)); m.envMapIntensity = L(d.env, h.env, mm);
-    inner.value.copy(glow).multiplyScalar(L(d.innen, h.innen, mm));                     // Innenleuchten (Dunkel), in Hell 0
+    inner.value.copy(glow).multiplyScalar(L(d.innen, h.innen, mm) * innerK);            // Innenleuchten (Dunkel), in Hell 0
     edgeC.value.copy(famEdge.light.value).lerp(glow, L(d.kante, h.kante, mm));          // Lichtkante: Einheitslicht (von scene.ts je Stimmung gesetzt) → Glow-Ton
   };
   return { m, mood };
@@ -221,5 +224,55 @@ export function buildAgentForm(idt: Identitaet, o: FormOpts): AgentForm {
     tick: (t, dt, s, idx) => { pat(t, s); ticks.forEach((f) => f(t, dt, s, idx)); },
     variante: (durchsichtig) => { const soll = durchsichtig || lastDim < .995; for (const mt of mats) { if (mt instanceof MeshBasicMaterial) continue; if (mt.transparent !== soll) { mt.transparent = soll; mt.needsUpdate = true; } } },
     dispose: () => { mats.forEach((m) => m.dispose()); geos.forEach((g) => g.dispose()); textures.forEach((x) => x.dispose()); },
+  };
+}
+
+
+// ---------- D1j: Projektkörper (EIN Körper für alle Projekte) ----------
+/** Zeichen als Textur (128 px, keine Datei, keine Netzanfrage). Die Farbe sitzt in der Textur (H3: zeichenFarbe je Stimmung, mit Kontur),
+ *  das Material bleibt weiß. Neu gezeichnet wird nur beim Wechsel der Stimmung. */
+function zeichneZeichen(c: HTMLCanvasElement, z: string, f: { fill: string; kontur: string }) {
+  const g = c.getContext('2d')!; g.clearRect(0, 0, 128, 128); g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = `600 ${z.length > 1 ? 58 : 74}px "Geist Variable", system-ui, sans-serif`;
+  g.lineJoin = 'round'; g.lineWidth = ZEICHEN.konturPx; g.strokeStyle = f.kontur; g.globalAlpha = ZEICHEN.konturDeckkraft; g.strokeText(z, 64, 70);
+  g.globalAlpha = 1; g.fillStyle = f.fill; g.fillText(z, 64, 70);
+}
+/**
+ * „Glaskugel“: Kugel aus getöntem Glas in der Körperfarbe des Projekts (dieselbe Materialfamilie wie die Agenten: D1i-Nachtglas in Dunkel,
+ * D1h-Farbglas in Hell), das Zeichen (1–2 Buchstaben) liegt der Kamera zugewandt auf dem Glas. Den Ring um die Kugel bildet der Zustandsring
+ * der Szene (Zustand = Ring, Identität = Fläche); der Körper hat keinen eigenen Metallring. HQ = Perle mit drei Ringen, Projekt = Kugel mit einem Ring.
+ */
+export function buildProjektForm(idt: Identitaet, zeichen: string, o: FormOpts): ProjektForm {
+  const root = new Group(); const group = new Group(); group.add(root); group.scale.setScalar(FORM_SCALE);
+  const ph = hashS(idt.id) * 6.283;
+  let dimNow = 1, lastDim = 1;
+  const f = famMat('body', { roughness: .2 }, new Color(idt.farbe[2]), PROJEKT.innerK);
+  const R = .40;
+  const kugel = new SphereGeometry(R, o.hi ? 56 : 32, o.hi ? 40 : 22), mantel = new SphereGeometry(R * 1.035, o.hi ? 40 : 20, o.hi ? 28 : 14);
+  root.add(new Mesh(kugel, f.m)); root.add(new Mesh(mantel, o.rimMat));
+  // Zeichen: Sprite (immer zur Kamera), liegt auf der Glasfläche; die Szene setzt die Richtung je Bild (face)
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const tex = new CanvasTexture(c); tex.colorSpace = SRGBColorSpace; tex.anisotropy = 4;
+  const zMat = new SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: true });
+  const zSpr = new Sprite(zMat); zSpr.scale.setScalar(zeichen.length > 1 ? .42 : .36); zSpr.renderOrder = 4; group.add(zSpr);
+  let seite: 'dunkel' | 'hell' | null = null; let ged = false;
+  return {
+    group, herz: 0,
+    mood: (m) => {
+      f.mood(m); f.m.envMapIntensity *= .3 + .7 * dimNow;
+      const s = m < .5 ? 'dunkel' : 'hell'; if (s !== seite) { seite = s; zeichneZeichen(c, zeichen, zeichenFarbe(idt.farbe, s, ged)); tex.needsUpdate = true; }
+    },
+    dim: (k) => {
+      dimNow = k; if (Math.abs(k - lastDim) < .004) return; lastDim = k; const fade = k < .995;
+      if (f.m.transparent !== fade) { f.m.transparent = fade; f.m.needsUpdate = true; }
+      // Zeichen: „gedämpft“ (Körper 46 %) lässt es stehen (J8: keine Deckkraft am Text, H3: 3 : 1); erst darunter (Nachbarn im Fokus) tritt es zurück
+      f.m.opacity = L(.22, 1, k); zMat.opacity = L(.15, 1, Math.min(1, k / PROJEKT.gedaempftKoerper));
+    },
+    tick: (t, _dt, s) => { root.rotation.y = t * .1 * idt.bewegung.tempo * s.slow + ph; },
+    variante: (durchsichtig) => { const soll = durchsichtig || lastDim < .995; if (f.m.transparent !== soll) { f.m.transparent = soll; f.m.needsUpdate = true; } },
+    face: (d) => { zSpr.position.copy(d).multiplyScalar(R * 1.1); },
+    zeichen: (an) => { zSpr.visible = an; },
+    gedaempft: (an) => { if (an !== ged) { ged = an; seite = null; } }, // beim nächsten mood() neu gezeichnet
+    dispose: () => { f.m.dispose(); zMat.dispose(); kugel.dispose(); mantel.dispose(); tex.dispose(); },
   };
 }

@@ -1,13 +1,20 @@
-// Orbit-Daten: Artefakte, Commits und Skills als Objekte um den Agenten, der sie erzeugt hat.
-// Regeln aus dem Entwurf (design-v3/SPEC.md Abschnitt 4, design-v4/SPEC.md): 7 Tage im Orbit, Bündeln im 60-Minuten-Fenster,
-// höchstens 12 je Agent und 48 insgesamt. Die Bühne selbst (2D/3D) ist nicht Teil des Fundaments, siehe docs/orbit-schnittstelle.md.
+// Orbit-Daten: Artefakte, Commits und Skills als Objekte um ihr PROJEKT (D1j; bis D1i um den Agenten, der sie erzeugt hat).
+// Objekte ohne bekanntes Projekt kreisen im HQ-Ring (Gruppe 'hq'). Der Urheber (agent) bleibt als Marke am Objekt.
+// Regeln: design-v3/SPEC.md Abschnitt 4 (7 Tage, Bündeln im 60-Minuten-Fenster), design-v10/SPEC.md Abschnitt 6 (gerechte Verteilung).
+// Die Bühne selbst (2D/3D) ist nicht Teil des Servers, siehe docs/orbit-schnittstelle.md.
 export const ORBIT_TAGE = 7;
-export const MAX_JE_AGENT = 12;
-export const MAX_GESAMT = 48;
 export const BUENDEL_MIN = 60;
+/** Obergrenzen je Gruppe: je Projekt bzw. im HQ-Ring. Was darüber liegt, wird zu Sammelobjekten „N ältere …“. */
+export const MAX_JE_PROJEKT = 8;
+export const MAX_HQ_RING = 6;
+/** Jede Gruppe mit Neuem seit dem letzten Besuch bekommt zuerst so viele ihrer neuesten neuen Objekte. */
+export const MIN_NEU = 2;
+/** Budget der höchsten Gerätestufe; die Bühne kürzt für 48 und 24 nach `rang` (B12). */
+export const BUDGET_MAX = 60;
 export const ART_REIHE = ['entwurf', 'bild', 'pdf', 'bericht', 'commit', 'skill'];
 const PLURAL = { entwurf: ['Entwurf', 'Entwürfe'], pdf: ['PDF', 'PDFs'], bild: ['Screenshots', 'Screenshots'], bericht: ['Bericht', 'Berichte'], commit: ['Commit', 'Commits'], skill: ['Skill', 'Skills'] };
 const ART_VON_ARTEFAKT = { entwurf: 'entwurf', video: 'entwurf', bild: 'bild', pdf: 'pdf', bericht: 'bericht', plan: 'bericht', dokument: 'bericht', text: 'bericht' };
+const KENNUNG = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
 function buendle(liste) {
   const sortiert = [...liste].sort((a, b) => Date.parse(b.zeit) - Date.parse(a.zeit));
@@ -19,34 +26,19 @@ function buendle(liste) {
   return out;
 }
 
-function kappe(liste) {
-  const out = [];
-  for (const a of [...new Set(liste.map((o) => o.agent))]) {
-    const meine = liste.filter((o) => o.agent === a).sort((x, y) => Date.parse(y.zeit) - Date.parse(x.zeit));
-    if (meine.length <= MAX_JE_AGENT) { out.push(...meine); continue; }
-    out.push(...meine.slice(0, MAX_JE_AGENT - 3));
-    const rest = meine.slice(MAX_JE_AGENT - 3);
-    for (const art of ART_REIHE) {
-      const r = rest.filter((o) => o.art === art);
-      if (!r.length) continue;
-      const n = r.reduce((s, o) => s + o.n, 0);
-      out.push({ id: `sammel-${a}-${art}`, art, agent: a, zeit: r[0].zeit, alter: r[0].alter, titel: `${n} ältere ${PLURAL[art][n === 1 ? 0 : 1]}`, n, projekt: null, ziel: art === 'skill' ? '/skills' : '/artefakte', ids: r.flatMap((o) => o.ids) });
-    }
-  }
-  return out.sort((a, b) => a.alter - b.alter).slice(0, MAX_GESAMT);
-}
-
-/** Baut die Orbit-Objekte aus dem Index. `agenten` = Liste aus der Konfiguration; Unbekanntes hängt am ersten Agenten. */
-export function orbitObjekte({ artefakte, commits, skills, agenten, jetzt }) {
-  if (!agenten.length) return [];
-  const bekannt = new Set(agenten.map((a) => a.id));
-  const ag = (a) => (a && bekannt.has(a) ? a : agenten[0].id);
+/**
+ * Baut die Orbit-Objekte aus dem Index: alles der letzten 7 Tage, gebündelt, ungekappt (die Auswahl trifft `verteile`).
+ * `gruppe` = Projekt-Slug, wenn er im Register steht (`slugs`), sonst 'hq'. `agent` = Urheber, jede gültige Kennung; sonst 'hq'.
+ */
+export function orbitObjekte({ artefakte, commits, skills, slugs, jetzt }) {
+  const ag = (a) => (typeof a === 'string' && KENNUNG.test(a) ? a : 'hq');
+  const gr = (p) => (p && slugs.has(p) ? p : 'hq');
   const tage = (iso) => (jetzt - Date.parse(iso)) / 86400000;
   const out = [];
   for (const a of artefakte) {
     const alter = tage(a.zeit);
     if (alter > ORBIT_TAGE || alter < 0) continue;
-    out.push({ id: `o-${a.id}`, art: ART_VON_ARTEFAKT[a.art] || 'bericht', agent: ag(a.von), zeit: a.zeit, alter, titel: a.titel, n: a.anzahl, projekt: a.projekt, ziel: `/artefakte/${a.id}`, ids: [a.id] });
+    out.push({ id: `o-${a.id}`, art: ART_VON_ARTEFAKT[a.art] || 'bericht', agent: ag(a.von), gruppe: gr(a.projekt), zeit: a.zeit, alter, titel: a.titel, n: a.anzahl, projekt: a.projekt, ziel: `/artefakte/${a.id}`, ids: [a.id] });
   }
   const cs = [];
   for (const [slug, c] of Object.entries(commits)) {
@@ -54,7 +46,7 @@ export function orbitObjekte({ artefakte, commits, skills, agenten, jetzt }) {
     for (const x of c.main) {
       const alter = tage(x.zeit);
       if (alter > ORBIT_TAGE || alter < 0) continue;
-      cs.push({ id: `o-c-${x.hash}`, art: 'commit', agent: ag(x.agent), zeit: x.zeit, alter, titel: x.text, n: 1, projekt: slug, ziel: `/projekte/${slug}`, ids: [`commit:${x.hash}`] });
+      cs.push({ id: `o-c-${x.hash}`, art: 'commit', agent: ag(x.agent), gruppe: gr(slug), zeit: x.zeit, alter, titel: x.text, n: 1, projekt: slug, ziel: `/projekte/${slug}`, ids: [`commit:${x.hash}`] });
     }
   }
   out.push(...buendle(cs));
@@ -62,9 +54,51 @@ export function orbitObjekte({ artefakte, commits, skills, agenten, jetzt }) {
     if (s.status === 'gelöscht' || s.status === 'unverändert' || !s.zeit) continue;
     const alter = tage(s.zeit);
     if (alter > ORBIT_TAGE || alter < 0) continue;
-    out.push({ id: `o-s-${s.name}`, art: 'skill', agent: ag(s.agent), zeit: s.zeit, alter, titel: `${s.art === 'agent' ? 'Subagent' : 'Skill'} ${s.name}`, n: 1, projekt: s.projekt || null, ziel: `/skills/${encodeURIComponent(s.name)}`, status: s.status === 'neu' ? 'neu' : 'geändert', ids: [`skill:${s.name}`] });
+    const projekt = s.projekt || null;
+    out.push({ id: `o-s-${s.name}`, art: 'skill', agent: ag(s.agent), gruppe: gr(projekt), zeit: s.zeit, alter, titel: `${s.art === 'agent' ? 'Subagent' : 'Skill'} ${s.name}`, n: 1, projekt, ziel: `/skills/${encodeURIComponent(s.name)}`, status: s.status === 'neu' ? 'neu' : 'geändert', ids: [`skill:${s.name}`] });
   }
-  return kappe(out).map((o) => ({ ...o, alter: Math.round(o.alter * 1000) / 1000 }));
+  return out.map((o) => ({ ...o, alter: Math.round(o.alter * 1000) / 1000 })).sort((a, b) => a.alter - b.alter);
+}
+
+/**
+ * Gerechte Verteilung der Punkte (rein). `budget` = Zahl der Punkte, `seitMs` = letzter Besuch (NaN: nichts ist neu).
+ * 1) Jede Gruppe (Reihenfolge ihres neuesten Objekts) bekommt zuerst ihre neuesten neuen Objekte, höchstens MIN_NEU.
+ * 2) Danach wird nach Zeit aufgefüllt (neueste zuerst, über alle Gruppen), bis das Budget erreicht ist.
+ * 3) Je Projekt höchstens MAX_JE_PROJEKT, im HQ-Ring höchstens MAX_HQ_RING. Der Rest wird je Gruppe und Art zu „N ältere …“.
+ * Jeder Punkt trägt `rang` (Reihenfolge der Aufnahme). Ein kleineres Budget bricht dieselbe Reihenfolge nur früher ab:
+ * Punkte von verteile(l, b) = Punkte von verteile(l, BUDGET_MAX) mit rang < b. Sammelobjekte haben keinen Rang.
+ */
+export function verteile(objekte, budget, seitMs) {
+  const kappe = (g) => (g === 'hq' ? MAX_HQ_RING : MAX_JE_PROJEKT);
+  const nachZeit = [...objekte].sort((x, y) => Date.parse(y.zeit) - Date.parse(x.zeit) || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
+  const rang = new Map(); const je = new Map();
+  const nimm = (o) => {
+    if (rang.size >= budget || rang.has(o.id) || (je.get(o.gruppe) ?? 0) >= kappe(o.gruppe)) return;
+    rang.set(o.id, rang.size); je.set(o.gruppe, (je.get(o.gruppe) ?? 0) + 1);
+  };
+  const gruppen = [...new Set(nachZeit.map((o) => o.gruppe))];
+  for (const g of gruppen) nachZeit.filter((o) => o.gruppe === g && Date.parse(o.zeit) > seitMs).slice(0, MIN_NEU).forEach(nimm);
+  for (const o of nachZeit) nimm(o);
+  const out = nachZeit.filter((o) => rang.has(o.id)).map((o) => ({ ...o, rang: rang.get(o.id) }));
+  for (const g of gruppen) {
+    const rest = nachZeit.filter((o) => o.gruppe === g && !rang.has(o.id));
+    for (const art of ART_REIHE) {
+      const r = rest.filter((o) => o.art === art);
+      if (!r.length) continue;
+      const n = r.reduce((s, o) => s + o.n, 0);
+      out.push({
+        id: `sammel-${g}-${art}`, sammel: true, art, agent: r[0].agent, gruppe: g, zeit: r[0].zeit, alter: r[0].alter,
+        titel: `${n} ältere ${PLURAL[art][n === 1 ? 0 : 1]}`, n, projekt: g === 'hq' ? null : g,
+        ziel: g === 'hq' ? (art === 'skill' ? '/skills' : '/artefakte') : `/projekte/${g}`, ids: r.flatMap((o) => o.ids),
+      });
+    }
+  }
+  return out.sort((a, b) => a.alter - b.alter);
+}
+
+/** Setzt `neu` je Projekt: Objekte seiner Gruppe mit zeit > seit, gezählt vor der Verteilung. */
+export function mitNeu(projekte, objekte, seitMs) {
+  return projekte.map((p) => ({ ...p, neu: objekte.filter((o) => o.gruppe === p.slug && Date.parse(o.zeit) > seitMs).length }));
 }
 
 /** Zustand je Agent, soweit er sich aus den fünf Quellen ableiten lässt (ohne Live-Status aus Sitzungen, siehe Schnittstellen-Doku). */

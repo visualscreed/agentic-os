@@ -59,6 +59,23 @@ export interface OrbitObjekt {
   ziel: string; status?: 'neu' | 'geändert';
   /** Kennungen, unter denen die Suche dieses Objekt findet */
   ids: string[];
+  /** D1j: woran das Objekt kreist: Projekt-Slug oder 'hq' (ohne Projekt) */
+  gruppe: string;
+  /** D1j: Sammelobjekt „N ältere …“ (kein Punkt, nur Liste und Zähler) */
+  sammel?: boolean;
+  /** D1j: Reihenfolge der Aufnahme beim Server (gerechte Verteilung); eine Stufe mit Budget b zeigt die Punkte mit rang < b */
+  rang?: number;
+}
+
+/** D1j: Projekt im Orbit, wie es der Server liefert (server/projekte.mjs). Platz, Farbe und Zeichen rechnet der Server. */
+export interface ProjektLage {
+  slug: string; name: string; status: 'aktiv' | 'pausiert' | 'abgeschlossen';
+  /** index = Platz in Register-Reihenfolge, bahn 0 = innen, winkel in Grad (−90 = oben) */
+  platz: { index: number; bahn: number; winkel: number };
+  /** [dunkel, hell, Körper] als #rrggbb */
+  farbe: [string, string, string]; zeichen: string; gedaempft: boolean;
+  /** offene Fragen und Freigaben (Infos zählen nicht), davon überfällig; neu = Objekte seit dem letzten Besuch */
+  offen: number; ueberfaellig: number; neu: number; zustand: 'wartet' | 'bereit';
 }
 
 export interface Kern {
@@ -67,9 +84,11 @@ export interface Kern {
   inbox: InboxEintrag[]; fehler: InboxFehler[];
   stand: Record<string, Stand>; commits: Record<string, CommitInfo>; skills: Skill[];
   erkannt: { name: string; art: string; zeit: string }[];
-  agenten: AgentLage[]; orbit: { tage: number; objekte: OrbitObjekt[] };
+  agenten: AgentLage[]; orbit: { tage: number; objekte: OrbitObjekt[]; projekte: ProjektLage[] };
   neu: { seit: string; artefakte: number; commits: number; skills: number };
   artefakte_anzahl: number; artefakte_letzte: Record<string, Artefakt[]>;
+  /** D1j: Anzeigename je Urheber-Kennung (server/urheber.mjs) */
+  urheber: Record<string, string>;
 }
 export interface SystemInfo {
   anzeige_name: string; version: string; index_zeit: string; scan_ms: number; scan_sekunden: number; quellen: Quelle[];

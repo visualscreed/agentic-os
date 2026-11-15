@@ -169,6 +169,48 @@ test('Etiketten: an jedem Ort der Bühne im freien Bereich (390 × 844 und 375 �
   }
 });
 
+// ohne seitliches Ausrücken (maxDx 0): nur die Kennungen, die auf die Gegenseite wechseln (die Regel des Handys vor dem Ausrücken)
+const wechsler = (basis, gegen, fest) => [...E.ordneEtiketten(basis, gegen, fest, { l: -1e6, t: -1e6, r: 1e6, b: 1e6 }, 0)].filter(([, l]) => l.seite).map(([id]) => id);
+
+test('Etiketten D1j: unten kein Platz → darüber; Überdeckungen wechseln die Seite, Abzeichen und HQ-Zeile sind Hindernisse', () => {
+  assert.equal(E.wunschOben({ x: 200, y: 300, r: 20 }, 400, 900, true), true, 'über dem Kern');
+  assert.equal(E.wunschOben({ x: 200, y: 760, r: 20 }, 400, 900, true), true, 'unten Dock');
+  assert.equal(E.wunschOben({ x: 200, y: 500, r: 20 }, 400, 900, true), false);
+  assert.equal(E.wunschOben({ x: 200, y: 600, r: 20 }, 400, 844, false), true, 'Handy: Griff 214 px');
+  const k = (id, l, t, z) => ({ id, l, t, r: l + 100, b: t + 30, z });
+  const basis = [k('a', 0, 0, 0.1), k('b', 50, 10, 0.5), k('c', 400, 0, 0.2)];
+  const gegen = new Map([['a', k('a', 0, 100, 0.1)], ['b', k('b', 50, 100, 0.5)], ['c', k('c', 400, 100, 0.2)]]);
+  assert.deepEqual(wechsler(basis, gegen, []), ['b'], 'das hintere weicht aus');
+  assert.deepEqual(wechsler(basis, gegen, [{ l: 390, t: 0, r: 520, b: 40 }]).sort(), ['b', 'c'], 'Abzeichen als Hindernis');
+  assert.deepEqual(wechsler([k('a', 0, 0, 0)], new Map([['a', k('a', 0, 100, 0)]]), [{ l: 0, t: 90, r: 200, b: 200 }, { l: 0, t: 0, r: 200, b: 40 }]), [], 'Gegenseite belegt: bleibt');
+});
+
+test('Etiketten D1j: das eigene Abzeichen ist für das eigene Etikett kein Hindernis (sonst wechselt ein Etikett über dem Körper grundlos)', () => {
+  const k = (id, l, t) => ({ id, l, t, r: l + 56, b: t + 30, z: 0.3 });
+  const eigenes = { l: 40, t: 25, r: 62, b: 47, id: 'a' };
+  assert.deepEqual(wechsler([k('a', 0, 0)], new Map([['a', k('a', 0, 100)]]), [eigenes]), [], 'eigenes Abzeichen');
+  assert.deepEqual(wechsler([k('b', 0, 0)], new Map([['b', k('b', 0, 100)]]), [eigenes]), ['b'], 'fremdes Abzeichen bleibt Hindernis');
+});
+
+test('Etiketten D1j Desktop: sind beide Seiten belegt, rückt das Etikett seitlich aus (höchstens maxDx, im Rahmen); Hindernisse der Hülle zählen', () => {
+  const k = (id, l, t, z) => ({ id, l, t, r: l + 100, b: t + 30, z });
+  const rahmen = { l: 0, t: 0, r: 1000, b: 800 };
+  // a vorn bei 200; b dahinter überlappt a auf beiden Seiten → rückt nach rechts neben a (a.r = 300 → b.l = 302)
+  const basis = [k('a', 200, 100, 0.1), k('b', 250, 105, 0.5)];
+  const gegen = new Map([['a', k('a', 200, 200, 0.1)], ['b', k('b', 250, 200, 0.5)]]);
+  const g = E.ordneEtiketten(basis, gegen, [{ l: 200, t: 190, r: 360, b: 240 }], rahmen, 80);
+  assert.deepEqual(g.get('a'), { seite: false, dx: 0 });
+  assert.deepEqual(g.get('b'), { seite: false, dx: 52 }, 'kleinster freier Versatz');
+  // Hindernis der Hülle (Navigation) unter dem Wunschplatz: Wechsel auf die Gegenseite
+  const n = E.ordneEtiketten([k('c', 400, 700, 0.2)], new Map([['c', k('c', 400, 600, 0.2)]]), [{ l: 300, t: 690, r: 700, b: 800 }], rahmen, 80);
+  assert.deepEqual(n.get('c'), { seite: true, dx: 0 });
+  // nichts frei innerhalb maxDx bzw. im Rahmen: bleibt, wo es ist
+  const voll = E.ordneEtiketten([k('d', 0, 0, 0.1), k('e', 0, 0, 0.2)], new Map(), [], { l: 0, t: 0, r: 120, b: 800 }, 80);
+  assert.deepEqual(voll.get('e'), { seite: false, dx: 0 });
+  // ohne Ausrücken (maxDx 0) bleibt es die einfache Regel: Seitenwechsel
+  assert.deepEqual(wechsler(basis, gegen, []), ['b']);
+});
+
 // ───────────────────────── Schutz gegen Ausreißer ─────────────────────────
 
 test('Schutz: die Ansatzstellen in den Shadern des installierten three-Pakets sind noch da', async () => {
@@ -239,4 +281,8 @@ test('Handy: Griff statt Kapsel „Lage und Inbox“, Desktop unverändert', () 
   assert.match(v4, /\.griff\.is-weg \{[^}]*visibility: hidden/, 'verborgen auch für Screenreader');
   // Desktop: weder Griff noch „Orbit“-Knopf
   assert.match(v4, /@media \(min-width: 900px\) \{[\s\S]*?\.zurueck, \.griff \{ display: none; \}/);
+  // Desktop-Kapseln am Rand (D1j): Projekte (P) links, Als Nächstes (N) rechts, Im Orbit (O) unten; keine Team-Kapsel (T) mehr
+  const kapseln = [...heute.matchAll(/className=\{?[`"]hdl hdl--[^>]*aria-keyshortcuts="(\w)"/g)].map((m) => m[1]);
+  assert.deepEqual(kapseln, ['P', 'N', 'O']);
+  assert.match(heute, /className="hdl hdl--team hdl--projekte"/, 'Lage links mittig aus den Regeln der bisherigen Kapsel');
 });

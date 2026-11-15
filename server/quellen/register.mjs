@@ -1,6 +1,8 @@
 // Projekt-Register (PLAN 3.2): nur was hier steht, zeigt das Cockpit mit Inhalt.
 import fs from 'node:fs';
 import path from 'node:path';
+import { farbSatz } from '../config.mjs';
+import { pruefeZeichen } from '../projekte.mjs';
 
 const STATUS = ['aktiv', 'pausiert', 'abgeschlossen'];
 
@@ -16,6 +18,7 @@ export function ladeRegister({ config, pfade, text }) {
   const gesehen = new Set();
   for (const p of Array.isArray(roh.projekte) ? roh.projekte : []) {
     if (!p || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(p.slug || '') || gesehen.has(p.slug)) { hinweise.push('Eintrag mit ungültigem oder doppeltem Slug übersprungen'); continue; }
+    if (p.slug === 'hq') { hinweise.push('Slug „hq“ ist reserviert'); continue; }
     if (text.hatSperrwort(p.slug) || text.hatSperrwort(p.name || '')) { hinweise.push('Eintrag mit gesperrtem Thema übersprungen'); continue; }
     gesehen.add(p.slug);
     let repoAbs = null; let repoFehlt = false;
@@ -24,6 +27,11 @@ export function ladeRegister({ config, pfade, text }) {
       if (pfade.istGesperrt(abs)) { hinweise.push(`Projekt ${p.slug}: Repo liegt in einem gesperrten Ordner und wird nicht gelesen`); }
       else { repoAbs = pfade.pruefeWurzel(abs); if (!repoAbs) repoFehlt = true; }
     }
+    const farbe = farbSatz(p.farbe);
+    const zeichen = pruefeZeichen(p.zeichen);
+    // Eine angegebene, aber ungültige Farbe oder Zeichen entfällt; der Hinweis steht im Stand (docs/orbit-schnittstelle.md)
+    if (p.farbe != null && !farbe) hinweise.push(`Projekt ${p.slug}: Farbe ungültig, Standard-Farbsatz gilt`);
+    if (p.zeichen != null && !zeichen) hinweise.push(`Projekt ${p.slug}: Zeichen ungültig, aus dem Namen abgeleitet`);
     projekte.push({
       slug: p.slug,
       name: text.rein(typeof p.name === 'string' && p.name ? p.name.slice(0, 80) : p.slug),
@@ -35,6 +43,9 @@ export function ladeRegister({ config, pfade, text }) {
       research_stichworte: (Array.isArray(p.research_stichworte) ? p.research_stichworte : []).filter((s) => typeof s === 'string' && s).map((s) => s.toLowerCase()),
       hindsight_stand: typeof p.hindsight_stand === 'string' && /^stand:[a-z0-9][a-z0-9-]{0,59}$/.test(p.hindsight_stand) ? p.hindsight_stand : null,
       angelegt: typeof p.angelegt === 'string' && !Number.isNaN(Date.parse(p.angelegt)) ? p.angelegt : null,
+      // D1j: eigene Farbe (zwei oder drei #rrggbb, wie agenten[].farbe) und eigenes Zeichen (1–2 Buchstaben oder Ziffern); sonst null
+      farbe,
+      zeichen,
     });
   }
   const research = typeof roh.research_ordner === 'string' && roh.research_ordner ? pfade.pruefeWurzel(config.expandiere(roh.research_ordner)) : null;

@@ -111,3 +111,19 @@
 :root[data-theme='hell'] .stage--dringend .core { box-shadow: inset 1.5px 1.5px 0 -.5px #fff, inset 0 -12px 20px -12px rgba(60, 90, 255, .5), 0 0 0 7px color-mix(in srgb, var(--s-fehler) 10%, transparent), 0 0 56px -6px rgba(70, 110, 255, .5); }
 :root[data-theme='hell'] .core--ruhig { box-shadow: inset 1.5px 1.5px 0 -.5px #fff, inset 0 -12px 20px -12px rgba(60, 90, 255, .5), 0 0 0 7px color-mix(in srgb, var(--s-bereit) 9%, transparent), 0 0 56px -6px rgba(70, 110, 255, .5); }
 :root[data-theme='hell'] .core__glow { background: radial-gradient(circle, rgba(90, 120, 255, .34), transparent 66%); }
+
+/* ===== Teil 2 (D1j): Projekte im Orbit ===== */
+/* Helle Werte zu projekte-orbit.css (aus design-v10 v10.css). Wie oben ohne Spiegel für „Wie das Gerät“; nur Farbe, Fläche, Schatten und --idc. */
+/* Projekt-Marke (SPEC 3.4): Rand --id-k 80 %, Fläche flach --id-k 26 % in Weiß, Zeichen im hellen Ton der Projektfarbe */
+:root[data-theme='hell'] .pmark { color: var(--id-h); background: color-mix(in srgb, var(--id-k) 80%, transparent); }
+:root[data-theme='hell'] .pmark::before { background: color-mix(in srgb, var(--id-k) 26%, #fff); box-shadow: inset 1px 1px 0 -.5px #fff; }
+/* Lichtpunkte und Auswahlring in der hellen Projektfarbe */
+:root[data-theme='hell'] .o3tag--projekt, :root[data-theme='hell'] .orb--projekt, :root[data-theme='hell'] .pz, :root[data-theme='hell'] .omini__a { --idc: var(--id-h); }
+/* HQ-Zahl in 3D: helle Lesefläche */
+:root[data-theme='hell'] .o3core--hq .o3core__num { background: radial-gradient(closest-side, rgba(255, 255, 255, .5), transparent); }
+/* Überfällig: weiße Schrift auf Rot */
+:root[data-theme='hell'] .pz.orb--ueber .pz__c, :root[data-theme='hell'] .o3tag.orb--ueber .o3tag__badge, :root[data-theme='hell'] .stage--projekte .orb--ueber .orb__badge { color: #fff; }
+/* 2D: Zustandszeile etwas dunkler (liegt teils über dem Pfirsich-Himmel) */
+:root[data-theme='hell'] .stage--projekte .orb__state { color: color-mix(in srgb, var(--c-ink, var(--ink-2)) 78%, #000); }
+/* Suchfeld oben: Hinweistext eine Stufe dunkler (lag in der Fokus-Ansicht über Pfirsich bei 4,49 : 1) */
+:root[data-theme='hell'] .topbar__search span { color: var(--ink-2); }

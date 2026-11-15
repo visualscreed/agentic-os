@@ -68,6 +68,8 @@
   /* vier :root (D1i-Fund aus tools/blurzahl.mjs), weil :is() die Spezifität des stärksten Arguments übernimmt (.kopf .sysbtn der Gruppe oben = 0,2,0): sonst gewinnt die Gruppe oben */
   :root:root:root:root :is(.o3tag__pill, .o3near__l, .o3sat__lbl, .o3__hint, .zurueck, .mood, .kopf .sysbtn, .topbar .sysbtn, .dock__cmd) { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lg-fill-m); }
 }
+/* D1j, Desktop: ab 6 Projekten tragen die Etiketten keine Unschärfe (Budget 13; je Etikett eine Fläche, bei 20 Projekten waren es 23), dichtere Füllung wie am Handy */
+:root:root:root:root .o3--kapseln-dicht .o3tag__pill { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lg-fill-m); }
 
 /* Fokus: Etiketten der gedimmten Nachbarn bleiben lesbar (AA); Wert je Stimmung als Token */
 .o3.is-focus .o3tag.is-dim { opacity: var(--o3-dim); }

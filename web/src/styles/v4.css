@@ -172,7 +172,6 @@ html[data-vt='mood']::view-transition-old(root), html[data-vt='mood']::view-tran
   .orbit__schalter:hover { color: var(--ink); background: var(--panel); }
   .crewlist { display: grid; gap: 2px; margin: 0 -6px; }
   .panel-team .panel__h { margin-bottom: 8px; font-size: 16px; }
-  .crew.is-on { background: var(--panel-2); box-shadow: inset 0 1px 0 var(--edge); }
   .heute[data-fokus='1'] .panel-next { opacity: 0; visibility: hidden; transform: translateX(24px); pointer-events: none; transition: opacity .3s, transform .4s var(--ease), visibility 0s .4s; }
   .heute:has(.o3.is-drag) .panel, .heute:has(.o3.is-drag) .hinweise, .heute:has(.o3.is-drag) .syszeile { opacity: .22; }
   .fokus { left: auto; right: 24px; top: 84px; bottom: auto; width: 340px; max-width: none; margin: 0; }

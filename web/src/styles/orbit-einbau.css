@@ -17,5 +17,11 @@ button.core:focus-visible, button.o3core:focus-visible { outline: 2px solid var(
 
 /* ---- Bühne ganz verdeckt (am Handy liegt das Blatt darüber): die Animationen der 2D-Fassung pausieren ---- */
 .heute[data-verdeckt='1'] .stage, .heute[data-verdeckt='1'] .stage * { animation-play-state: paused; }
+/* … und die Bühne wird ausgeblendet (SPEC 12.2): Szene (2D und 3D), Etiketten, Kopfzeile und Griff stehen sonst scharf hinter dem Blatt.
+   Nur Sichtbarkeit, kein display und keine Größe: Die Leinwand bleibt, es gibt kein setSize und keinen Neuaufbau (iPhone-Schutz).
+   Der Hintergrund der Bühne selbst bleibt stehen, damit hinter den Rundungen des Blatts nichts aufblitzt. Am Desktop ist die Bühne nie verdeckt. */
+@media (max-width: 899.98px) {
+  .heute[data-verdeckt='1'] .buehne > * { visibility: hidden; }
+}
 
 @media (prefers-reduced-motion: reduce) { .orbslot .orb { animation: none; } }

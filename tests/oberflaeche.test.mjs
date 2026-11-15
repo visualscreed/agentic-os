@@ -131,7 +131,7 @@ test('Orbit-Schnittstelle: ein Einhängepunkt, Doku nennt jedes Feld, Server lie
   const typen = lies(path.join(WEB, 'src/orbit/schnittstelle.ts'));
   const doku = lies(path.join(REPO, 'docs/orbit-schnittstelle.md'));
   const felder = [...typen.matchAll(/^\s{2}([a-zA-Z]+)\??:/gm)].map((m) => m[1]);
-  assert.deepEqual(felder.sort(), ['agenten', 'artFilter', 'auswahl', 'fokusAgent', 'hover', 'lage', 'live', 'objekte', 'oeffne', 'oeffneInbox', 'setzeAuswahl', 'setzeFokusAgent', 'stimmung', 'tage', 'treffer', 'ueberfaellig', 'wartet', 'zeige'].sort());
+  assert.deepEqual(felder.sort(), ['projekte', 'objekte', 'tage', 'wartet', 'ueberfaellig', 'lage', 'live', 'artFilter', 'treffer', 'fokusProjekt', 'auswahl', 'hover', 'zeige', 'stimmung', 'setzeFokusProjekt', 'setzeAuswahl', 'oeffne', 'oeffneInbox', 'oeffneProjekt'].sort());
   for (const f of felder) assert.ok(doku.includes('`' + f), `Doku nennt „${f}“ nicht`);
   // genau ein Einhängepunkt, und nur der Slot benutzt ihn
   assert.match(lies(path.join(WEB, 'src/orbit/buehne.ts')), /^export \{ \w+ as OrbitBuehne \} from '\.\/\w+';$/m);
@@ -140,22 +140,27 @@ test('Orbit-Schnittstelle: ein Einhängepunkt, Doku nennt jedes Feld, Server lie
   lauf(path.join(WEB, 'src'));
   assert.deepEqual(nutzer, ['src/orbit/OrbitSlot.tsx']);
   // Objekt-Felder: Server und Doku stimmen überein
-  const { orbitObjekte, agentenLage } = await import('../server/orbit.mjs');
+  const { orbitObjekte, verteile, mitNeu } = await import('../server/orbit.mjs');
+  const { projektLage } = await import('../server/projekte.mjs');
   const jetzt = Date.now(); const iso = (h) => new Date(jetzt - h * 3600000).toISOString();
-  const agenten = [{ id: 'hq', name: 'HQ', rolle: 'Hauptagent', kuerzel: 'H' }, { id: 'coder', name: 'Coder', rolle: 'Umsetzung', kuerzel: 'C' }];
   const objekte = orbitObjekte({
-    agenten, jetzt,
+    slugs: new Set(['alpha']), jetzt,
     artefakte: [{ id: 'a1', art: 'bild', von: 'coder', zeit: iso(2), titel: 'Screens', anzahl: 3, projekt: 'alpha' }, { id: 'alt', art: 'pdf', von: 'coder', zeit: iso(24 * 9), titel: 'Alt', anzahl: 1, projekt: 'alpha' }],
     commits: { alpha: { main: [{ hash: 'abc1234', zeit: iso(1), agent: 'coder', text: 'Eins' }, { hash: 'abc1235', zeit: iso(1.2), agent: 'coder', text: 'Zwei' }], branches: [] } },
-    skills: [{ name: 'neu', art: 'skill', status: 'neu', agent: 'unbekannt', zeit: iso(3), projekt: null }],
+    skills: [{ name: 'neu', art: 'skill', status: 'neu', agent: 'Unbekannt!', zeit: iso(3), projekt: null }],
   });
   assert.equal(objekte.length, 3, 'älter als 7 Tage fehlt, zwei Commits sind gebündelt');
   for (const o of objekte) {
-    for (const f of ['id', 'art', 'agent', 'zeit', 'alter', 'titel', 'n', 'projekt', 'ziel', 'ids']) { assert.ok(f in o, `Objekt ohne ${f}`); assert.ok(doku.includes('| `' + f + '` |'), `Doku ohne Objekt-Feld ${f}`); }
+    for (const f of ['id', 'art', 'agent', 'gruppe', 'zeit', 'alter', 'titel', 'n', 'projekt', 'ziel', 'ids']) { assert.ok(f in o, `Objekt ohne ${f}`); assert.ok(doku.includes('| `' + f + '` |'), `Doku ohne Objekt-Feld ${f}`); }
     assert.ok(o.ziel.startsWith('/'));
   }
-  assert.equal(objekte.find((o) => o.art === 'skill').agent, 'hq', 'unbekannter Urheber hängt am ersten Agenten');
+  assert.equal(objekte.find((o) => o.art === 'skill').agent, 'hq', 'ungültiger Urheber wird hq');
   assert.deepEqual(objekte.find((o) => o.art === 'commit').ids, ['commit:abc1234', 'commit:abc1235']);
-  const lage = agentenLage({ agenten, inbox: [], commits: {}, artefakte: [], skills: [] });
-  for (const f of ['agent', 'zustand', 'offen', 'detail', 'lebenszeichen']) { assert.ok(f in lage[0]); assert.ok(doku.includes('`' + f + '`'), `Doku ohne ${f}`); }
+  // D1j: Rang und Sammelobjekt aus der Verteilung, Lage je Projekt (ProjektLage) – jedes Feld steht in der Doku
+  const verteilt = verteile([...objekte, ...Array.from({ length: 9 }, (_, i) => ({ ...objekte[0], id: 'v' + i, ids: ['v' + i], zeit: iso(30 + i), alter: (30 + i) / 24 }))], 60, jetzt - 3600000);
+  assert.ok(verteilt.some((o) => o.sammel === true) && verteilt.some((o) => typeof o.rang === 'number'));
+  for (const f of ['sammel', 'rang']) assert.ok(doku.includes('| `' + f + '` |'), `Doku ohne Objekt-Feld ${f}`);
+  const lage = mitNeu(projektLage({ projekte: [{ slug: 'alpha', name: 'Alpha', status: 'aktiv' }], inbox: [], objekte, jetzt }), objekte, jetzt - 3600000);
+  assert.deepEqual(Object.keys(lage[0]).sort(), ['farbe', 'gedaempft', 'name', 'neu', 'offen', 'platz', 'slug', 'status', 'ueberfaellig', 'zeichen', 'zustand']);
+  for (const f of Object.keys(lage[0])) assert.ok(doku.includes('| `' + f + '` |'), `Doku ohne Projekt-Feld ${f}`);
 });

@@ -43,10 +43,10 @@ export interface Stimmung3D {
   kante: { licht: RGB; dunkel: number; potenz: number };
   /** Rim-Mantel in der Akzentfarbe: Stärke, Potenz, Ton (Akzent wird zu Weiß gemischt und/oder skaliert) */
   mantel: { staerke: number; potenz: number; weiss: number; faktor: number };
-  /** Kern in der Mitte. innen = Innenlicht (Farbe, Stärke, Sockel am Rand, Potenz zur Mitte), rand = Randglanz (Farbe, Stärke, Potenz),
+  /** Kern in der Mitte (D1j: Perle des HQ; den feinen Einzelring aus D1g ersetzt der HQ-Kreisel). innen = Innenlicht (Farbe, Stärke, Sockel am Rand, Potenz zur Mitte), rand = Randglanz (Farbe, Stärke, Potenz),
    *  hof = Lichthof (Farbe und ihr Anteil gegenüber der Zustandsfarbe, Deckkraft, Atmen, Größe) */
   kern: {
-    c: RGB; met: number; ro: number; env: number; ringe: number;
+    c: RGB; met: number; ro: number; env: number;
     innen: { c: RGB; k: number; sockel: number; potenz: number };
     rand: { c: RGB; k: number; potenz: number };
     hof: { c: RGB; anteil: number; k: number; atem: number; groesse: number };
@@ -78,7 +78,7 @@ const DUNKEL: Stimmung3D = {
   kante: { licht: [0.26, 0.38, 0.58], dunkel: 0, potenz: 3.0 },
   mantel: { staerke: 0.95, potenz: 3.4, weiss: 0.5, faktor: 1.15 },
   kern: {
-    c: [0.012, 0.014, 0.024], met: 0.85, ro: 0.3, env: 0.8, ringe: 0.26,
+    c: [0.012, 0.014, 0.024], met: 0.85, ro: 0.3, env: 0.8,
     innen: { c: [0.62, 0.76, 1.0], k: 0, sockel: 0.10, potenz: 1.8 },
     rand: { c: [0.90, 0.92, 1.0], k: 0, potenz: 3.5 },
     hof: { c: [0.22, 0.40, 1.0], anteil: 0, k: 0.07, atem: 0.03, groesse: 3.0 },
@@ -112,7 +112,7 @@ const HELL: Stimmung3D = {
   kern: {
     // D1i: Perle mit Innenlicht in HQ-Blau (Mitte hell, zum Rand tiefer, perlweißer Randglanz) und weicher blauer Hof.
     // Nicht wieder aufnehmen (geprüft): flache Emission (blaue Scheibe), Samtglanz/Iridescence (neue Shadermerkmale).
-    c: [0.06, 0.14, 0.62], met: 0.04, ro: 0.30, env: 0.55, ringe: 0,
+    c: [0.06, 0.14, 0.62], met: 0.04, ro: 0.30, env: 0.55,
     innen: { c: [0.62, 0.76, 1.0], k: 1.0, sockel: 0.10, potenz: 1.8 },
     rand: { c: [0.90, 0.92, 1.0], k: 0.5, potenz: 3.5 },
     hof: { c: [0.22, 0.40, 1.0], anteil: 0.85, k: 0.9, atem: 0.06, groesse: 6.5 },
@@ -126,3 +126,50 @@ export const STIMMUNG: { readonly dunkel: Stimmung3D; readonly hell: Stimmung3D 
 /** Glow-Ton einer Identität (D1i): Farbton und Sättigung des Körpertons, einheitliche Helligkeit, damit jede Rolle gleich hell leuchtet.
  *  l = Helligkeit (HSL), sMin = Mindestsättigung. Gilt für beide Stimmungen (in Hell ist sein Anteil 0). */
 export const GLUT = { l: 0.56, sMin: 0.55 } as const;
+
+// ---------- D1j: Projekte im Orbit ----------
+/** Zustand und Dämpfung der Projektkörper (gelten in beiden Stimmungen).
+ *  innerK = Anteil des Innenleuchtens der Kugel gegenüber den Agenten-Körpern (große Fläche zur Kamera: sonst wirkt sie wie eine Lampe),
+ *  ringBereit/ringWartet = Deckkraft des Zustandsrings, gedaempftKoerper/gedaempftRing = Faktoren für pausierte/abgeschlossene Projekte
+ *  mit Offenem, nachbarFokus = Nachbarn im Fokus eines Projekts, hqFokus = HQ-Kreisel im Fokus eines Projekts. */
+export const PROJEKT = { innerK: 0.5, ringBereit: 0.10, ringWartet: 0.95, gedaempftKoerper: 0.46, gedaempftRing: 0.6, nachbarFokus: 0.34, hqFokus: 0.5 } as const;
+
+/** Zeichen auf der Kugel (H3: mindestens 3 : 1 gegen die gezeichnete Kugel). weiss/tinte = die beiden neutralen Zeichenfarben,
+ *  konturPx/konturDeckkraft = Kontur der Buchstaben in der Textur (128 px).
+ *  Kugelton, gegen den gerechnet wird (gemessen im Bild, Software-WebGL, 1440 × 900, 14.11.2026, Bericht Aufgabe 6):
+ *  dunkel = Nachtglas grund mit Anteil `anteil` Körperton; hell = Körperton farbe[2] mit Anteil `weiss` Weiß, gedämpft mit `weissGedaempft`
+ *  (die gedämpfte Kugel ist zu 54 % durchsichtig, der helle Himmel scheint durch: gemessen ≈ Körperton zur Hälfte mit Weiß gemischt). */
+export const ZEICHEN = {
+  dunkel: { grund: '#060a12', anteil: 0.42 }, hell: { weiss: 0, weissGedaempft: 0.5 },
+  weiss: '#ffffff', tinte: '#0b0f18', min: 3, konturPx: 5, konturDeckkraft: 0.45,
+} as const;
+
+const kanal = (hex: string, i: number) => parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16);
+const linear = (v: number) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+const leuchtdichte = (hex: string) => 0.2126 * linear(kanal(hex, 0)) + 0.7152 * linear(kanal(hex, 1)) + 0.0722 * linear(kanal(hex, 2));
+/** Kontrast zweier Farben (#rrggbb) nach WCAG 2 (1 … 21) */
+export function kontrast(a: string, b: string): number { const x = leuchtdichte(a), y = leuchtdichte(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+export const misch = (a: string, b: string, t: number): string => '#' + [0, 1, 2].map((i) => Math.round(kanal(a, i) * (1 - t) + kanal(b, i) * t).toString(16).padStart(2, '0')).join('');
+
+/** Gezeichneter Kugelton (siehe ZEICHEN), gegen den das Zeichen 3 : 1 erreichen muss */
+export function kugelTon(farbe: readonly [string, string, string], stimmung: 'dunkel' | 'hell', gedaempft = false): string {
+  return stimmung === 'dunkel' ? misch(ZEICHEN.dunkel.grund, farbe[2], ZEICHEN.dunkel.anteil) : misch(farbe[2], ZEICHEN.weiss, gedaempft ? ZEICHEN.hell.weissGedaempft : ZEICHEN.hell.weiss);
+}
+/** Gilt für das Zeichen gerade der gedämpfte Kugelton? Nur wenn das Projekt gedämpft ist UND der Körper auch so gezeichnet wird:
+ *  im Fokus hebt die Szene die Dämpfung auf (dim → 1), dann gilt der ungedämpfte Ton. Schwelle = Mitte zwischen voll und gedämpft. */
+export const zeichenGedaempft = (gedaempft: boolean, dim: number): boolean => gedaempft && dim < (1 + PROJEKT.gedaempftKoerper) / 2;
+/** Farbe des Zeichens auf der Kugel je Stimmung (farbe = [dunkel, hell, Körper] des Projekts; gedaempft = pausiert/abgeschlossen mit Offenem).
+ *  Dunkel: immer Weiß. Abweichung von SPEC 3.1 (Akzentton farbe[0]), weil H3 (≥ 3 : 1 im Bild) vorgeht: Im Fokus liegt je nach Platz ein
+ *  Glanzlicht des Nachtglases unter dem Zeichen (Kugel L ≈ 0,2); der Akzentton fiel dort auf 2,45 : 1. Weiß gemessen (Belege D1j, Smaragd im
+ *  Fokus an Platz 4, gedämpft und ungedämpft gleich): Strichkern 3,6 : 1, Median aller Glyphen-Pixel 3,3 : 1 (1440) bzw. 2,8 : 1 (390).
+ *  H3b: H3 gilt im Fokus und in der Nahsicht, Maß Strichkern (Zeichenfarbe gegen den gezeichneten Kugelton): 3,24 bis 5,94 : 1 Dunkel, 3,68 bis
+ *  5,44 : 1 Hell. Zweitmaß Median aller Glyphen-Pixel dort 2,0 bis 4,1 : 1 (mischt Kantenglättung und Kontur ein, unterschätzt). In der Übersicht ist das
+ *  Zeichen wenige Pixel groß und Dekor (Canvas aria-hidden, dort je nach Farbe und Größe 1,0 bis 6 : 1), die Identität tragen die Marken im DOM (AA).
+ *  Hell: Weiß oder Tinte, je nachdem, was gegen den Kugelton mehr Kontrast hat (Gravur im Farbglas).
+ *  kontur = die andere der beiden neutralen Farben (die mit mehr Kontrast zur Füllung). In Dunkel also Tinte um Weiß: Sie trennt das Zeichen
+ *  gerade dort vom Glanzlicht, wo Weiß auf Weiß träfe; die Identität trägt weiter die Kugel und die Marke im DOM. */
+export function zeichenFarbe(farbe: readonly [string, string, string], stimmung: 'dunkel' | 'hell', gedaempft = false): { fill: string; kontur: string } {
+  const Z = ZEICHEN; const kugel = kugelTon(farbe, stimmung, gedaempft);
+  const fill = stimmung === 'dunkel' ? Z.weiss : kontrast(Z.weiss, kugel) >= kontrast(Z.tinte, kugel) ? Z.weiss : Z.tinte;
+  return { fill, kontur: kontrast(Z.weiss, fill) >= kontrast(Z.tinte, fill) ? Z.weiss : Z.tinte };
+}

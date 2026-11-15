@@ -1,19 +1,21 @@
-// Orbit in 3D: React-Hülle um die Szene (nachgeladener Chunk). Echte Schaltflächen (Agenten, Kern) liegen als DOM über dem Canvas,
+// Orbit in 3D: React-Hülle um die Szene (nachgeladener Chunk). Echte Schaltflächen (Projekte, HQ) liegen als DOM über dem Canvas,
 // damit Tastatur, Screenreader und Fokus wie in der 2D-Fassung funktionieren; die Szene liefert nur die Bildschirmpositionen.
 // Alles kommt über die Props der Schnittstelle (docs/orbit-schnittstelle.md); die Szene selbst kennt weder React noch die App.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// D1j: HQ in der Mitte mit der Zeile „HQ warten auf dich“ unter den Ringen, Projekte als Glaskugeln auf festen Plätzen (Szene: scene.ts).
+// Etiketten nach Dichte (voll, kompakt, nur Marke; SPEC 3.3, J6), Zahl-Abzeichen nie doppelt zur Zeile (H1), Lichtpunkte für Neues (J7).
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useApp } from '../../app/AppContext';
-import type { AgentLage } from '../../api/typen';
-import { ZUSTAND_KURZ } from '../../data/ableitungen';
-import { FAECHER_MAX, fokusObjekte, uebersicht, type OrbitObj } from '../../data/orbit';
-import { identitaetenVon } from '../../config/identitaeten';
-import { notfallIdentitaet } from '../../data/identitaet';
-import { AgentMark } from '../../components/AgentGlyph';
+import type { ProjektLage } from '../../api/typen';
+import { FAECHER_MAX_PROJEKT, fokusObjekteProjekt, punkteFuerStufe, uebersichtMax, uebersichtProjekt, type ProjektObj } from '../../data/orbit-projekte';
+import { abzeichenSichtbar, dichte, imUhrzeigersinn, kurzName, nurMarke, projektTippen, projVariablen, zeile } from '../../data/projekte';
+import { useKern } from '../../data/Daten';
+import { urheberVon } from '../../config/identitaeten';
+import { ProjektMark } from '../../components/ProjektMark';
 import { Zaehler } from '../Stage';
 import type { OrbitProps } from '../schnittstelle';
-import { OrbitScene, type LabelPos, type SceneAgent, type Tier, type Tokens } from './scene';
+import { OrbitScene, type LabelPos, type SceneProjekt, type Tier, type Tokens } from './scene';
 import { OrbitMini } from './OrbitMini';
-import { platziere, type Mass, type Rechteck } from '../etiketten';
+import { kapselKasten, kastenMitLage, ordneEtiketten, platziere, wunschOben, type Hindernis, type Kasten, type Lage, type Mass, type Rechteck } from '../etiketten';
 
 /** Freier Bereich der Bühne am Handy (Koordinaten der Bühne): unter der Kopfzeile, über dem Griff; darunter liegen Suche und Navigation.
  *  Gelesen werden Lage-Werte des Layouts (nicht getBoundingClientRect): sie stimmen auch, während Leisten ein- und ausfahren. */
@@ -42,32 +44,51 @@ function readTokens(stimmung: 'dunkel' | 'hell'): Tokens {
     kinds: { entwurf: k('entwurf'), pdf: k('pdf'), bild: k('bild'), bericht: k('bericht'), commit: k('commit'), skill: k('skill') } };
 }
 
+/** Punkte je Gerätestufe: so viel vom Rang des Servers wird gezeichnet (einziger Ort dieser Zahlen in der Oberfläche) */
+const BUDGET: Record<Tier, number> = { hoch: 60, mittel: 48, niedrig: 24 };
+/** Überdeckungen der Etiketten höchstens so oft neu rechnen (liest Maße aus dem DOM) */
+const UEBERDECKUNG_MS = 240;
+/** Inhalt der Fokus-Ebene (Projekte-Chunk) so lange nach dem Start der Szene vorab laden: kein „Lädt …“ beim ersten Antippen (SPEC 7) */
+const VORLADEN_MS = 1500;
+/** Bildrand eines Rechtecks, bezogen auf die Bühne */
+const relativ = (b: DOMRect, h: DOMRect): Rechteck => ({ l: b.left - h.left, t: b.top - h.top, r: b.right - h.left, b: b.bottom - h.top });
+/** Desktop: Flächen der Hülle über der Bühne, unter die kein Etikett geraten soll (Navigation, Suche, Kopf, Kapseln, offene Ebenen, Mini-Karte) */
+const HUELLE = '.nav, .topbar__search, .kopf__titel, .mood, .topbar .sysbtn, .kopf .sysbtn, .hdl, .panel-projekte, .panel-next, .fokus, .omini, .zurueck';
+/** So weit darf eine Kapsel seitlich ausrücken, wenn beide Seiten ihres Körpers belegt sind (Pixel; am Handy nur im freien Bereich) */
+const AUSRUECKEN_MAX = { desktop: 120, handy: 70 } as const;
+/** Desktop: bis zu so vielen Projekten tragen die Etiketten Unschärfe (Budget 13 Flächen mit backdrop-filter, gezählt in docs/belege/hq-mitte) */
+const KAPSELN_GLAS_MAX = 5;
+const huelle = (hb: DOMRect): Rechteck[] => [...document.querySelectorAll<HTMLElement>(HUELLE)].filter((e) => { if (!e.getClientRects().length) return false; const c = getComputedStyle(e); return c.visibility !== 'hidden' && c.display !== 'none' && Number(c.opacity) > .05; }).map((e) => relativ(e.getBoundingClientRect(), hb));
+
 interface Props extends OrbitProps {
   /** Szene-Objekte (aus daten.objekte, mit „neu seit dem letzten Besuch“) */
-  objs: OrbitObj[];
-  /** Agenten mit überfälliger Frage (aus der Inbox) */
-  ueberAgenten: ReadonlySet<string>;
+  objs: ProjektObj[];
   /** Die Bühne ist ganz verdeckt (am Handy liegt das Blatt darüber): die Schleife steht so lange */
   verdeckt: boolean;
   tier: Tier; onReady: () => void; onFallback: (g: string) => void; onZuLangsam: (g: string) => void;
 }
 
-export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, verdeckt, tier, onReady, onFallback, onZuLangsam }: Props) {
-  const { palette, setAgentSheet } = useApp();
-  const lage = daten.agenten; const wartet = daten.wartet; const ueber = daten.ueberfaellig;
-  const { fokusAgent, auswahl: fokusSel, artFilter, treffer, hover, stimmung } = zustand;
-  const { setzeFokusAgent, setzeAuswahl } = aktionen;
+export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier, onReady, onFallback, onZuLangsam }: Props) {
+  const { palette } = useApp();
+  const hqIdt = urheberVon(useKern().agenten, 'hq'); // HQ-Kreisel in der Mitte und Farbe des HQ-Rings (Mandanten-Farbe, sonst Standard-Satz)
+  const hqRef = useRef(hqIdt); hqRef.current = hqIdt;
+  const lage = daten.projekte; const wartet = daten.wartet; const ueber = daten.ueberfaellig;
+  const { fokusProjekt, auswahl: fokusSel, artFilter, treffer, hover, stimmung } = zustand;
+  const { setzeFokusProjekt, setzeAuswahl, oeffneProjekt } = aktionen;
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const sc = useRef<OrbitScene | null>(null);
   const tags = useRef(new Map<string, HTMLElement>());
   const mass = useRef(new Map<string, Mass>());   // Größe der Etikett-Kapseln (gemessen, nicht je Bild)
   const frei = useRef<Rechteck | null>(null);     // freier Bereich der Bühne am Handy
+  const kollT = useRef(0);
+  const lageD = useRef(new Map<string, Lage>()); // Seite und seitlicher Versatz je Etikett nach der Auflösung der Überdeckungen (ordneEtiketten)
   const [tierNow, setTierNow] = useState<Tier>(tier);
   const [hint, setHint] = useState(false);
   const ruhig = wartet === 0;
-  const objsRef = useRef(objs); objsRef.current = objs;
-  const fokusRef = useRef(fokusAgent); fokusRef.current = fokusAgent;
+  const punkte = useMemo(() => punkteFuerStufe(objs, BUDGET[tierNow]), [objs, tierNow]);
+  const objsRef = useRef(punkte); objsRef.current = punkte;
+  const fokusRef = useRef(fokusProjekt); fokusRef.current = fokusProjekt;
   const selRef = useRef(fokusSel); selRef.current = fokusSel;
   const oeffneRef = useRef(aktionen.oeffne); oeffneRef.current = aktionen.oeffne;
   const stimmungRef = useRef(stimmung); stimmungRef.current = stimmung;
@@ -75,15 +96,17 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   const sichtRef = useRef<() => void>(() => {});
   const cb = useRef({ onReady, onFallback, onZuLangsam }); cb.current = { onReady, onFallback, onZuLangsam };
 
-  const sceneAgents = useMemo<SceneAgent[]>(() => {
-    const idt = identitaetenVon(lage);
-    return lage.map((l) => ({ id: l.agent.id, kuerzel: l.agent.kuerzel, zustand: l.zustand, offen: l.offen, idt: idt.get(l.agent.id) ?? notfallIdentitaet(l.agent.id), ueber: ueberAgenten.has(l.agent.id) }));
-  }, [lage, ueberAgenten]);
+  const sceneProjekte = useMemo<SceneProjekt[]>(() => lage.map((l) => ({ id: l.slug, zeichen: l.zeichen, zustand: l.zustand, offen: l.offen, ueber: l.ueberfaellig > 0, gedaempft: l.gedaempft, farbe: l.farbe, platz: { bahn: l.platz.bahn, winkel: l.platz.winkel } })), [lage]);
+  const reihe = useMemo(() => imUhrzeigersinn(lage), [lage]); // Pfeiltasten: im Uhrzeigersinn wie im Bild
 
-  // Satelliten des Agenten im Fokus, neueste zuerst: Reihenfolge des Fächers (entspricht der Liste in der Fokus-Ebene)
-  const fan = useMemo(() => fokusObjekte(objs, fokusAgent, artFilter, FAECHER_MAX), [objs, fokusAgent, artFilter]);
+  // Punkte des Projekts im Fokus, neueste zuerst: Reihenfolge des Fächers (entspricht den Zeilen in der Fokus-Ebene)
+  const fan = useMemo(() => fokusObjekteProjekt(punkte, fokusProjekt, artFilter, FAECHER_MAX_PROJEKT), [punkte, fokusProjekt, artFilter]);
   const fanRef = useRef<string[]>([]); fanRef.current = fan.map((x) => x.id);
-  const fanRest = fokusAgent ? objs.filter((o) => o.agent === fokusAgent).length - fan.length : 0;
+  // Screenreader „Weitere N Objekte“: nur echte Punkte dieser Gerätestufe, die nicht im Fächer stehen (keine Sammelobjekte)
+  const fanRest = fokusProjekt ? fokusObjekteProjekt(punkte, fokusProjekt, artFilter).length - fan.length : 0;
+  const [breite, setBreite] = useState(() => window.innerWidth);
+  useEffect(() => { const on = () => setBreite(window.innerWidth); window.addEventListener('resize', on); return () => window.removeEventListener('resize', on); }, []);
+  const d = dichte(lage.length, breite); const handy = breite < 900;
 
   const applyInsets = useCallback(() => {
     const s = sc.current; if (!s) return;
@@ -99,38 +122,74 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   // ---- Szene anlegen ----
   useEffect(() => {
     const h = host.current, c = canvas.current; if (!h || !c) return;
-    let dead = false; let io: IntersectionObserver | null = null; let scene: OrbitScene | null = null; let hintT = 0;
+    let dead = false; let io: IntersectionObserver | null = null; let scene: OrbitScene | null = null; let hintT = 0; let ladeT = 0;
     const inView = { current: true };
     // Pausieren: Tab im Hintergrund, Bühne nicht im Bild oder ganz verdeckt (Blatt darüber) → die Schleife steht
     const vis = () => { if (!scene) return; if (document.hidden || !inView.current || verdecktRef.current) scene.stop(); else scene.start(); };
     sichtRef.current = vis;
     const lbl = (l: LabelPos[]) => {
       const core = l.find((q) => q.id === 'core'); const mobil = window.innerWidth < 900; const fok = fokusRef.current;
+      const W = h.clientWidth, H = h.clientHeight;
+      const basis: Kasten[] = []; const gegen = new Map<string, Kasten>(); // Kästen der Etiketten auf ihrer Seite und auf der Gegenseite (für die Überdeckungen)
       for (const p of l) {
         const el = tags.current.get(p.id); if (!el) continue;
-        const agent = p.id !== 'core' && !p.id.startsWith('sat:');
+        const projekt = p.id !== 'core' && !p.id.startsWith('sat:');
         // Handy im Fokus: Etiketten der Nachbarn nicht unter die Schaltfläche „Orbit“ (oben links) und die Mini-Karte (oben rechts) schieben lassen
-        const ty = fok && p.id !== fok && agent && mobil ? Math.max(p.y, 112) : p.y;
+        const ty = fok && p.id !== fok && projekt && mobil ? Math.max(p.y, 112) : p.y;
         el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
         el.style.zIndex = String(Math.round((1 - p.z) * 1000));
         if (p.k !== undefined) el.style.opacity = String(Math.min(1, Math.max(0, (p.k - .3) / .5)));
         if (p.r > 0) { const old = Number(el.dataset.r || 0); if (Math.abs(old - p.r) > .6) { el.dataset.r = String(p.r); el.style.setProperty('--r', p.r.toFixed(1) + 'px'); } }
-        if (!agent) continue;
-        // Seite des Etiketts: über dem Körper, wenn der über dem Kern steht. Handy im Fokus: Etiketten, die oben unter „Orbit“ oder die Mini-Karte geraten würden, stehen unter dem Punkt.
-        let up = !!core && ty === p.y && p.y < core.y - 6 && !(fok && mobil && p.y - p.r - 46 < 104);
+        if (!projekt || !core) continue;
+        const r = Number(el.dataset.r) || p.r;
+        // Seite: über dem Körper, wenn er über dem Kern steht oder unten kein Platz ist (Dock, Griff). Handy im Fokus: Etiketten, die oben unter
+        // „Orbit“ oder die Mini-Karte geraten würden, stehen unter dem Punkt.
+        let up = ty === p.y && wunschOben({ x: p.x, y: p.y, r }, core.y, H, !mobil) && !(fok && mobil && p.y - p.r - 46 < 104);
         const m = mass.current.get(p.id); const f = frei.current;
-        if (mobil && !fok && f && m && core) {
-          // Handy, Übersicht: Etikett im freien Bereich halten (nie unter Kopfzeile, Griff, Suche, Navigation), notfalls auf der anderen Seite des Körpers
-          const lage = platziere({ x: p.x, y: ty, r: Number(el.dataset.r) || p.r }, m, f, up, el.dataset.up ? el.dataset.up === '1' : undefined);
-          up = lage.oben;
-          const sx = lage.sx.toFixed(1) + 'px', sy = lage.sy.toFixed(1) + 'px';
-          if (el.dataset.sxv !== sx) { el.dataset.sxv = sx; el.style.setProperty('--sx', sx); el.dataset.sx = lage.sx ? '1' : ''; }
+        if (mobil && !fok && f && m) {
+          // Handy, Übersicht: Etikett im freien Bereich halten (nie unter Kopfzeile, Griff, Suche, Navigation), notfalls auf der anderen Seite des Körpers.
+          // Überdeckt es ein anderes Etikett, wechselt es auf eine Gegenseite, die platziere ebenfalls im freien Bereich hält, oder rückt seitlich aus (ordneEtiketten, Rahmen = freier Bereich).
+          const q = { x: p.x, y: ty, r };
+          const lage = platziere(q, m, f, up, el.dataset.pl ? el.dataset.pl === '1' : undefined); el.dataset.pl = lage.oben ? '1' : '0';
+          const andere = platziere(q, m, f, !lage.oben);
+          basis.push({ id: p.id, ...kastenMitLage(q, m, lage), z: p.z });
+          if (andere.oben !== lage.oben) gegen.set(p.id, { id: p.id, ...kastenMitLage(q, m, andere), z: p.z });
+          const v = lageD.current.get(p.id);
+          const wahl = andere.oben !== lage.oben && v?.seite ? andere : lage;
+          up = wahl.oben;
+          const sx = (wahl.sx + (v?.dx ?? 0)).toFixed(1) + 'px', sy = wahl.sy.toFixed(1) + 'px';
+          if (el.dataset.sxv !== sx) { el.dataset.sxv = sx; el.style.setProperty('--sx', sx); el.dataset.sx = wahl.sx ? '1' : ''; }
           if (el.dataset.syv !== sy) { el.dataset.syv = sy; el.style.setProperty('--sy', sy); }
         } else {
-          if (el.dataset.syv) { delete el.dataset.syv; delete el.dataset.sxv; el.style.removeProperty('--sy'); }
-          const W = host.current?.clientWidth ?? 0; const sh = Math.min(Math.max(p.x, 66), W - 66) - p.x; if (Math.abs(sh) > .5 || el.dataset.sx) { el.style.setProperty('--sx', sh.toFixed(1) + 'px'); el.dataset.sx = sh ? '1' : ''; }
+          if (el.dataset.syv) { delete el.dataset.syv; delete el.dataset.sxv; delete el.dataset.pl; el.style.removeProperty('--sy'); }
+          // seitlich ganz im Bild, Rand nach der echten Breite des Etiketts
+          const halb = Math.max(30, (m?.w ?? 132) / 2 + 6); const sh = Math.min(Math.max(p.x, halb), W - halb) - p.x;
+          let dx = 0;
+          if (!mobil && m && p.id !== fok) { // das Etikett im Fokus zeigt keine Kapsel
+            // Kästen aus den gemessenen Maßen der Kapsel (ResizeObserver) und der Lage-Regel aus orbit3d.css (kapselKasten; im Browser nachgemessen: 0 px Abweichung)
+            const q = { x: p.x + sh, y: p.y, r };
+            basis.push({ id: p.id, ...kapselKasten(q, m, up), z: p.z }); gegen.set(p.id, { id: p.id, ...kapselKasten(q, m, !up), z: p.z });
+            const v = lageD.current.get(p.id); if (v) { if (v.seite) up = !up; dx = v.dx; }
+          }
+          const sx = sh + dx;
+          if (Math.abs(sx) > .5 || el.dataset.sx) { el.style.setProperty('--sx', sx.toFixed(1) + 'px'); el.dataset.sx = sx ? '1' : ''; }
         }
-        if (core && el.dataset.up !== (up ? '1' : '0')) { el.dataset.up = up ? '1' : '0'; el.classList.toggle('o3tag--up', up); }
+        if (el.dataset.up !== (up ? '1' : '0')) { el.dataset.up = up ? '1' : '0'; el.classList.toggle('o3tag--up', up); }
+      }
+      // Überdeckungen auflösen (in der Übersicht, am Desktop auch im Fokus). Hindernisse: die HQ-Zeile (nur in der Übersicht sichtbar) und die
+      // sichtbaren Zahl-Abzeichen. Am Handy im Fokus bleibt es bei der festen Regel oben (keine Kästen).
+      const jetzt = performance.now();
+      if (!core || !basis.length) { if (lageD.current.size) lageD.current = new Map(); }
+      else if (jetzt - kollT.current > UEBERDECKUNG_MS) {
+        kollT.current = jetzt; const hb = h.getBoundingClientRect(); const fest: Hindernis[] = [];
+        const hq = tags.current.get('core')?.querySelector('.o3core__label'); if (hq && !fok) fest.push(relativ(hq.getBoundingClientRect(), hb));
+        h.querySelectorAll<HTMLElement>('.o3tag--projekt .o3tag__badge').forEach((b) => { fest.push({ ...relativ(b.getBoundingClientRect(), hb), id: b.closest<HTMLElement>('.o3tag')?.dataset.id }); });
+        // Handy: Rahmen = freier Bereich (Kopfzeile, Griff, Suche und Navigation liegen außerhalb); Desktop: ganze Bühne, die Hülle als Hindernis
+        if (mobil) lageD.current = ordneEtiketten(basis, gegen, fest, frei.current ?? { l: 0, t: 0, r: W, b: H }, AUSRUECKEN_MAX.handy);
+        else { // Desktop mit 2 px Luft je Seite (Rundung zwischen Regel und Layout; sonst berühren sich Kapseln um einen Pixel)
+          const luft = (k: Kasten): Kasten => ({ ...k, l: k.l - 2, t: k.t - 2, r: k.r + 2, b: k.b + 2 });
+          lageD.current = ordneEtiketten(basis.map(luft), new Map([...gegen].map(([id, k]) => [id, luft(k)])), [...fest, ...huelle(hb)], { l: -2, t: -2, r: W + 2, b: H + 2 }, AUSRUECKEN_MAX.desktop);
+        }
       }
     };
     (async () => {
@@ -144,13 +203,17 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
           // Nach dem Abbau meldet die Szene noch den (selbst ausgelösten) Kontextverlust: der zählt nicht, sonst überschriebe er den echten Grund
           onFallback: (g) => { if (dead) return; if (/kontext/i.test(g)) cb.current.onFallback(g); else cb.current.onZuLangsam(g); },
           onStufe: (i) => { h.dataset.stufe = String(i); }, // Stufe der Qualitätsregelung (0 = voll), für Diagnose und Prüfung
-          onReady: () => { cb.current.onReady(); setHint(true); hintT = window.setTimeout(() => setHint(false), 6000); },
+          onReady: () => {
+            cb.current.onReady(); setHint(true); hintT = window.setTimeout(() => setHint(false), 6000);
+            ladeT = window.setTimeout(() => { void import('../../views/Projekte'); }, VORLADEN_MS); // Inhalt der Fokus-Ebene vorab laden
+          },
+          hq: hqRef.current,
         });
       } catch { cb.current.onFallback('Szene nicht startbar'); return; }
       sc.current = scene;
       h.dataset.stufe = String(scene.qualitaet().stufe);
       if (pruef.tier) setTierNow(pruef.tier);
-      scene.setData(sceneAgents, objsRef.current, { wartet, ueber });
+      scene.setData(sceneProjekte, objsRef.current, { wartet, ueber });
       applyInsets();
       if (fokusRef.current) scene.setFocus(fokusRef.current, fanRef.current);
       vis();
@@ -162,12 +225,12 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
     const mq = [matchMedia('(min-width: 900px)'), matchMedia('(min-width: 1200px)')]; const onMq = () => applyInsets(); mq.forEach((q) => q.addEventListener('change', onMq));
     // Größe der Bühne geändert (Drehen, Fenster): freien Bereich und Bildausschnitt neu bestimmen
     const ro = new ResizeObserver(() => applyInsets()); ro.observe(h);
-    return () => { dead = true; ro.disconnect(); window.clearTimeout(hintT); io?.disconnect(); document.removeEventListener('visibilitychange', vis); mq.forEach((q) => q.removeEventListener('change', onMq)); scene?.dispose(); sc.current = null; };
+    return () => { dead = true; ro.disconnect(); window.clearTimeout(hintT); window.clearTimeout(ladeT); io?.disconnect(); document.removeEventListener('visibilitychange', vis); mq.forEach((q) => q.removeEventListener('change', onMq)); scene?.dispose(); sc.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ---- Größe der Etikett-Kapseln merken (ändert sich mit Name, Zustand, Zähler): die Platzierung rechnet damit, ohne je Bild zu messen ----
-  const agentIds = lage.map((l) => l.agent.id).join(' ');
+  const agentIds = lage.map((l) => l.slug).join(' ');
   useEffect(() => {
     const h = host.current; if (!h) return;
     const ro = new ResizeObserver((es) => { for (const e of es) { const q = e.target as HTMLElement; const id = q.closest<HTMLElement>('.o3tag')?.dataset.id; if (id) mass.current.set(id, { w: q.offsetWidth, h: q.offsetHeight }); } sc.current?.kick(.2); });
@@ -176,23 +239,23 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   }, [agentIds]);
 
   // ---- Daten, Stimmung, Filter, Treffer, Fokus ----
-  useEffect(() => { sc.current?.setData(sceneAgents, objs, { wartet, ueber }); }, [sceneAgents, objs, wartet, ueber]);
+  useEffect(() => { sc.current?.setData(sceneProjekte, punkte, { wartet, ueber }); }, [sceneProjekte, punkte, wartet, ueber]);
   useEffect(() => { const id = requestAnimationFrame(() => sc.current?.applyTokens(readTokens(stimmung))); return () => cancelAnimationFrame(id); }, [stimmung]);
   useEffect(() => { sc.current?.setKinds(artFilter ? new Set(artFilter) : null); }, [artFilter]);
   useEffect(() => { sc.current?.setHighlight(treffer ? new Set(treffer) : null); }, [treffer]);
   useEffect(() => { sc.current?.hoverSet(hover); }, [hover]);
-  useEffect(() => { sc.current?.setFocus(fokusAgent, fan.map((o) => o.id)); }, [fokusAgent, fan]);
+  useEffect(() => { sc.current?.setFocus(fokusProjekt, fan.map((o) => o.id)); }, [fokusProjekt, fan]);
   useEffect(() => { sc.current?.select(fokusSel); }, [fokusSel]);
   useEffect(() => { sichtRef.current(); }, [verdeckt]);
-  useEffect(() => { // Tastatur: Esc zurück, Pfeile wechseln den Agenten. Ruht, solange die Suche offen ist.
+  useEffect(() => { // Tastatur: Esc zurück, Pfeile wechseln das Projekt (im Uhrzeigersinn). Ruht, solange die Suche offen ist.
     const on = (e: KeyboardEvent) => {
       if (!fokusRef.current || palette || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null; if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-      if (e.key === 'Escape') { if (selRef.current) setzeAuswahl(null); else setzeFokusAgent(null); }
-      else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const i = lage.findIndex((l) => l.agent.id === fokusRef.current); if (i < 0) return; const j = (i + (e.key === 'ArrowRight' ? 1 : -1) + lage.length) % lage.length; setzeAuswahl(null); setzeFokusAgent(lage[j].agent.id); }
+      if (e.key === 'Escape') { if (selRef.current) setzeAuswahl(null); else setzeFokusProjekt(null); }
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const i = reihe.findIndex((l) => l.slug === fokusRef.current); if (i < 0) return; const j = (i + (e.key === 'ArrowRight' ? 1 : -1) + reihe.length) % reihe.length; setzeAuswahl(null); setzeFokusProjekt(reihe[j].slug); }
     };
     window.addEventListener('keydown', on); return () => window.removeEventListener('keydown', on);
-  }, [lage, palette, setzeFokusAgent, setzeAuswahl]);
+  }, [reihe, palette, setzeFokusProjekt, setzeAuswahl]);
 
   // ---- Zeiger: Drehen mit Trägheit, Tippen, Mausrad ----
   const st = useRef<{ x: number; y: number; lx: number; ly: number; lt: number; drag: boolean; id: number; touch: boolean } | null>(null);
@@ -201,8 +264,9 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   const tap = (x: number, y: number, touch: boolean) => {
     const id = sc.current?.pick(x, y, touch ? 34 : 20) ?? null;
     const o = id ? objsRef.current.find((q) => q.id === id) ?? null : null;
-    if (o) { if (fokusRef.current !== o.agent) { setzeFokusAgent(o.agent); setzeAuswahl(o.id); } else if (selRef.current === o.id) oeffneRef.current(o); else setzeAuswahl(o.id); return; }
-    if (fokusRef.current) { if (selRef.current) setzeAuswahl(null); else setzeFokusAgent(null); }
+    if (o && o.gruppe === 'hq') { oeffneRef.current(o); return; } // HQ-Ring: ein Punkt öffnet direkt (kein Fächer, kein Fokus)
+    if (o) { if (fokusRef.current !== o.gruppe) { setzeFokusProjekt(o.gruppe); setzeAuswahl(o.id); } else if (selRef.current === o.id) oeffneRef.current(o); else setzeAuswahl(o.id); return; }
+    if (fokusRef.current) { if (selRef.current) setzeAuswahl(null); else setzeFokusProjekt(null); }
   };
   const onDown = (e: React.PointerEvent) => { if (interactive(e)) return; const p = rel(e); st.current = { x: p.x, y: p.y, lx: p.x, ly: p.y, lt: e.timeStamp, drag: false, id: e.pointerId, touch: e.pointerType !== 'mouse' }; };
   const onMove = (e: React.PointerEvent) => {
@@ -219,31 +283,40 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, ueberAgenten, 
   const onWheel = (e: React.WheelEvent) => { if (!fokusRef.current) sc.current?.wheel(e.deltaY); };
   const setTag = (id: string) => (el: HTMLElement | null) => { if (el) tags.current.set(id, el); else tags.current.delete(id); };
 
-  const agentClick = (e: React.MouseEvent, id: string) => {
+  // Erstes Tippen: Kamera fliegt zum Projekt; zweites Tippen auf das Projekt im Fokus öffnet am Handy sein Blatt, am Desktop bleibt die Fokus-Ebene
+  const projektClick = (e: React.MouseEvent, slug: string) => {
     if (e.detail > 0) { const p = rel(e); if (!fokusRef.current && sc.current?.pick(p.x, p.y, 22)) { tap(p.x, p.y, true); return; } }
-    if (fokusRef.current === id) setAgentSheet(id); else { setzeAuswahl(null); setzeFokusAgent(id); }
+    const was = projektTippen(fokusRef.current, slug, window.innerWidth < 900);
+    if (was === 'fokus') { setzeAuswahl(null); setzeFokusProjekt(slug); } else if (was === 'blatt') oeffneProjekt(slug);
   };
-  const extra = (l: AgentLage) => `${l.offen ? `${l.offen} ${l.offen === 1 ? 'Frage' : 'Fragen'} offen. ` : ''}${fokusAgent === l.agent.id ? 'Details öffnen' : 'Fliegt zu diesem Agenten'}`;
+  // Screenreader: voller Name, Lage, Neues und was das Tippen tut (die sichtbare Kapsel ist aria-hidden, bei „nur Marke“ ohne Text)
+  const sprich = (l: ProjektLage, gesamt: number) => {
+    const status = l.gedaempft ? (l.status === 'pausiert' ? 'Pausiert. ' : 'Abgeschlossen. ') : '';
+    const offen = l.offen ? `${l.offen} offen${l.ueberfaellig ? `, ${l.ueberfaellig} überfällig` : ''}` : 'nichts offen';
+    const tun = fokusProjekt !== l.slug ? 'Fliegt zu diesem Projekt' : handy ? 'Projekt öffnen' : 'Im Fokus, Inhalt in der Ebene';
+    return `${l.name}. ${status}${offen}${l.neu ? `, ${l.neu} neu seit deinem letzten Besuch` : ''}${gesamt ? `, ${gesamt} Objekte im Orbit` : ''}. ${tun}`;
+  };
+  const nMax = uebersichtMax(lage.length);
   return (
-    <div className={`o3${ueber ? ' o3--dringend' : ''}${ruhig ? ' o3--ruhig' : ''}${fokusAgent ? ' is-focus' : ''}`} ref={host} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { st.current = null; host.current?.classList.remove('is-drag'); }} onPointerLeave={onLeave} onWheel={onWheel} data-tier={tierNow}>
+    <div className={`o3${lage.length > 10 ? ' o3--viele' : ''}${lage.length > KAPSELN_GLAS_MAX ? ' o3--kapseln-dicht' : ''}${ueber ? ' o3--dringend' : ''}${ruhig ? ' o3--ruhig' : ''}${fokusProjekt ? ' is-focus' : ''}`} data-dichte={d} data-menge={lage.length} ref={host} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { st.current = null; host.current?.classList.remove('is-drag'); }} onPointerLeave={onLeave} onWheel={onWheel} data-tier={tierNow}>
       <canvas ref={canvas} className="o3__canvas" aria-hidden="true" />
-      <div className="o3__layer" role="group" aria-label="Agenten-Team, Zustand auf einen Blick">
-        <button type="button" ref={setTag('core')} className={`o3core${ruhig ? ' o3core--ruhig' : ''}`} onClick={aktionen.oeffneInbox} tabIndex={fokusAgent ? -1 : 0}>
+      <div className="o3__layer" role="group" aria-label="HQ und Projekte, Lage auf einen Blick">
+        <button type="button" ref={setTag('core')} className={`o3core o3core--hq${ruhig ? ' o3core--ruhig' : ''}`} onClick={aktionen.oeffneInbox} tabIndex={fokusProjekt ? -1 : 0}>
           <span className="o3core__num">{ruhig ? <svg viewBox="0 0 24 24" width="40" height="40" className="ic" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg> : <Zaehler ziel={wartet} />}</span>
-          <span className="o3core__label">{ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}</span>
-          {ueber > 0 && <span className="o3core__over" aria-hidden="true">{ueber === 1 ? '1 überfällig' : `${ueber} überfällig`}</span>}
-          <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}. Zur Inbox</span>
+          {/* eine Kapsel unter den Ringen des HQ-Kreisels (SPEC 2, J3): „HQ“ + Text, „N überfällig“ in derselben Zeile */}
+          <span className="o3core__label"><b className="o3core__hq">HQ</b>{ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}{ueber > 0 && <span className="o3core__over" aria-hidden="true">{ueber === 1 ? '1 überfällig' : `${ueber} überfällig`}</span>}</span>
+          <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}. HQ: Inbox zeigen</span>
         </button>
-        {lage.map((l) => { const u = uebersicht(objs, l.agent.id); return (
-          <button key={l.agent.id} ref={setTag(l.agent.id)} type="button" className={`o3tag orb--${l.zustand}${fokusAgent === l.agent.id ? ' is-on' : ''}${fokusAgent && fokusAgent !== l.agent.id ? ' is-dim' : ''}`} data-id={l.agent.id} onClick={(e) => agentClick(e, l.agent.id)} aria-pressed={fokusAgent === l.agent.id}>
-            <span className="o3tag__hit" aria-hidden="true">{l.offen > 0 && <span className="o3tag__badge">{l.offen}</span>}</span>
-            <span className="o3tag__pill"><AgentMark id={l.agent.id} size={22} className="o3tag__mark" /><span className="o3tag__txt"><span className="o3tag__name">{l.agent.name}</span><span className="o3tag__state">{ZUSTAND_KURZ[l.zustand]}</span></span>{u.rest > 0 && <span className="o3tag__more" aria-hidden="true">+{u.rest}</span>}</span>
-            <span className="sr-only">, {extra(l)}{u.gesamt ? `, ${u.gesamt} Objekte im Orbit` : ''}</span>
+        {lage.map((l) => { const u = uebersichtProjekt(punkte, l.slug, nMax); const nm = nurMarke(l, lage.length, d, fokusProjekt); return (
+          <button key={l.slug} ref={setTag(l.slug)} type="button" style={projVariablen(l) as CSSProperties} className={`o3tag o3tag--projekt orb--${l.zustand}${l.ueberfaellig ? ' orb--ueber' : ''}${l.gedaempft ? ' o3tag--ged' : ''}${nm ? ' o3tag--z' : ''}${fokusProjekt === l.slug ? ' is-on' : ''}${fokusProjekt && fokusProjekt !== l.slug ? ' is-dim' : ''}`} data-id={l.slug} data-bahn={l.platz.bahn} onClick={(e) => projektClick(e, l.slug)} aria-pressed={fokusProjekt === l.slug}>
+            <span className="o3tag__hit" aria-hidden="true">{abzeichenSichtbar(l, d, nm) && <span className="o3tag__badge">{l.offen}</span>}</span>
+            <span className="o3tag__pill" aria-hidden="true"><ProjektMark l={l} size={l.platz.bahn > 0 ? 22 : 26} className="o3tag__mark" /><span className="o3tag__txt"><span className="o3tag__name">{kurzName(l.name)}</span><span className="o3tag__state">{zeile(l)}</span></span>{l.neu > 0 && <span className="o3tag__neu">{Array.from({ length: Math.min(3, l.neu) }, (_, i) => <i key={i} />)}{l.neu > 3 && <b>+{l.neu - 3}</b>}</span>}</span>
+            <span className="sr-only">{sprich(l, u.gesamt)}</span>
           </button>); })}
-        {fokusAgent && fanRest > 0 && <span className="sr-only">Weitere {fanRest} Objekte stehen in der Liste Im Orbit.</span>}
+        {fokusProjekt && fanRest > 0 && <span className="sr-only">Weitere {fanRest} Objekte stehen in der Liste Im Orbit.</span>}
       </div>
-      {fokusAgent && <OrbitMini lage={lage} aktiv={fokusAgent} onPick={(id) => { setzeAuswahl(null); setzeFokusAgent(id); }} onBack={() => { setzeAuswahl(null); setzeFokusAgent(null); }} />}
-      {hint && !fokusAgent && <p className="o3__hint" aria-hidden="true">{matchMedia('(pointer: coarse)').matches ? 'Agent antippen · Kamera fliegt hin' : 'Agent anklicken: Kamera fliegt hin · Ziehen dreht'}</p>}
+      {fokusProjekt && <OrbitMini lage={lage} aktiv={fokusProjekt} onPick={(slug) => { setzeAuswahl(null); setzeFokusProjekt(slug); }} onBack={() => { setzeAuswahl(null); setzeFokusProjekt(null); }} />}
+      {hint && !fokusProjekt && <p className="o3__hint" aria-hidden="true">{matchMedia('(pointer: coarse)').matches ? 'Projekt antippen · Kamera fliegt hin' : 'Projekt anklicken: Kamera fliegt hin · Ziehen dreht'}</p>}
     </div>
   );
 }

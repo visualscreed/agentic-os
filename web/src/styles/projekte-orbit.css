@@ -1,0 +1,181 @@
+/* ==========================================================================================
+   projekte-orbit.css – D1j „HQ in der Mitte, Projekte im Orbit“ (aus design-v10/prototype/src/styles/v10.css, Teil 1: Aufbau und dunkle Werte).
+   Helle Werte stehen nur in stimmung-hell.css (Teil 2, Abschnitt D1j). Keine neue Fläche mit Unschärfe.
+   Farben je Projekt kommen als --id-d / --id-h / --id-k (CSSOM), .idc wählt je Stimmung (--idc).
+   ========================================================================================== */
+
+/* ---------- Projekt-Marke (.pmark): runde Glasmarke mit Zeichen (1–2 Buchstaben), SPEC 3.4 ---------- */
+.pmark { --sz: 28px; --zf: .46; position: relative; display: inline-grid; place-items: center; width: var(--sz); height: var(--sz); flex: none; border-radius: 50%; isolation: isolate;
+  color: var(--id-d); background: color-mix(in srgb, var(--id-d) 62%, transparent); }
+/* Nachtglas: 42 % Körper, flach (gemessen mit tools/farbsatz.py; ein hellerer Verlauf drückte das Zeichen unter 4,5 : 1) */
+.pmark::before { content: ''; position: absolute; inset: 1.5px; z-index: -1; border-radius: 50%;
+  background: color-mix(in srgb, var(--id-k) 42%, #060a12); box-shadow: inset 1px 1px 0 -.5px rgba(255, 255, 255, .45); }
+.pmark__z { font-size: calc(var(--sz) * var(--zf)); font-weight: 650; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; transform: translateY(.02em); }
+/* Gedämpft (pausiert/abgeschlossen mit Offenem): gestrichelter Rand statt Abblenden oder Filter am Zeichen (AA) */
+.pmark--ged { outline: 1.5px dashed var(--ink-3); outline-offset: 1px; }
+/* Urheber-Marke (AgentMark 14 px vor dem Namen) an Commits, Dateien und Orbit-Zeilen */
+.urheber { --sz: 14px; vertical-align: -3px; margin-right: 4px; }
+.urheber .agl { stroke-width: 2.2; }
+
+/* ---------- HQ in der Mitte (3D und 2D): „HQ“ vor dem Text unter der Zahl, Antippen = Als Nächstes ---------- */
+.core__hq { display: block; font-size: 11px; font-weight: 700; letter-spacing: .14em; line-height: 1; margin-bottom: 3px; }
+.o3core--hq { cursor: pointer; }
+/* 3D: die Ringe des HQ-Kreisels reichen etwa 2,2 Perlen-Radien weit; Text und „überfällig“ stehen darunter, nicht auf den Ringen.
+   Lesefläche hinter der Zahl: die Ringe des Kreisels laufen hinter ihr durch */
+.o3core--hq .o3core__num { font-size: max(24px, calc(var(--r, 40px) * 1.0)); padding: 6px 14px; border-radius: 999px; background: radial-gradient(closest-side, rgba(4, 6, 12, .82), rgba(4, 6, 12, .6) 72%, transparent); }
+.o3core--hq .o3core__label { top: calc(100% + var(--r, 40px) * 1.2 + 4px); display: inline-flex; align-items: center; gap: 6px; max-width: none; padding: 3px 10px 4px; border-radius: 12px; color: var(--ink-2); background: var(--lg-fill-m, var(--pill)); border: 1px solid var(--line); }
+.o3core__hq { font-size: 11px; font-weight: 700; letter-spacing: .14em; color: var(--ink); }
+.o3core--hq .o3core__over { position: static; transform: none; margin-left: 4px; padding: 1px 8px; }
+
+/* ---------- Etiketten der Projekte (3D) ---------- */
+.o3tag--projekt { --idc: var(--id-d); width: 156px; margin-left: -78px; }
+.o3tag--projekt .o3tag__pill { max-width: 156px; }
+.o3tag--projekt .o3tag__mark { --sz: 26px; }
+.o3tag--projekt .o3tag__name { max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.o3tag--projekt .o3tag__state { white-space: nowrap; }
+.o3tag.orb--ueber .o3tag__state { color: var(--s-fehler-ink); font-weight: 600; }
+.o3tag.orb--ueber .o3tag__badge { background: var(--s-fehler); color: #1b1000; }
+/* Lichtpunkte für Neues seit dem letzten Besuch: bis zu drei Punkte in der Projektfarbe, darüber „+N“ (Zahl steht auch im Screenreader-Text) */
+.o3tag__neu, .orb__neu, .pz__neu { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.o3tag__neu { margin-left: 2px; padding-right: 1px; }
+.o3tag__neu i, .orb__neu i, .pz__neu i { width: 6px; height: 6px; border-radius: 50%; background: var(--idc, var(--id-d)); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--idc, var(--id-d)) 28%, transparent), 0 0 8px color-mix(in srgb, var(--idc, var(--id-d)) 70%, transparent); }
+.o3tag__neu b { font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--ink); }
+.o3tag--projekt[data-bahn='1'] .o3tag__mark { --sz: 22px; }
+/* Gedämpft: Kapsel gestrichelt, Text in ink-2 (bleibt AA); die Marke trägt .pmark--ged */
+.o3tag--ged .o3tag__pill { border-style: dashed; }
+.o3tag--ged .o3tag__name { color: var(--ink-2); font-weight: 560; }
+.o3tag--ged .o3tag__state { color: var(--ink-2); }
+/* Dichte (nach Menge und Breite, data/projekte.ts dichte()): kompakt = ohne Zeile, zeichen = nur Marke */
+.o3[data-dichte='kompakt'] .o3tag--projekt .o3tag__state { display: none; }
+.o3[data-dichte='kompakt'] .o3tag--projekt { width: 136px; margin-left: -68px; }
+.o3[data-dichte='kompakt'] .o3tag--projekt .o3tag__name { max-width: 92px; font-size: 12.5px; }
+.o3tag--z.o3tag--projekt { width: 56px; margin-left: -28px; }
+.o3tag--z.o3tag--projekt .o3tag__txt, .o3tag--z.o3tag--projekt .o3tag__neu b { display: none; }
+.o3tag--z.o3tag--projekt .o3tag__pill { padding: 2px; gap: 3px; border-radius: 16px; }
+.o3tag--z.o3tag--projekt .o3tag__neu { flex-direction: column; gap: 2px; margin: 0 3px 0 0; }
+.o3tag--z.o3tag--projekt .o3tag__neu i { width: 5px; height: 5px; }
+/* Desktop: Name erscheint beim Überfahren und mit Tastatur-Fokus als Kapsel über der Marke */
+@media (hover: hover) and (min-width: 900px) {
+  .o3tag--z.o3tag--projekt:hover, .o3tag--z.o3tag--projekt:focus-visible { width: 156px; margin-left: -78px; z-index: 2000 !important; }
+  .o3tag--z.o3tag--projekt:hover .o3tag__txt, .o3tag--z.o3tag--projekt:focus-visible .o3tag__txt { display: flex; }
+  .o3tag--z.o3tag--projekt:hover .o3tag__pill, .o3tag--z.o3tag--projekt:focus-visible .o3tag__pill { padding: 2px 9px 2px 4px; }
+  .o3[data-dichte='kompakt'] .o3tag--projekt:hover .o3tag__state, .o3[data-dichte='kompakt'] .o3tag--projekt:focus-visible .o3tag__state { display: block; }
+  /* H1: Zeigt das Überfahren die Zeile „N offen“, verschwindet das Zahl-Abzeichen (die Zahl steht nie doppelt). Nachbarn im Fokus (.is-dim) behalten es, ihre Zeile bleibt aus. */
+  .o3[data-dichte='kompakt'] .o3tag--projekt:not(.is-dim):hover .o3tag__badge, .o3[data-dichte='kompakt'] .o3tag--projekt:not(.is-dim):focus-visible .o3tag__badge,
+  .o3tag--z.o3tag--projekt:not(.is-dim):hover .o3tag__badge, .o3tag--z.o3tag--projekt:not(.is-dim):focus-visible .o3tag__badge { display: none; }
+}
+/* Im Fokus: Nachbarn nur mit Marke (ruhiges Bild auch bei 20); volle Deckkraft an Marke und Zahl (D1i dimmte die Etiketten auf .84/.76, das drückte Zeichen und Zahl unter AA) */
+.o3.is-focus .o3tag--projekt.is-dim { opacity: 1; }
+.o3.is-focus[data-menge] .o3tag--projekt.is-dim .o3tag__state { display: none; }
+
+/* ---------- Linke Leiste: „Projekte“ (Griff und Ebene) ---------- */
+@media (min-width: 900px) {
+  .hdl--projekte .hdl__marks { gap: 7px; }
+  .hdl__pm { position: relative; display: grid; }
+  .hdl__pm.is-offen::after { content: ''; position: absolute; right: -2px; top: -2px; width: 9px; height: 9px; border-radius: 50%; background: var(--marke-akzent); box-shadow: 0 0 0 2px var(--panel-solid); }
+  .hdl__mehr { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--ink-2); border: 1px dashed var(--line-strong); }
+  .heute[data-layer='projekte'] .panel-projekte { opacity: 1; visibility: visible; pointer-events: auto; --dx: 0px !important; --sc: 1 !important; transition: opacity .34s var(--ease), transform .5s var(--ease), visibility 0s; }
+  .heute[data-layer='projekte'] .buehne::after { opacity: 1; background: linear-gradient(to right, var(--scrim), transparent 520px); }
+  .panel-projekte { display: grid; width: 300px; max-height: calc(100dvh - 180px); grid-template-rows: auto minmax(0, 1fr) auto auto; grid-template-columns: minmax(0, 1fr); }
+  .panel-projekte .pzlist { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 2px 6px 2px 6px; margin: 0 -6px; }
+}
+.pzlist { display: grid; gap: 2px; list-style: none; padding: 0; margin: 0; }
+.pz { --idc: var(--id-d); display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 4px 10px 4px 6px; border-radius: 14px; text-align: left; }
+@media (hover: hover) { .pz:hover { background: var(--panel); } }
+.pz.is-on { background: var(--lg-sel, var(--panel-2)); box-shadow: inset 0 1px 0 var(--edge); }
+.pz:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pz__n { display: grid; flex: 1; min-width: 0; }
+.pz__n span { font-size: 14px; font-weight: 600; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pz__n small { font-size: 12px; line-height: 1.3; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pz.orb--wartet .pz__n small { color: var(--s-wartet-ink); } .pz.orb--ueber .pz__n small { color: var(--s-fehler-ink); }
+.pz--ged .pz__n span { color: var(--ink-2); font-weight: 560; }
+.pz__c { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--marke-akzent); color: var(--marke-auf-akzent); }
+.pz.orb--ueber .pz__c { background: var(--s-fehler); color: #1b1000; }
+.pz__alle { display: flex; align-items: center; gap: 10px; min-height: 48px; margin-top: 8px; padding: 0 10px; border-radius: 14px; border-top: 1px solid var(--line); font-size: 14px; font-weight: 600; color: var(--ink); }
+.pz__alle small { flex: 1; font-size: 12px; font-weight: 450; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (hover: hover) { .pz__alle:hover { background: var(--panel); } }
+/* Handy: die Projekte stehen im Blatt unter „Als Nächstes“ */
+@media (max-width: 899.98px) {
+  .panel-projekte { display: block; }
+  .panel-projekte .panel__h { margin-bottom: 8px; }
+  .panel-projekte .panel__sub { flex-basis: auto; }
+}
+
+/* ---------- Fokus-Ebene und Projekt-Blatt mit Projekt-Inhalt (Projekte → Detail) ---------- */
+.fokus--projekt .fokus__kopf { align-items: flex-start; }
+.fokus--projekt .fokus__state { gap: 8px; white-space: normal; flex-wrap: wrap; }
+.fokus--projekt .fokus__state .chip { flex: none; }
+.fokus__aktionen { display: flex; gap: 8px; padding: 0 16px 10px; }
+.fokus__vorschau { min-height: 44px; flex: 1; justify-content: center; gap: 6px; font-size: 14px; }
+.fokus__inhalt .sect { margin-top: 18px; }
+.fokus__inhalt .sect:first-child { margin-top: 6px; }
+.fokus__inhalt .sect__head { margin-bottom: 8px; }
+.fokus__inhalt .sect__head h2 { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.fokus__inhalt .card { padding: 12px 14px; border-radius: 16px; }
+.fokus__inhalt .stand dl { gap: 10px; }
+.fokus__inhalt .stand .lead { font-size: 15px; line-height: 1.45; }
+.fokus__inhalt .empty--inline, .fokus__inhalt .empty { padding: 10px 2px; }
+.fokus__liste.fokus__inhalt { padding: 2px 14px 18px; }
+.sheet .fokus__inhalt { padding-bottom: 24px; }
+.sheet--projekt .fokus__kopf { padding: 4px 8px 10px 16px; align-items: center; }
+.sheet--projekt .fokus__state { gap: 8px; white-space: normal; flex-wrap: wrap; }
+.sheet--projekt .fokus__aktionen { padding: 0 16px 12px; }
+.fokus__seite { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px; margin-top: 14px; border-radius: 12px; font-size: 14px; font-weight: 560; color: var(--ink-2); border: 1px solid var(--line); }
+@media (hover: hover) { .fokus__seite:hover { color: var(--ink); background: var(--panel); } }
+/* Zeilen, die als Punkt im Orbit stehen: Form der Art + Lichtpunkt „neu“; Hover/Auswahl verbindet Zeile und Punkt */
+.satz { display: inline-flex; align-items: center; gap: 5px; flex: none; margin-left: auto; }
+.satz__neu { width: 7px; height: 7px; border-radius: 50%; background: var(--idc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--idc) 22%, transparent); }
+.commit.is-sat { display: grid; grid-template-columns: auto 1fr auto; align-items: center; cursor: pointer; }
+.commit.is-sat, .row.is-sat { transition: background-color .15s; border-radius: 12px; }
+.commit.is-sel, .row.is-sel { background: var(--lg-sel, var(--panel-2)); }
+.commit.is-sat:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+@media (hover: hover) { .commit.is-sat:hover { background: var(--panel); } }
+
+/* ---------- 2D-Rückfall: HQ in der Mitte, Projekte als Scheiben, bis zu zwei Bahnen ---------- */
+.stage--projekte .core--hq .core__hq { color: var(--ink-2); }
+.stage--projekte .core__over { position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(-50%); white-space: nowrap; padding: 2px 10px; border-radius: 11px; font-size: 12px; font-weight: 640; color: #fff; background: var(--s-fehler-strong, #b4281f); }
+.stage--projekte .orb { width: 132px; }
+.stage--projekte .orb__name { max-width: 128px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orb--projekt { --idc: var(--id-d); }
+.orb--projekt .pmark { --sz: 40px; }
+.orb__disc .pmark { background: color-mix(in srgb, var(--id-d, #fff) 70%, transparent); }
+.orb--ueber .orb__state { color: var(--s-fehler-ink); font-weight: 600; }
+.orb--ueber .orb__badge { background: var(--s-fehler); }
+.orb__neu { position: absolute; top: -4px; left: calc(50% - 30px); flex-direction: column; gap: 3px; }
+/* Gedämpft: Zustandsring gestrichelt, Text in ink-2; die Marke trägt .pmark--ged (kein Abblenden der Scheibe, sonst fällt das Zeichen unter AA) */
+.orb--ged .orb__ring { border-style: dashed; }
+.orb--ged .orb__name, .orb--ged .orb__state { color: var(--ink-2); }
+.stage__beam--ueber { stroke: var(--s-fehler); }
+.stage[data-dichte='kompakt'] .orb { width: 92px; } .stage[data-dichte='kompakt'] .orb__disc { width: 46px; height: 46px; } .stage[data-dichte='kompakt'] .orb--projekt .pmark { --sz: 32px; }
+.stage[data-dichte='kompakt'] .orb__state { display: none; } .stage[data-dichte='kompakt'] .orb__name { font-size: 12px; max-width: 88px; }
+.stage[data-dichte='kompakt'] .orbslot { transform: translate(-50%, -23px); }
+.stage[data-dichte='zeichen'] .orb { width: 48px; } .stage[data-dichte='zeichen'] .orb__disc { width: 36px; height: 36px; } .stage[data-dichte='zeichen'] .orb--projekt .pmark { --sz: 28px; }
+.stage[data-dichte='zeichen'] .orb__name, .stage[data-dichte='zeichen'] .orb__state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.stage[data-dichte='zeichen'] .orb__badge { top: -9px; right: -6px; min-width: 20px; height: 20px; font-size: 12px; }
+.stage[data-dichte='zeichen'] .orb__neu { left: -6px; }
+.stage[data-dichte='zeichen'] .orbslot { transform: translate(-50%, -18px); }
+.stage--projekte .core { width: 29%; }
+.stage[data-bahnen='2'] .core { width: 24%; }
+/* 2D: Zahl (oben rechts) und Lichtpunkte (links oben) sitzen an der Scheibe selbst, nicht am Rand der Schaltfläche (sonst lägen sie
+   bei Projekten in der oberen Hälfte auf Name und Zeile) */
+.orb__koerper { position: relative; display: grid; }
+.stage--projekte .orb__koerper .orb__badge { top: -8px; right: -10px; }
+.stage--projekte .orb__koerper .orb__neu { top: -4px; left: -4px; }
+/* 2D: Projekte in der oberen Hälfte tragen Name und Zeile ÜBER der Scheibe (sonst stoßen sie an den HQ-Kern) */
+.stage--projekte .orb--oben { flex-direction: column-reverse; }
+.stage--projekte .orb--oben .orb__name { margin-top: 0; }
+.stage--projekte .orb--oben .orb__state { margin-bottom: -1px; }
+.stage--projekte .orbslot:has(.orb--oben) { transform: translate(-50%, calc(-100% + 29px)); }
+.stage[data-dichte='kompakt'] .orbslot:has(.orb--oben) { transform: translate(-50%, calc(-100% + 23px)); }
+.stage[data-dichte='zeichen'] .orbslot:has(.orb--oben) { transform: translate(-50%, -18px); }
+.stage--projekte .orb--ueber .orb__badge { color: #1b1000; }
+
+/* ---------- Mini-Karte mit Projekten ---------- */
+.omini__a { --idc: var(--id-d); opacity: 1; } /* D1i: .62 – drückte das Zeichen unter AA; nicht gewählte Projekte sind kleiner */
+.omini__a .pmark { box-shadow: none; }
+.omini__a.is-on .pmark { box-shadow: 0 0 0 2px var(--panel-solid), 0 0 0 3.5px var(--idc, var(--id-d)); }
+.omini__a .pmark--ged { outline-width: 1px; }
+.omini--dicht .omini__a { width: 28px; height: 28px; margin: -14px 0 0 -14px; }
+
+/* Ab 11 Projekten sind die Körper klein: das Abzeichen eines Etiketts, das ÜBER dem Körper steht, rückt nach unten rechts (sonst deckt es die eigene Marke ab) */
+.o3--viele .o3tag--up .o3tag__badge { top: auto; bottom: -2px; }

@@ -1,13 +1,16 @@
-import type { ReactNode } from 'react';
+import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { useDaten, useKern } from '../data/Daten';
-import { agentName, ersterSatz, offenFuer } from '../data/ableitungen';
+import { agentName, ersterSatz, offenFuer, STATUS_CHIP, vorschauVon } from '../data/ableitungen';
+import type { ProjektObj } from '../data/orbit-projekte';
+import { ABSCHNITT_SUFFIX, abschnittId } from '../data/projekte';
 import type { Kern, Projekt } from '../api/typen';
 import { ActionBar, Banner, Chip, DATEI_ICON, DATEI_LABEL, Empty, InboxRow, Sect, Split, Vorschau } from '../components/ui';
 import { Icon } from '../components/Icon';
+import { AgentMark } from '../components/AgentGlyph';
+import { ArtGlyph } from '../components/OrbitListe';
 import { dayLabel, dayTime, plural, rel, time } from '../lib/time';
 import { href, hrefQ, type Route } from '../lib/router';
 
-const STATUS_CHIP: Record<string, [string, 'ok' | 'warn' | '']> = { aktiv: ['Aktiv', 'ok'], pausiert: ['Pausiert', 'warn'], abgeschlossen: ['Abgeschlossen', ''] };
 const GRUPPEN: [string, string][] = [['aktiv', 'Aktiv'], ['pausiert', 'Pausiert'], ['abgeschlossen', 'Abgeschlossen']];
 
 function ProjectRow({ k, p, current }: { k: Kern; p: Projekt; current: boolean }) {
@@ -46,14 +49,89 @@ function ListView({ k, active }: { k: Kern; active: string | null }) {
   );
 }
 
-function Detail({ k, p }: { k: Kern; p: Projekt }) {
+/** D1j: Verbindung der Zeilen zu den Punkten im Orbit (nur in der Fokus-Ebene): Hover/Fokus leuchtet den Punkt, Klick wählt ihn aus. */
+export interface SatLink { objs: ProjektObj[]; sel: string | null; onHover(id: string | null): void; onSel(id: string): void }
+/** Punkt im Orbit zu einer Zeile (Kennung wie in der Suche: commit:<hash> bzw. die Artefakt-Kennung); Sammelobjekte sind keine Punkte */
+const satFuer = (sat: SatLink | undefined, key: string) => sat?.objs.find((o) => !o.sammel && (o.id === key || o.ids.includes(key)));
+function SatZeichen({ o }: { o: ProjektObj | undefined }) {
+  if (!o) return null;
+  return <span className="satz" aria-hidden="true"><ArtGlyph art={o.art} size={14} />{o.neu && <i className="satz__neu" />}</span>;
+}
+/** Hover (nur Maus) und Tastatur-Fokus melden den Punkt, Klick wählt ihn. Zeilen ohne eigenen Link werden dafür bedienbar (Enter/Leertaste). */
+function satProps(sat: SatLink | undefined, o: ProjektObj | undefined, link: boolean) {
+  if (!sat || !o) return {};
+  const waehle = () => sat.onSel(o.id);
+  return {
+    'data-sat': o.id,
+    onPointerEnter: (e: PointerEvent) => { if (e.pointerType === 'mouse') sat.onHover(o.id); },
+    onPointerLeave: (e: PointerEvent) => { if (e.pointerType === 'mouse') sat.onHover(null); },
+    onFocus: () => sat.onHover(o.id), onBlur: () => sat.onHover(null), onClick: waehle,
+    ...(link ? {} : { role: 'button', tabIndex: 0, 'aria-pressed': o.id === sat.sel, onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); waehle(); } } }),
+  };
+}
+const satKlasse = (sat: SatLink | undefined, o: ProjektObj | undefined) => (o ? ' is-sat' + (o.id === sat?.sel ? ' is-sel' : '') : '');
+
+/** D1j: Inhalt von Projekte → Detail als wiederverwendbarer Baustein (Projektseite, Fokus-Ebene, Projekt-Blatt). Kopf und Aktionsleiste liefert der Aufrufer.
+ *  `dichter` (Fokus und Blatt): vier statt drei Dateien unter „Zuletzt erzeugt“. `idSuffix` (ABSCHNITT_SUFFIX je Ort) hält die Kennungen
+ *  eindeutig, wenn Blatt und Fokus-Ebene gleichzeitig stehen. */
+export function ProjektAbschnitte({ k, p, sat, dichter = false, idSuffix = ABSCHNITT_SUFFIX.seite }: { k: Kern; p: Projekt; sat?: SatLink; dichter?: boolean; idSuffix?: string }) {
   const st = k.stand[p.slug] ?? { status: 'fehlt' as const };
-  const live = st.status === 'ok' && /^https?:\/\//.test(st.live) ? st.live : null;
-  const [sl, sk] = STATUS_CHIP[p.status] ?? [p.status, ''];
   const offen = offenFuer(k, p.slug);
-  const arte = k.artefakte_letzte[p.slug] ?? [];
+  const arte = (k.artefakte_letzte[p.slug] ?? []).slice(0, dichter ? 4 : 3);
   const c = k.commits[p.slug];
   const row = (label: string, v: string) => (v && v !== '–' ? <div key={label}><dt>{label}</dt><dd>{v}</dd></div> : null);
+  const id = (x: string) => abschnittId(x, p.slug, idSuffix);
+  return (
+    <>
+      <Sect id={id('h-stand')} title="Stand">
+        {st.status === 'ok' ? (
+          <>
+            {st.veraltet && <Banner kind="warn" icon="clock" title="Stand veraltet" text={`Zuletzt aktualisiert ${rel(st.updated_at)}. Ein neuer Stand entsteht nach dem nächsten Projektschritt.`} />}
+            <div className="card stand"><dl>
+              <div><dt>Stand vom {st.datum}</dt><dd className="lead">{st.stand}</dd></div>
+              {row('Nächster Schritt', st.naechster)}{row('Wartet auf', st.wartet)}{row('Zuletzt entschieden', st.entschieden)}
+            </dl><p className="syszeile">Aus dem Gedächtnis, aktualisiert {dayTime(st.updated_at)} ({rel(st.updated_at)})</p></div>
+          </>
+        ) : st.status === 'ausfall' ? <Banner kind="warn" icon="wifi-off" title="Gedächtnis nicht erreichbar" text="Der Stand kann gerade nicht geladen werden. Commits, Dateien und offene Fragen unten sind aktuell." />
+          : <Empty title="Kein Stand hinterlegt" text="Der Stand entsteht nach dem nächsten Projektschritt. Bis dahin helfen letzter Commit und letzte Dateien." icon="file-text" tone="neutral" inline />}
+      </Sect>
+
+      <Sect id={id('h-off')} title="Offene Fragen" count={offen.length}>
+        {offen.length ? <div className="list">{offen.map((e) => <InboxRow key={e.id} k={k} e={e} showProject={false} />)}</div> : <Empty title="Nichts offen" text="Für dieses Projekt wartet nichts auf dich." icon="check" inline />}
+      </Sect>
+
+      <Sect id={id('h-com')} title="Letzte Commits">
+        {!p.repo ? <Empty title="Kein Git-Repository" text="Für dieses Projekt ist kein Repository eingetragen." icon="commit" tone="neutral" inline />
+          : !c || c.ausfall ? <Banner kind="warn" title="Repository nicht lesbar" text={`${p.repo} antwortet nicht.`} />
+          : !c.main.length && !c.branches.length ? <Empty title="Keine Commits in den letzten 14 Tagen" text="Ältere Commits stehen im Repository." icon="commit" tone="neutral" inline />
+          : <div className="card">
+              {c.main.map((x) => { const o = satFuer(sat, `commit:${x.hash}`); return (
+                <div key={x.hash} className={`commit${satKlasse(sat, o)}`} {...satProps(sat, o, false)}>
+                  <span className="commit__hash">{x.hash}</span>
+                  <div>{x.text}<small>{x.agent ? <><AgentMark id={x.agent} size={14} className="urheber" />{agentName(k, x.agent)}</> : x.autor} · {rel(x.zeit)}</small></div>
+                  <SatZeichen o={o} />
+                </div>); })}
+              {c.branches.map((b) => <div key={b.name} className="commit"><span className="commit__hash"><Icon name="branch" size={16} /></span><div><span className="mono">{b.name}</span> – {plural(b.neu, 'neuer Commit', 'neue Commits')}<small>zuletzt: {b.text} · {rel(b.zeit)}</small></div></div>)}
+            </div>}
+      </Sect>
+
+      <Sect id={id('h-art')} title="Zuletzt erzeugt" more={arte.length ? { href: hrefQ(['artefakte'], { projekt: p.slug }), text: 'Alle' } : undefined}>
+        {arte.length ? <div className="list">{arte.map((a) => { const bild = a.dateien.find((d) => d.art === 'bild'); const o = satFuer(sat, a.id); return (
+          <a key={a.id} className={`row${satKlasse(sat, o)}`} href={href('artefakte', a.id)} {...satProps(sat, o, true)}>
+            {bild ? <Vorschau id={bild.id} art="bild" groesse={[48, 48]} /> : <span className="row__mark"><Icon name={DATEI_ICON[a.art] || 'file-text'} /></span>}
+            <span className="row__body"><span className="row__title">{a.titel}</span><span className="row__meta">{a.von && <><AgentMark id={a.von} size={14} className="urheber" />{agentName(k, a.von)} · </>}{a.anzahl > 1 ? plural(a.anzahl, 'Datei', 'Dateien') : DATEI_LABEL[a.art] ?? a.art} · {dayLabel(a.zeit)}, {time(a.zeit)}</span></span>
+            <SatZeichen o={o} />
+            <span className="row__chev"><Icon name="chev" size={18} /></span>
+          </a>); })}</div>
+          : <Empty title="Noch keine Dateien" text="Entwürfe und Berichte dieses Projekts erscheinen hier." icon="image" tone="neutral" inline />}
+      </Sect>
+    </>
+  );
+}
+
+function Detail({ k, p }: { k: Kern; p: Projekt }) {
+  const live = vorschauVon(k, p.slug);
+  const [sl, sk] = STATUS_CHIP[p.status] ?? [p.status, ''];
   return (
     <>
       <ActionBar back={href('projekte')}>
@@ -63,43 +141,7 @@ function Detail({ k, p }: { k: Kern; p: Projekt }) {
         <div className="detail__eyebrow"><Chip kind={sk}>{sl}</Chip></div>
         <h1 className="detail__title">{p.name}</h1>
         <dl className="detail__meta"><dt>Repo</dt><dd className="mono">{p.repo || '–'}</dd><dt>Kennung</dt><dd className="mono">{p.slug}</dd></dl>
-
-        <Sect id="h-stand" title="Stand">
-          {st.status === 'ok' ? (
-            <>
-              {st.veraltet && <Banner kind="warn" icon="clock" title="Stand veraltet" text={`Zuletzt aktualisiert ${rel(st.updated_at)}. Ein neuer Stand entsteht nach dem nächsten Projektschritt.`} />}
-              <div className="card stand"><dl>
-                <div><dt>Stand vom {st.datum}</dt><dd className="lead">{st.stand}</dd></div>
-                {row('Nächster Schritt', st.naechster)}{row('Wartet auf', st.wartet)}{row('Zuletzt entschieden', st.entschieden)}
-              </dl><p className="syszeile">Aus dem Gedächtnis, aktualisiert {dayTime(st.updated_at)} ({rel(st.updated_at)})</p></div>
-            </>
-          ) : st.status === 'ausfall' ? <Banner kind="warn" icon="wifi-off" title="Gedächtnis nicht erreichbar" text="Der Stand kann gerade nicht geladen werden. Commits, Dateien und offene Fragen unten sind aktuell." />
-            : <Empty title="Kein Stand hinterlegt" text="Der Stand entsteht nach dem nächsten Projektschritt. Bis dahin helfen letzter Commit und letzte Dateien." icon="file-text" tone="neutral" inline />}
-        </Sect>
-
-        <Sect id="h-off" title="Offene Fragen" count={offen.length}>
-          {offen.length ? <div className="list">{offen.map((e) => <InboxRow key={e.id} k={k} e={e} showProject={false} />)}</div> : <Empty title="Nichts offen" text="Für dieses Projekt wartet nichts auf dich." icon="check" inline />}
-        </Sect>
-
-        <Sect id="h-com" title="Letzte Commits">
-          {!p.repo ? <Empty title="Kein Git-Repository" text="Für dieses Projekt ist kein Repository eingetragen." icon="commit" tone="neutral" inline />
-            : !c || c.ausfall ? <Banner kind="warn" title="Repository nicht lesbar" text={`${p.repo} antwortet nicht.`} />
-            : !c.main.length && !c.branches.length ? <Empty title="Keine Commits in den letzten 14 Tagen" text="Ältere Commits stehen im Repository." icon="commit" tone="neutral" inline />
-            : <div className="card">
-                {c.main.map((x) => <div key={x.hash} className="commit"><span className="commit__hash">{x.hash}</span><div>{x.text}<small>{x.agent ? agentName(k, x.agent) : x.autor} · {rel(x.zeit)}</small></div></div>)}
-                {c.branches.map((b) => <div key={b.name} className="commit"><span className="commit__hash"><Icon name="branch" size={16} /></span><div><span className="mono">{b.name}</span> – {plural(b.neu, 'neuer Commit', 'neue Commits')}<small>zuletzt: {b.text} · {rel(b.zeit)}</small></div></div>)}
-              </div>}
-        </Sect>
-
-        <Sect id="h-art" title="Zuletzt erzeugt" more={arte.length ? { href: hrefQ(['artefakte'], { projekt: p.slug }), text: 'Alle' } : undefined}>
-          {arte.length ? <div className="list">{arte.map((a) => { const bild = a.dateien.find((d) => d.art === 'bild'); return (
-            <a key={a.id} className="row" href={href('artefakte', a.id)}>
-              {bild ? <Vorschau id={bild.id} art="bild" groesse={[48, 48]} /> : <span className="row__mark"><Icon name={DATEI_ICON[a.art] || 'file-text'} /></span>}
-              <span className="row__body"><span className="row__title">{a.titel}</span><span className="row__meta">{a.anzahl > 1 ? plural(a.anzahl, 'Datei', 'Dateien') : DATEI_LABEL[a.art] ?? a.art} · {dayLabel(a.zeit)}, {time(a.zeit)}</span></span>
-              <span className="row__chev"><Icon name="chev" size={18} /></span>
-            </a>); })}</div>
-            : <Empty title="Noch keine Dateien" text="Entwürfe und Berichte dieses Projekts erscheinen hier." icon="image" tone="neutral" inline />}
-        </Sect>
+        <ProjektAbschnitte k={k} p={p} />
       </article>
     </>
   );

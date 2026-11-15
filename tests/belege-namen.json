@@ -1,0 +1,11 @@
+{
+  "schema": "cockpit.projekte/1",
+  "hinweis": "Erfundene Namen für die Belege D1j (Entscheidung Tristan 14.11.2026: Belege im Repo nur mit Testnamen). Gelesen werden nur name, status, farbe, zeichen der ersten 5 Einträge (tests/orbit-belege.mjs --register). Farben bleiben leer: es gilt der Standard-Farbsatz nach Platz.",
+  "projekte": [
+    { "slug": "alpha", "name": "Nordlicht Studio", "status": "aktiv" },
+    { "slug": "beta", "name": "Bergpfad Reisen", "status": "pausiert" },
+    { "slug": "gamma", "name": "Kieselwerk", "status": "aktiv" },
+    { "slug": "delta", "name": "Testkontor (Cockpit)", "status": "aktiv" },
+    { "slug": "epsilon", "name": "Hofladen Sonnberg", "status": "aktiv" }
+  ]
+}
