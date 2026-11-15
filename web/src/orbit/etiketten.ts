@@ -64,27 +64,14 @@ export type Hindernis = Rechteck & { id?: string };
 
 const schneidet = (a: Rechteck, b: Rechteck) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
 
-/**
- * Überdeckungen auflösen: Etiketten nach `z` (vorn zuerst) einordnen; überdeckt eines ein schon gesetztes Etikett oder ein Hindernis
- * (HQ-Zeile, sichtbare Zahl-Abzeichen), wechselt es auf die andere Seite seines Körpers, aber nur, wenn dort frei ist. Gerechnet wird
- * immer von der Grundlage aus (nicht von den Wechseln der letzten Runde): stabil, kein Flackern. Liefert die Kennungen, die wechseln.
- */
-export function loeseUeberdeckungen(basis: Kasten[], gegenseite: Map<string, Kasten>, fest: Hindernis[]): Set<string> {
-  const gesetzt: Rechteck[] = []; const wechsel = new Set<string>();
-  const frei = (k: Kasten) => !gesetzt.some((g) => schneidet(k, g)) && !fest.some((f) => f.id !== k.id && schneidet(k, f));
-  for (const k of [...basis].sort((a, b) => a.z - b.z)) {
-    if (frei(k)) { gesetzt.push(k); continue; }
-    const g = gegenseite.get(k.id);
-    if (g && frei(g)) { gesetzt.push(g); wechsel.add(k.id); } else gesetzt.push(k);
-  }
-  return wechsel;
-}
-
 /** Lage eines Etiketts am Desktop nach der Auflösung: `seite` = auf die Gegenseite gewechselt, `dx` = seitlicher Versatz der Kapsel (Pixel) */
 export interface Lage { seite: boolean; dx: number }
 
 /**
- * Desktop: wie `loeseUeberdeckungen`, mit einem dritten Ausweg. Sind Wunschseite und Gegenseite belegt, rückt die Kapsel seitlich aus,
+ * Überdeckungen auflösen (Handy und Desktop): Etiketten nach `z` (vorn zuerst) einordnen; überdeckt eines ein schon gesetztes Etikett oder ein
+ * Hindernis (HQ-Zeile, fremde Zahl-Abzeichen), wechselt es auf die andere Seite seines Körpers, aber nur, wenn dort frei ist. Gerechnet wird
+ * immer von der Grundlage aus (nicht von den Wechseln der letzten Runde): stabil, kein Flackern. Dritter Ausweg: Sind Wunschseite und
+ * Gegenseite belegt, rückt die Kapsel seitlich aus,
  * so wenig wie nötig (höchstens `maxDx`, ganz im `rahmen`): zuerst auf der Wunschseite, dann auf der Gegenseite. Findet sich nichts,
  * bleibt sie auf der Wunschseite (das vordere Etikett liegt dann oben). Hindernisse: HQ-Zeile, fremde Zahl-Abzeichen und die Flächen der
  * Hülle (Navigation, Suche, Kapseln, offene Ebenen). Liefert die Lage je Kennung.

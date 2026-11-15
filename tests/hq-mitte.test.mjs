@@ -243,6 +243,18 @@ test('3D-Hülle: HQ-Zeile, Lichtpunkte und „neu“ aus ProjektLage.neu, Vorlad
   }
 });
 
+test('H1: Beim Überfahren verschwindet das Zahl-Abzeichen, sobald die Zeile „N offen“ sichtbar wird (kompakt und äußere Bahn)', () => {
+  const css = lies(path.join(WEB, 'src/styles/projekte-orbit.css'));
+  const regeln = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ sel: m[1].split(',').map((x) => x.trim()), body: m[2] }));
+  const blendetAus = (sel) => regeln.some((r) => r.sel.includes(sel) && /display:\s*none/.test(r.body));
+  for (const zustand of ['hover', 'focus-visible']) {
+    assert.ok(blendetAus(`.o3[data-dichte='kompakt'] .o3tag--projekt:not(.is-dim):${zustand} .o3tag__badge`), `kompakt, ${zustand}: Abzeichen aus`);
+    assert.ok(blendetAus(`.o3tag--z.o3tag--projekt:not(.is-dim):${zustand} .o3tag__badge`), `Zeichen-Dichte bzw. äußere Bahn, ${zustand}: Abzeichen aus`);
+  }
+  // die Regeln, die die Zeile zeigen, und die, die das Abzeichen ausblenden, stehen im selben Desktop-Block
+  const block = css.match(/@media \(hover: hover\) and \(min-width: 900px\) \{[\s\S]*?\n\}/)[0];
+  assert.match(block, /o3tag__state \{ display: block; \}/); assert.match(block, /o3tag__badge \{ display: none; \}/);
+});
 test('3D-Hülle: Mini-Karte 132 × 92, ab zwei Bahnen 184 × 128 mit zwei Ellipsen, Ziele 28 px, Marken ohne Deckkraft', () => {
   const m = lies(path.join(WEB, 'src/orbit/orbit3d/OrbitMini.tsx'));
   assert.match(m, /normal: \{ W: 132, H: 92/); assert.match(m, /dicht: \{ W: 184, H: 128, B: \[\[50, 33\], \[78, 52\]\]/);

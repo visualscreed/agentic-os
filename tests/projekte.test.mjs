@@ -72,6 +72,10 @@ test('Register: farbe und zeichen geprüft, Slug „hq“ reserviert, Stand lief
     assert.deepEqual(r.projekte.map((p) => p.slug), ['x', 'y']);
     assert.ok(r.hinweise.some((h) => h.includes('Slug „hq“ ist reserviert')));
     assert.deepEqual([r.projekte[0].farbe, r.projekte[0].zeichen], [null, null]);
+    // M2: ungültige Angaben ergeben einen Hinweis je Feld, gültige und fehlende keinen
+    assert.ok(r.hinweise.includes('Projekt x: Farbe ungültig, Standard-Farbsatz gilt'));
+    assert.ok(r.hinweise.includes('Projekt x: Zeichen ungültig, aus dem Namen abgeleitet'));
+    assert.ok(!r.hinweise.some((h) => h.startsWith('Projekt y:')));
     assert.deepEqual([r.projekte[1].farbe, r.projekte[1].zeichen], [['#010203', '#040506', '#070809'], 'Q']);
     assert.deepEqual(s.orbit.projekte.map((p) => [p.slug, p.zeichen]), [['x', 'X'], ['y', 'Q']]);
   } finally { aufraeumen(f.heim); }

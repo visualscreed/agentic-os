@@ -1,5 +1,5 @@
 // Abgeleitete Werte aus den Kern-Daten (reine Funktionen).
-import type { AgentZustand, InboxEintrag, Kern } from '../api/typen';
+import type { InboxEintrag, Kern } from '../api/typen';
 
 export const projektName = (k: Kern, slug: string | null | undefined) => (slug ? k.register.projekte.find((p) => p.slug === slug)?.name ?? slug : 'Ohne Projekt');
 /** Name eines Urhebers: fertig vom Server (kern.urheber, D1j), sonst aus der Agentenliste, sonst die Kennung mit großem Anfangsbuchstaben */
@@ -26,9 +26,7 @@ export type Lage = 'ruhig' | 'wartet' | 'dringend';
 export const lageVon = (k: Kern): Lage => (ueberfaellig(k).length ? 'dringend' : wartet(k).length ? 'wartet' : 'ruhig');
 
 export function ersterSatz(t: string) { const m = /^(.+?[.!?])(\s|$)/.exec(t.trim()); return m ? m[1] : t.trim(); }
-export const ZUSTAND_TEXT: Record<AgentZustand, string> = { arbeitet: 'arbeitet', wartet: 'wartet auf dich', bereit: 'bereit', still: 'still', fehler: 'Fehler' };
 /** D1j: Status eines Projekts als Chip (Text, Art). Projektseite und Projekt-Blatt nutzen dieselben Werte. */
 export const STATUS_CHIP: Record<string, [string, 'ok' | 'warn' | '']> = { aktiv: ['Aktiv', 'ok'], pausiert: ['Pausiert', 'warn'], abgeschlossen: ['Abgeschlossen', ''] };
 /** D1j: Vorschau-Adresse aus dem Stand (nur http/https), sonst null */
 export const vorschauVon = (k: Kern, slug: string): string | null => { const st = k.stand[slug]; return st && st.status === 'ok' && /^https?:\/\//.test(st.live) ? st.live : null; };
-export const ZUSTAND_KURZ: Record<AgentZustand, string> = { arbeitet: 'arbeitet', wartet: 'wartet', bereit: 'bereit', still: 'still', fehler: 'Fehler' };

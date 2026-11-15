@@ -149,7 +149,7 @@ Eingehängt ist `OrbitStage` (`web/src/orbit/OrbitStage.tsx`). Vorlage: `design-
 | `web/src/orbit/etiketten.ts` | Lage der Etiketten am Handy (im freien Bereich zwischen Kopfzeile und Griff), rein gerechnet; `kapselKasten` gilt auch für die Überdeckungen am Desktop |
 | `web/src/data/projekte.ts` | Etiketten der Projekte: Dichte (voll, kompakt, Zeichen), Zeile, Kurzname, Abzeichen (H1), Tippen, Reihenfolge im Uhrzeigersinn, Farben als `--id-*` (`projVariablen`) |
 | `web/src/data/orbit-projekte.ts` | Abbildung Index → Orbit nach Projekt: Szene-Objekte je Projekt bzw. HQ-Ring, Punkte je Stufe nach `rang`, Übersicht, Fächer, „Im Orbit zeigen“ |
-| `web/src/data/orbit.ts` | Gemeinsame Prüfungen der Objekte (Arten, Ziele, Fenster), „neu seit dem letzten Besuch“, Art-Filter |
+| `web/src/data/orbit.ts` | Gemeinsame Prüfungen der Objekte (Arten, Ziele, Fenster); „neu seit dem letzten Besuch“ und der Art-Filter stehen in `data/orbit-projekte.ts` |
 | `web/src/data/identitaet.ts`, `web/src/config/identitaeten.json` | Identität des HQ und der Urheber (Name, Glyphe) aus der Konfiguration |
 | `web/src/components/ProjektMark.tsx` | Marke eines Projekts (Zeichen auf der Projektfarbe, gedämpft gestrichelt) in Etikett, Leiste, Mini-Karte, Fokus und 2D |
 | `web/src/components/ProjektSheet.tsx` | Blatt des Projekts (2D, Handy beim zweiten Tippen) und `ProjektKopf` (auch in der Fokus-Ebene) |

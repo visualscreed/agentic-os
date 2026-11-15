@@ -169,6 +169,9 @@ test('Etiketten: an jedem Ort der Bühne im freien Bereich (390 × 844 und 375 �
   }
 });
 
+// ohne seitliches Ausrücken (maxDx 0): nur die Kennungen, die auf die Gegenseite wechseln (die Regel des Handys vor dem Ausrücken)
+const wechsler = (basis, gegen, fest) => [...E.ordneEtiketten(basis, gegen, fest, { l: -1e6, t: -1e6, r: 1e6, b: 1e6 }, 0)].filter(([, l]) => l.seite).map(([id]) => id);
+
 test('Etiketten D1j: unten kein Platz → darüber; Überdeckungen wechseln die Seite, Abzeichen und HQ-Zeile sind Hindernisse', () => {
   assert.equal(E.wunschOben({ x: 200, y: 300, r: 20 }, 400, 900, true), true, 'über dem Kern');
   assert.equal(E.wunschOben({ x: 200, y: 760, r: 20 }, 400, 900, true), true, 'unten Dock');
@@ -177,16 +180,16 @@ test('Etiketten D1j: unten kein Platz → darüber; Überdeckungen wechseln die 
   const k = (id, l, t, z) => ({ id, l, t, r: l + 100, b: t + 30, z });
   const basis = [k('a', 0, 0, 0.1), k('b', 50, 10, 0.5), k('c', 400, 0, 0.2)];
   const gegen = new Map([['a', k('a', 0, 100, 0.1)], ['b', k('b', 50, 100, 0.5)], ['c', k('c', 400, 100, 0.2)]]);
-  assert.deepEqual([...E.loeseUeberdeckungen(basis, gegen, [])], ['b'], 'das hintere weicht aus');
-  assert.deepEqual([...E.loeseUeberdeckungen(basis, gegen, [{ l: 390, t: 0, r: 520, b: 40 }])].sort(), ['b', 'c'], 'Abzeichen als Hindernis');
-  assert.deepEqual([...E.loeseUeberdeckungen([k('a', 0, 0, 0)], new Map([['a', k('a', 0, 100, 0)]]), [{ l: 0, t: 90, r: 200, b: 200 }, { l: 0, t: 0, r: 200, b: 40 }])], [], 'Gegenseite belegt: bleibt');
+  assert.deepEqual(wechsler(basis, gegen, []), ['b'], 'das hintere weicht aus');
+  assert.deepEqual(wechsler(basis, gegen, [{ l: 390, t: 0, r: 520, b: 40 }]).sort(), ['b', 'c'], 'Abzeichen als Hindernis');
+  assert.deepEqual(wechsler([k('a', 0, 0, 0)], new Map([['a', k('a', 0, 100, 0)]]), [{ l: 0, t: 90, r: 200, b: 200 }, { l: 0, t: 0, r: 200, b: 40 }]), [], 'Gegenseite belegt: bleibt');
 });
 
 test('Etiketten D1j: das eigene Abzeichen ist für das eigene Etikett kein Hindernis (sonst wechselt ein Etikett über dem Körper grundlos)', () => {
   const k = (id, l, t) => ({ id, l, t, r: l + 56, b: t + 30, z: 0.3 });
   const eigenes = { l: 40, t: 25, r: 62, b: 47, id: 'a' };
-  assert.deepEqual([...E.loeseUeberdeckungen([k('a', 0, 0)], new Map([['a', k('a', 0, 100)]]), [eigenes])], [], 'eigenes Abzeichen');
-  assert.deepEqual([...E.loeseUeberdeckungen([k('b', 0, 0)], new Map([['b', k('b', 0, 100)]]), [eigenes])], ['b'], 'fremdes Abzeichen bleibt Hindernis');
+  assert.deepEqual(wechsler([k('a', 0, 0)], new Map([['a', k('a', 0, 100)]]), [eigenes]), [], 'eigenes Abzeichen');
+  assert.deepEqual(wechsler([k('b', 0, 0)], new Map([['b', k('b', 0, 100)]]), [eigenes]), ['b'], 'fremdes Abzeichen bleibt Hindernis');
 });
 
 test('Etiketten D1j Desktop: sind beide Seiten belegt, rückt das Etikett seitlich aus (höchstens maxDx, im Rahmen); Hindernisse der Hülle zählen', () => {
@@ -204,8 +207,8 @@ test('Etiketten D1j Desktop: sind beide Seiten belegt, rückt das Etikett seitli
   // nichts frei innerhalb maxDx bzw. im Rahmen: bleibt, wo es ist
   const voll = E.ordneEtiketten([k('d', 0, 0, 0.1), k('e', 0, 0, 0.2)], new Map(), [], { l: 0, t: 0, r: 120, b: 800 }, 80);
   assert.deepEqual(voll.get('e'), { seite: false, dx: 0 });
-  // loeseUeberdeckungen bleibt dieselbe Regel ohne Versatz (Handy)
-  assert.deepEqual([...E.loeseUeberdeckungen(basis, gegen, [])], ['b']);
+  // ohne Ausrücken (maxDx 0) bleibt es die einfache Regel: Seitenwechsel
+  assert.deepEqual(wechsler(basis, gegen, []), ['b']);
 });
 
 // ───────────────────────── Schutz gegen Ausreißer ─────────────────────────

@@ -60,6 +60,9 @@
   .o3tag--z.o3tag--projekt:hover .o3tag__txt, .o3tag--z.o3tag--projekt:focus-visible .o3tag__txt { display: flex; }
   .o3tag--z.o3tag--projekt:hover .o3tag__pill, .o3tag--z.o3tag--projekt:focus-visible .o3tag__pill { padding: 2px 9px 2px 4px; }
   .o3[data-dichte='kompakt'] .o3tag--projekt:hover .o3tag__state, .o3[data-dichte='kompakt'] .o3tag--projekt:focus-visible .o3tag__state { display: block; }
+  /* H1: Zeigt das Überfahren die Zeile „N offen“, verschwindet das Zahl-Abzeichen (die Zahl steht nie doppelt). Nachbarn im Fokus (.is-dim) behalten es, ihre Zeile bleibt aus. */
+  .o3[data-dichte='kompakt'] .o3tag--projekt:not(.is-dim):hover .o3tag__badge, .o3[data-dichte='kompakt'] .o3tag--projekt:not(.is-dim):focus-visible .o3tag__badge,
+  .o3tag--z.o3tag--projekt:not(.is-dim):hover .o3tag__badge, .o3tag--z.o3tag--projekt:not(.is-dim):focus-visible .o3tag__badge { display: none; }
 }
 /* Im Fokus: Nachbarn nur mit Marke (ruhiges Bild auch bei 20); volle Deckkraft an Marke und Zahl (D1i dimmte die Etiketten auf .84/.76, das drückte Zeichen und Zahl unter AA) */
 .o3.is-focus .o3tag--projekt.is-dim { opacity: 1; }
