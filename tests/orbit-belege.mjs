@@ -48,6 +48,10 @@ const BENCH_MIN = Number(arg('bench-min', 0)); // Untergrenze der Rechenleistung
 const SEITEN = arg('seiten', '').split(',').filter(Boolean); // z. B. --seiten heute-auto
 const HELL_LH = process.argv.includes('--hell'); // Lighthouse misst sonst die dunkle (freigegebene) Fassung
 const D1I = arg('d1i', null);
+const D1J = arg('d1j', null);
+const MENGE = Number(arg('projekte', 5)); // --d1j: 5 (Übersicht, Fokus, HQ, Leiste, Pausiert, 2D) oder 20 (Übersicht, Überdeckungen am Desktop)
+/** --register <datei>: nur name, status, farbe, zeichen der ersten 5 Einträge (read-only), als Namen der Testdaten */
+const NAMEN = arg('register', null) ? JSON.parse(fs.readFileSync(arg('register', ''), 'utf8')).projekte.slice(0, 5).map(({ name, status, farbe, zeichen }) => ({ name, status, farbe, zeichen })) : null;
 const OHNE_BF = arg('ohne-bf', null) ? path.resolve(arg('ohne-bf', '')) : null;
 const LAST_MAX = Number(arg('last-max', 0)); // 0 = Last nicht prüfen
 const LAST_WARTEN = Number(arg('last-warten', 20)) * 60000;
@@ -58,9 +62,9 @@ const frei = () => new Promise((ok) => { const s = net.createServer(); s.listen(
 const FLAGS = ['--headless=new', '--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-gpu-compositing'];
 
 // ---------- Instanz mit Testdaten, angemeldet ----------
-async function starte(web = WEB) {
+async function starte(web = WEB, testdaten = {}) {
   if (!fs.existsSync(path.join(web, 'index.html'))) throw new Error('Build fehlt: ' + web);
-  const f = baueHeim('orbit-belege');
+  const f = baueHeim('orbit-belege', testdaten);
   const port = await frei();
   const origin = `http://localhost:${port}`;
   const config = testConfig(f.heim, null, { port, web, auth: { rp_id: 'localhost', origin, tailscale_pruefen: true, tailscale_logins: [LOGIN], tailscale_proxy_uid: 'aus' } });
@@ -284,8 +288,15 @@ const TEXTE = `(() => { const res = []; const w = document.createTreeWalker(docu
     let op = 1; for (let p = e; p; p = p.parentElement) op *= +getComputedStyle(p).opacity; if (op < 0.05) continue;
     const cx = Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), cy = Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2)); const top = document.elementFromPoint(cx, cy); if (!(top && (e.contains(top) || top.contains(e)))) continue;
     if (innerWidth < 900 && document.documentElement.dataset.scrolled === '1' && r.top + r.height / 2 > innerHeight - 160) continue; // Handy, gescrollt: die untersten 160 px liegen unter der Ablage der Leisten (.app::after, blendet den Inhalt dort absichtlich aus)
-    let cl = false; for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { const ps = getComputedStyle(p); if (/(auto|scroll|hidden|clip)/.test(ps.overflowY + ps.overflowX)) { const pr = p.getBoundingClientRect(); const iw = Math.max(0, Math.min(r.right, pr.right) - Math.max(r.left, pr.left)), ih = Math.max(0, Math.min(r.bottom, pr.bottom) - Math.max(r.top, pr.top)); if (iw * ih < 0.6 * r.width * r.height) { cl = true; break; } } } if (cl) continue;
-    res.push({ t: t.slice(0, 28), cls: ((e.className && typeof e.className === 'string') ? e.className : '').split(' ')[0] || e.tagName, x: r.left, y: r.top, w: r.width, h: r.height, color: cs.color, fs: parseFloat(cs.fontSize), fw: +cs.fontWeight, op, kern: !!e.closest('.core__num, .o3core__num') }); }
+    let cl = false; let teil = false; for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { const ps = getComputedStyle(p); if (/(auto|scroll|hidden|clip)/.test(ps.overflowY + ps.overflowX)) { const pr = p.getBoundingClientRect(); const iw = Math.max(0, Math.min(r.right, pr.right) - Math.max(r.left, pr.left)), ih = Math.max(0, Math.min(r.bottom, pr.bottom) - Math.max(r.top, pr.top)); if (iw * ih < 0.6 * r.width * r.height) { cl = true; break; }
+      // D1j: nur der sichtbare Teil zählt (abgeschnittene Zeile am Rand einer Liste: dort liegt kein Text, sondern Rand oder Himmel)
+      if (iw * ih < r.width * r.height - 0.5) { const l = Math.max(r.left, pr.left), t0 = Math.max(r.top, pr.top); r = { left: l, top: t0, right: l + iw, bottom: t0 + ih, width: iw, height: ih }; teil = true; } } } if (cl) continue;
+    // D1j: Text teilweise unter einer anderen Fläche (z. B. Etikett unter der Ebene „Projekte“): sieben Punkte auf der Mittellinie, gemessen wird
+    // nur die längste zusammenhängende sichtbare Strecke; unter zwei sichtbaren Punkten gilt der Text als verdeckt
+    { const n = 7, cy2 = Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2)); const vis = []; for (let i = 0; i < n; i++) { const x = Math.min(innerWidth - 1, Math.max(0, r.left + r.width * (i + 0.5) / n)); const tp = document.elementFromPoint(x, cy2); vis.push(!!tp && (e.contains(tp) || tp.contains(e))); }
+      let best = [0, -1], a = -1; for (let i = 0; i <= n; i++) { if (i < n && vis[i]) { if (a < 0) a = i; } else if (a >= 0) { if (i - 1 - a > best[1] - best[0]) best = [a, i - 1]; a = -1; } }
+      if (best[1] - best[0] + 1 < 2) continue; if (best[1] - best[0] + 1 < n) { const st = r.width / n; const l = r.left + best[0] * st, re = r.left + (best[1] + 1) * st; r = { left: l, top: r.top, right: re, bottom: r.bottom, width: re - l, height: r.height }; teil = true; } }
+    res.push({ t: t.slice(0, 28), cls: ((e.className && typeof e.className === 'string') ? e.className : '').split(' ')[0] || e.tagName, x: r.left, y: r.top, w: r.width, h: r.height, color: cs.color, fs: parseFloat(cs.fontSize), fw: +cs.fontWeight, op, kern: !!e.closest('.core__num, .o3core__num'), ...(teil ? { teil: true } : {}) }); }
   return res; })()`;
 /** Kontrast (WCAG 2.x) aller sichtbaren Texte der Ansicht gegen den fotografierten Hintergrund: Text per CSSOM durchsichtig, Bild, Text zurück.
  *  Wert je Text = 5. Perzentil der Pixel unter der Glyphenbox (Rechteck um 1 px verkleinert). Soll: 4,5 : 1, große Schrift (ab 24 px bzw. 18,66 px fett) 3 : 1. */
@@ -306,7 +317,7 @@ async function kontrast(b) {
     if (!c.length) continue;
     c.sort((p, q) => p - q); const pos = 0.05 * (c.length - 1); const u = Math.floor(pos); const p5 = c[u] + (c[Math.min(c.length - 1, u + 1)] - c[u]) * (pos - u);
     const gross = e.fs >= 24 || (e.fs >= 18.66 && e.fw >= 700);
-    zeilen.push({ kontrast: Number(p5.toFixed(2)), soll: gross ? 3 : 4.5, klasse: e.cls, text: e.t, px: Math.round(e.fs), ...(e.kern ? { kern: true } : {}) });
+    zeilen.push({ kontrast: Number(p5.toFixed(2)), soll: gross ? 3 : 4.5, klasse: e.cls, text: e.t, px: Math.round(e.fs), ...(e.kern ? { kern: true } : {}), ...(e.teil ? { nur_sichtbarer_teil: true } : {}) });
   }
   zeilen.sort((p, q) => p.kontrast - q.kontrast);
   // Himmel unten am Rand (schmale Streifen neben den Etiketten, 55 bis 72 % der Höhe): mittlere Farbe. Beleg für „Hochformat hell: unten kein Pfirsich“ (Pfirsich: Rot deutlich über Blau)
@@ -408,6 +419,170 @@ async function d1i(s, s3, sOhneBf, ordner) {
   return werte;
 }
 
+// ---------- Abnahme D1j: HQ in der Mitte, Projekte im Orbit ----------
+/** Zeichen-Kontrast je Projekt (H3): Bild mit und ohne Zeichen auf den Kugeln (window.__orbit.zeichenSichtbar), Glyphen-Pixel = Pixel mit
+ *  Unterschied > 8 (größter Farbkanal) in der Box um die Mitte des Körpers (halbe Seite 0,6 × Radius), und zwar in Richtung der Füllung
+ *  (Weiß: heller, Tinte: dunkler; die Kontur liegt auf der anderen Seite). Wert = Kontrast zwischen dem Median der Glyphen-Pixel und dem
+ *  Median der übrigen Pixel der Kugel in derselben Box (Kreis 0,6 × Radius). Kugeln unter einer Fläche der Oberfläche und Zeichen unter
+ *  12 Glyphen-Pixeln zählen nicht (stehen mit Grund im Ergebnis). Soll ≥ 3 : 1. Dazu „Strichkern“ (Median des Viertels mit dem größten
+ *  Unterschied, Verfahren der Messung in Aufgabe 6). Im Fokus zählen die Nachbarn nicht in die Bewertung (Tiefenunschärfe), stehen aber im Ergebnis. */
+async function zeichenKontrast(b, lage, stimmung) {
+  const { zeichenFarbe } = await import('../web/src/orbit/orbit3d/stimmung.ts');
+  const info = await b.js(`(() => { const o = window.__orbit; o.zeichenSichtbar(true); o.advance(0); const c = document.querySelector('.o3__canvas').getBoundingClientRect(); const on = document.querySelector('.o3tag--projekt.is-on')?.dataset.id ?? null;
+    return { on, lab: o.lab.filter((p) => p.id !== 'core').map((p) => { const x = p.x + c.left, y = p.y + c.top; const im = x >= 0 && y >= 0 && x < innerWidth && y < innerHeight; const e = im ? document.elementFromPoint(x, y) : null; return { id: p.id, x, y, r: p.r, im, frei: !!e && !!e.closest('.o3') && !e.closest('.fokus, .sheet, .blatt, .panel, .pal') }; }) }; })()`);
+  const mit = pngLesen(await b.bildDaten());
+  await b.js('(() => { const o = window.__orbit; o.zeichenSichtbar(false); o.advance(0); })()');
+  const ohne = pngLesen(await b.bildDaten());
+  await b.js('(() => { const o = window.__orbit; o.zeichenSichtbar(true); o.advance(0); })()');
+  const S = b.dpr; const L = (bild, i) => hellig(bild.px[i], bild.px[i + 1], bild.px[i + 2]); const K = (x, y) => (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  const med = (a) => { const s = [...a].sort((p, q) => p - q); return s[Math.floor(s.length / 2)]; };
+  const je = {};
+  for (const p of info.lab) {
+    const l = lage[p.id]; if (!l) continue;
+    if (!p.im || !p.frei) { je[p.id] = { zaehlt: false, grund: p.im ? 'verdeckt' : 'außerhalb' }; continue; }
+    const fill = zeichenFarbe(l.farbe, stimmung, l.gedaempft && info.on !== p.id).fill; const heller = fill.toLowerCase() === '#ffffff';
+    const R = 0.6 * p.r * S, cx = p.x * S, cy = p.y * S; const gl = [], rest = [], kd = [];
+    for (let y = Math.max(0, Math.floor(cy - R)); y < Math.min(mit.h, cy + R); y++) for (let x = Math.max(0, Math.floor(cx - R)); x < Math.min(mit.w, cx + R); x++) {
+      if ((x - cx) ** 2 + (y - cy) ** 2 > R * R) continue;
+      const i = (y * mit.w + x) * mit.k; const d = Math.max(...[0, 1, 2].map((k) => Math.abs(mit.px[i + k] - ohne.px[i + k])));
+      if (d <= 8) { rest.push(L(mit, i)); continue; }
+      const dl = L(mit, i) - L(ohne, i); if (heller ? dl > 0 : dl < 0) { gl.push(L(mit, i)); kd.push([d, L(mit, i)]); }
+    }
+    if (gl.length < 12 || rest.length < 12) { je[p.id] = { zaehlt: false, grund: 'zu klein', glyphen_px: gl.length, radius_px: Math.round(p.r) }; continue; }
+    // Zum Vergleich mit Aufgabe 6: „Strichkern“ = Median des Viertels der Glyphen-Pixel mit dem größten Unterschied (Kanten außen vor)
+    const kern = kd.sort((u, w2) => w2[0] - u[0]).slice(0, Math.max(3, Math.floor(kd.length / 4))).map((x) => x[1]);
+    je[p.id] = { zaehlt: true, kontrast: Number(K(med(gl), med(rest)).toFixed(2)), strichkern: Number(K(med(kern), med(rest)).toFixed(2)), fuellung: fill, gedaempft: l.gedaempft && info.on !== p.id, fokus: info.on === p.id, ...(info.on && info.on !== p.id ? { nachbar_unscharf: true } : {}), glyphen_px: gl.length, radius_px: Math.round(p.r) };
+  }
+  // Im Fokus liegen die Nachbarn bewusst in der Tiefenunschärfe (D1i): sie stehen im Ergebnis, die Bewertung trägt die Kugel im Fokus
+  const werte = Object.entries(je).filter(([, v]) => v.zaehlt && !v.nachbar_unscharf);
+  const min = werte.length ? werte.reduce((a, x) => (x[1].kontrast < a[1].kontrast ? x : a)) : null;
+  const minK = werte.length ? Math.min(...werte.map(([, v]) => v.strichkern)) : null;
+  return { gemessen: werte.length, nachbarn_unscharf: Object.values(je).filter((v) => v.nachbar_unscharf).length, unter_3: werte.filter(([, v]) => v.kontrast < 3).map(([id, v]) => ({ id, kontrast: v.kontrast, strichkern: v.strichkern })), schlechtester: min ? { id: min[0], kontrast: min[1].kontrast } : null, kleinster_strichkern: minK, je };
+}
+/** Desktop: Überdeckungen der Etiketten (Kapseln .o3tag__pill), der Zahl-Abzeichen und der HQ-Kapsel, paarweise (Rechtecke aus dem Layout) */
+const UEBERDECKUNG = `(() => { const q = (e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }; const k = [];
+  document.querySelectorAll('.o3tag--projekt').forEach((e) => { const p = e.querySelector('.o3tag__pill'); if (p && getComputedStyle(p).visibility !== 'hidden' && p.getClientRects().length) k.push({ id: e.dataset.id, art: 'etikett', r: q(p) }); const z = e.querySelector('.o3tag__badge'); if (z) k.push({ id: e.dataset.id, art: 'abzeichen', r: q(z) }); });
+  const h = document.querySelector('.o3core--hq .o3core__label'); if (h) k.push({ id: 'hq', art: 'hq-kapsel', r: q(h) });
+  const s = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  const paare = []; for (let i = 0; i < k.length; i++) for (let j = i + 1; j < k.length; j++) { if (k[i].id === k[j].id) continue; const f = s(k[i].r, k[j].r); if (f > 1) paare.push({ a: k[i].id + '/' + k[i].art, b: k[j].id + '/' + k[j].art, px2: Math.round(f) }); }
+  return { kaesten: k.length, etiketten: k.filter((x) => x.art === 'etikett').length, ueberdeckungen: paare }; })()`;
+
+async function d1j(ordner, { menge, namen }) {
+  const out = path.resolve(ordner); const werte = { menge, ...(namen ? { namen: namen.map((n) => n.name) } : {}) };
+  const nur = arg('breiten', '').split(',').filter(Boolean).map(Number); const nurStimmung = arg('stimmung', '');
+  const speichere = () => { fs.mkdirSync(AUS, { recursive: true }); fs.writeFileSync(path.join(AUS, `${NAME}-d1j-${menge}.json`), JSON.stringify(werte, null, 2)); };
+  const opts = { projekte: menge, namen };
+  const s2 = menge === 20 ? null : await starte(WEB, opts); const s3 = await starte(WEB3D, opts);
+  const kern = async (b) => b.js(`fetch('/api/kern').then((r) => r.json()).then((k) => k.orbit.projekte)`);
+  const STUFE = arg('stufe', 'mittel');
+  try {
+    for (const stimmung of ['dunkel', 'hell']) {
+      if (nurStimmung && nurStimmung !== stimmung) continue;
+      const scheme = stimmung === 'hell' ? 'light' : 'dark'; const e = stimmung === 'hell' ? '-hell' : '';
+      for (const [w, h, dpr, fokusId] of [[390, 844, 2, 'alpha'], [1024, 768, 1, 'beta'], [1440, 900, 1, 'alpha']]) {
+        if (nur.length && !nur.includes(w)) continue;
+        const mobile = w < 900; const v = werte[`${stimmung}_${w}`] = { kontrast: {}, unschaerfe: {}, zeichen: {} };
+        console.log(`D1j ${menge} Projekte, ${stimmung}, Breite ${w}`);
+        const ansicht = async (b, name, { zeichen = true } = {}) => {
+          await b.bild(`${out}/${w}_${name}${e}.png`);
+          v.kontrast[name] = await kontrast(b); v.unschaerfe[name] = await b.js(BLUR);
+          if (zeichen) { const lage = Object.fromEntries((await kern(b)).map((p) => [p.slug, p])); await b.js('window.__orbit.advance(0)'); v.zeichen[name] = await zeichenKontrast(b, lage, stimmung); }
+          speichere();
+        };
+        // 1) 3D (Belege-Build, Stufe fest, Automatik aus)
+        let b = await browser({ width: w, height: h, dpr, mobile, scheme, kopf: s3.kopf });
+        try {
+          await b.gehe(s3.origin + `/?tier=${STUFE}&adapt=0`, 800);
+          v.dreiD = { bereit_ms: await dreiD(b), stufe: await b.js(`document.querySelector('.o3')?.dataset.tier || ''`), projekte: (await kern(b)).length };
+          await fest(b, 2500);
+          await ansicht(b, `uebersicht-${menge}`);
+          if (menge === 20) {
+            if (!mobile) {
+              const lagen = [];
+              for (let i = 0; i <= 10; i++) { const yaw = -1.1 + 2.2 * i / 10; lagen.push({ yaw: Number(yaw.toFixed(2)), ...(await b.js(`(() => { const o = window.__orbit; o.yaw = ${yaw.toFixed(3)}; o.yawV = 0; o.lastInput = o.t; o.advance(100); o.advance(100); o.advance(100); return new Promise((ok) => setTimeout(() => ok(${UEBERDECKUNG}), 400)); })()`)) }); }
+              v.ueberdeckung = { lagen: lagen.length, etiketten: lagen[0].etiketten, mit_ueberdeckung: lagen.filter((x) => x.ueberdeckungen.length).length, paare_gesamt: lagen.reduce((n, x) => n + x.ueberdeckungen.length, 0), beispiele: lagen.flatMap((x) => x.ueberdeckungen.map((u) => ({ yaw: x.yaw, ...u }))).slice(0, 12) };
+              speichere();
+            }
+            continue;
+          }
+          // Fokus (Desktop: Ebene rechts, Handy: Blatt)
+          await klick(b, `.o3tag--projekt[data-id="${fokusId}"]`); await b.bis(`!!document.querySelector('.fokus') || !!document.querySelector('.o3tag--projekt.is-on')`, 10000, 'Fokus'); await schlaf(700); await fest(b, 4500);
+          for (let i = 0; i < 3 && Math.abs((await b.js('window.__orbit.focusAmt()')) - 1) > 0.01; i++) await fest(b, 2000);
+          await ansicht(b, 'fokus');
+          if (mobile) { // zweites Tippen: Ablage mit dem Projekt-Inhalt
+            await klick(b, `.o3tag--projekt[data-id="${fokusId}"]`); await b.bis(`!!document.querySelector('.sheet.is-open')`, 8000, 'Projekt-Blatt (Ablage)'); await schlaf(1000); await fest(b, 300);
+            await ansicht(b, 'fokus-ablage');
+            await klick(b, '.sheet__close'); await schlaf(700);
+          }
+          await b.taste('Escape'); await schlaf(500); if (await b.js(`!!document.querySelector('.zurueck')`)) await klick(b, '.zurueck'); await schlaf(400); await fest(b, 3500);
+          // HQ antippen (Desktop: Ebene „Als Nächstes“, Handy: Blatt)
+          await klick(b, '.o3core--hq'); await schlaf(1500); await fest(b, 300);
+          v.hq = await b.js(`({ ebene: document.querySelector('.heute')?.dataset.layer || '', blatt_oben: Math.round(document.getElementById('lay-next')?.getBoundingClientRect().top ?? -1) })`);
+          await ansicht(b, 'hq', { zeichen: !mobile });
+          if (mobile) { await b.js('window.scrollTo(0, 0)'); await schlaf(1200); } else { await b.taste('Escape'); await schlaf(600); }
+          await fest(b, 1500);
+          // Leiste „Projekte“ (Desktop: Taste P, Handy: Liste im Blatt)
+          if (mobile) { await b.js(`document.getElementById('lay-projekte').scrollIntoView({ block: 'start' })`); await schlaf(1200); }
+          else { await b.maus(5, 5); await b.taste('p'); await b.bis(`document.querySelector('.heute')?.dataset.layer === 'projekte'`, 8000, 'Ebene Projekte'); await schlaf(900); await fest(b, 300); }
+          await ansicht(b, 'leiste', { zeichen: !mobile });
+          // Pausiertes Projekt (beta, 1 offen): Desktop Etikett überfahren, Handy Zeile in der Liste
+          if (mobile) { await b.js(`document.querySelector('#lay-projekte .pz--ged, #lay-projekte .pz')?.scrollIntoView({ block: 'center' })`); await schlaf(900); }
+          else {
+            await b.taste('Escape'); await schlaf(600); await fest(b, 1500);
+            const m = await b.js(`(() => { const p = document.querySelector('.o3tag--projekt[data-id="beta"] .o3tag__pill')?.getBoundingClientRect(); return p ? [p.left + p.width / 2, p.top + p.height / 2] : null; })()`);
+            if (m) { await b.maus(m[0], m[1]); await schlaf(700); await fest(b, 200); }
+          }
+          v.pausiert = await b.js(`(() => { const e = document.querySelector('.o3tag--projekt[data-id="beta"]'); const z = document.querySelector('#lay-projekte .pz--ged'); return { etikett: e ? { gedaempft: e.classList.contains('o3tag--ged'), zeile: e.querySelector('.o3tag__state')?.textContent || '' } : null, liste: z?.textContent?.trim().slice(0, 60) || null }; })()`);
+          await ansicht(b, 'pausiert', { zeichen: !mobile });
+        } catch (err) { v.fehler_3d = String(err.message || err); console.error('  Fehler 3D:', err.message || err); }
+        if (b.konsole.length) v.konsole_3d = [...new Set(b.konsole)].slice(0, 3);
+        await b.ende(); speichere();
+        if (!s2) continue;
+        // 2) 2D-Rückfall (ausgelieferter Build, Automatik ohne Grafikkarte) und Projekt-Blatt
+        b = await browser({ width: w, height: h, dpr, mobile, scheme, kopf: s2.kopf });
+        try {
+          await b.gehe(s2.origin + '/', 800);
+          await b.bis(`!!document.querySelector('.stage .core')`, 20000, '2D-Bühne'); await b.bis(`!!document.querySelector('.o3note')`, 20000, 'Entscheidung der Automatik'); await schlaf(1800);
+          v.zweiD = { scheiben: await b.js(`[...document.querySelectorAll('.stage .orb[data-id]')].map((o) => o.dataset.id)`), chunk_3d_geladen: await b.js(`performance.getEntriesByType('resource').some((x) => /Orbit3D/.test(x.name))`) };
+          await ansicht(b, '2d', { zeichen: false });
+          await klick(b, '.stage .orb[data-id="beta"]'); await b.bis(`!!document.querySelector('.sheet.is-open')`, 8000, 'Projekt-Blatt'); await schlaf(1000);
+          await ansicht(b, '2d-blatt', { zeichen: false });
+        } catch (err) { v.fehler_2d = String(err.message || err); console.error('  Fehler 2D:', err.message || err); }
+        if (b.konsole.length) v.konsole_2d = [...new Set(b.konsole)].slice(0, 5);
+        await b.ende(); speichere();
+      }
+    }
+  } finally { if (s2) await s2.stopp(); await s3.stopp(); }
+  return werte;
+}
+
+/** H3: Zeichen gedämpft + Fokus in Dunkel an Platz 4 (198°) im Fünfeck, Körper Smaragd (Satz-Eintrag 0). epsilon (Platz 4, 1 offen) wird
+ *  dafür pausiert und bekommt den Smaragd-Satz; die übrigen Namen wie im Lauf. Gemessen wird das Projekt im Fokus, dazu ungedämpft zum Vergleich. */
+async function h3Platz4(namen) {
+  const satz = JSON.parse(fs.readFileSync(path.join(REPO, 'server/projekt-farben.json'), 'utf8')).satz; const smaragd = satz.find((x) => x.name === 'Smaragd').farbe;
+  const werte = {};
+  for (const [fall, status] of [['gedaempft', 'pausiert'], ['ungedaempft', 'aktiv']]) {
+    const nm = [...(namen || []).slice(0, 4), ...Array.from({ length: Math.max(0, 4 - (namen || []).length) }, () => ({}))]; nm[4] = { status, farbe: smaragd };
+    const s3 = await starte(WEB3D, { projekte: 5, namen: nm });
+    try {
+      for (const [w, h, dpr] of [[1440, 900, 1], [390, 844, 2]]) {
+        const b = await browser({ width: w, height: h, dpr, mobile: w < 900, scheme: 'dark', kopf: s3.kopf });
+        try {
+          await b.gehe(s3.origin + `/?tier=${arg('stufe', 'mittel')}&adapt=0`, 800); await dreiD(b); await fest(b, 2500);
+          const lage = Object.fromEntries((await b.js(`fetch('/api/kern').then((r) => r.json()).then((k) => k.orbit.projekte)`)).map((p) => [p.slug, p]));
+          await klick(b, '.o3tag--projekt[data-id="epsilon"]'); await b.bis(`!!document.querySelector('.o3tag--projekt.is-on')`, 10000, 'Fokus epsilon'); await schlaf(700); await fest(b, 4500);
+          for (let i = 0; i < 3 && Math.abs((await b.js('window.__orbit.focusAmt()')) - 1) > 0.01; i++) await fest(b, 2000);
+          const z = await zeichenKontrast(b, lage, 'dunkel');
+          werte[`${fall}_${w}`] = { platz: lage.epsilon.platz, gedaempft: lage.epsilon.gedaempft, ...z.je.epsilon };
+          if (fall === 'gedaempft') await b.bild(path.join(path.resolve(D1J), `${w}_h3-platz4-gedaempft-fokus.png`));
+        } catch (err) { werte[`${fall}_${w}`] = { fehler: String(err.message || err) }; }
+        await b.ende();
+      }
+    } finally { await s3.stopp(); }
+  }
+  return werte;
+}
+
 // ---------- Pausieren ----------
 /** Zählt, wie viele Bilder die Szene in einem Zeitfenster rechnet (nur im Belege-Build: Zugang über window.__orbit). */
 async function pause(s3) {
@@ -473,13 +648,18 @@ const median = (l) => [...l].sort((x, y) => x - y)[Math.floor(l.length / 2)];
 // ---------- Ablauf ----------
 const s = await starte();
 const s3 = (BILDER || PAUSE || D1I) && WEB3D ? await starte(WEB3D) : s;
-if (D1I && s3 === s) { await s.stopp(); console.error('--d1i braucht --web3d (Belege-Build mit Prüfschalter).'); process.exit(2); }
+if ((D1I || D1J) && !WEB3D) { await s.stopp(); console.error('--d1i und --d1j brauchen --web3d (Belege-Build mit Prüfschalter).'); process.exit(2); }
 const sOhneBf = D1I && OHNE_BF ? await starte(OHNE_BF) : null;
 const bericht = { zeit: new Date().toISOString(), last_beim_start: last(), build: path.relative(REPO, WEB), ...(WEB3D ? { build_3d_bilder: path.relative(REPO, WEB3D) } : {}), chrom: path.basename(path.dirname(path.dirname(CHROME))) };
 try {
   if (BILDER) bericht.bilder = await bilder(s, s3, BILDER);
   if (PAUSE) bericht.pause = await pause(s3);
   if (D1I) bericht.d1i = await d1i(s, s3, sOhneBf, D1I);
+  if (D1J) {
+    bericht.d1j = await d1j(D1J, { menge: MENGE, namen: MENGE === 20 ? null : NAMEN });
+    if (MENGE !== 20 && !process.argv.includes('--ohne-h3')) bericht.d1j.h3_platz4 = await h3Platz4(NAMEN);
+    fs.writeFileSync(path.join(AUS, `${NAME}-d1j-${MENGE}.json`), JSON.stringify(bericht.d1j, null, 2));
+  }
   if (LAEUFE > 0) {
     bericht.lighthouse = {};
     // Der Rechner ist nicht allein: Lighthouse misst je Lauf seine eigene Rechenleistung (benchmarkIndex). Läufe, in denen sie unter 80 % des
