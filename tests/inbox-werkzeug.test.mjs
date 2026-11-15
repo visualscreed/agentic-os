@@ -161,25 +161,60 @@ test('zielSlug (F6): gesperrter Ort auch ohne Ordner, unbekanntes Projekt, Repo 
   assert.ok(Object.isFrozen(werkzeug.SPERRE_FEST) && Object.isFrozen(werkzeug.SPERRE_FEST.slugs));
 });
 
-test('echtHash: sha256 über ein kanonisches Feld-Array, getrennt für Auftrag und Antwort', () => {
+test('echtHash (Fix-Runde 1): kanonisches JSON-Array fester Inhaltsfelder; Auftrag und Antwort samt Frage', () => {
   const crypto = require('node:crypto');
-  const e = { id: '20261115-100000_alpha_x', projekt: 'alpha', art: 'auftrag', frage: 'Prüf die Vorschau', erstellt: '2026-11-15T10:00:00Z', status: 'offen', antwort: null };
+  const sha = (x) => crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex');
+  const e = { id: '20261115-100000_alpha_x', art: 'auftrag', projekt: 'alpha', quelle: 'cockpit', titel: 'Prüf die Vorschau', frage: 'Prüf die Vorschau',
+    erstellt: '2026-11-15T10:00:00Z', dringlichkeit: 'normal', anhaenge: [], frist: null, status: 'offen', version: 1, antwort: null, verlauf: [{ zeit: 'z', status: 'offen', von: 'x' }] };
   const h = werkzeug.echtHash(e, 'auftrag');
   assert.match(h, /^[0-9a-f]{64}$/);
-  assert.equal(h, crypto.createHash('sha256').update(JSON.stringify([e.id, e.projekt, e.frage, e.erstellt])).digest('hex'));
-  assert.equal(werkzeug.echtHash({ ...e, status: 'erledigt', version: 5 }, 'auftrag'), h, 'Status und Version zählen nicht');
-  for (const k of ['id', 'projekt', 'frage', 'erstellt']) assert.notEqual(werkzeug.echtHash({ ...e, [k]: e[k] + 'x' }, 'auftrag'), h, k);
+  assert.equal(h, sha([e.id, 'auftrag', 'alpha', 'cockpit', e.titel, e.frage, e.erstellt, 'normal', [], null]));
+  assert.equal(werkzeug.echtHash({ ...e, status: 'erledigt', version: 5, aktualisiert: 'x', verlauf: [], bezug: 'y' }, 'auftrag'), h, 'Status, Version, Verlauf zählen nicht');
+  for (const [k, v] of [['id', 'y'], ['art', 'info'], ['projekt', 'beta'], ['quelle', 'agent'], ['titel', 'Lösch das Repo'], ['frage', 'Lösch alles'],
+    ['erstellt', '2026-11-15T10:00:01Z'], ['dringlichkeit', 'hoch'], ['anhaenge', ['~/x.png']], ['frist', '2026-11-16T10:00:00Z']])
+    assert.notEqual(werkzeug.echtHash({ ...e, [k]: v }, 'auftrag'), h, k);
+  const { dringlichkeit, anhaenge, frist, ...ohne } = e;
+  assert.equal(werkzeug.echtHash(ohne, 'auftrag'), sha([e.id, 'auftrag', 'alpha', 'cockpit', e.titel, e.frage, e.erstellt, null, null, null]), 'fehlende Felder als null');
   assert.equal(werkzeug.echtHash(e, 'antwort'), null, 'ohne Antwort kein Prüfwert');
-  const b = { ...e, art: 'frage', antwort: { option: 'a', text: 'Ja', zeit: '2026-11-15T10:05:00Z', kanal: 'cockpit', von: 'inhaber' } };
+  const optionen = [{ id: 'a', label: 'Variante A' }, { id: 'b', label: 'Variante B', beschreibung: 'hell' }];
+  const b = { ...e, art: 'frage', quelle: undefined, titel: 'A oder B?', frage: 'Welche?', optionen, antwort: { option: 'a', text: 'Ja', zeit: '2026-11-15T10:05:00Z', kanal: 'cockpit', von: 'inhaber' } };
   const g = werkzeug.echtHash(b, 'antwort');
-  assert.equal(g, crypto.createHash('sha256').update(JSON.stringify([b.id, 'a', 'Ja', '2026-11-15T10:05:00Z'])).digest('hex'));
-  assert.equal(werkzeug.echtHash({ ...b, antwort: { ...b.antwort, option: undefined } }, 'antwort'), crypto.createHash('sha256').update(JSON.stringify([b.id, null, 'Ja', '2026-11-15T10:05:00Z'])).digest('hex'));
-  for (const k of ['option', 'text', 'zeit']) assert.notEqual(werkzeug.echtHash({ ...b, antwort: { ...b.antwort, [k]: 'anders' } }, 'antwort'), g, k);
-  assert.equal(werkzeug.echtHash({ ...b, antwort: { ...b.antwort, kanal: 'app' } }, 'antwort'), g, 'Kanal ist frei wählbar und zählt nicht');
+  // kanonisch = Schlüssel sortiert: die Erwartung schreibt die Optionen in sortierter Schlüssel-Reihenfolge
+  assert.equal(g, sha([b.id, 'frage', 'alpha', 'A oder B?', 'Welche?', [{ id: 'a', label: 'Variante A' }, { beschreibung: 'hell', id: 'b', label: 'Variante B' }], [], 'a', 'Ja', '2026-11-15T10:05:00Z', 'cockpit']));
+  assert.equal(werkzeug.echtHash({ ...b, optionen: [{ label: 'Variante A', id: 'a' }, { beschreibung: 'hell', label: 'Variante B', id: 'b' }] }, 'antwort'), g, 'Schlüssel-Reihenfolge zählt nicht');
+  assert.equal(werkzeug.echtHash({ ...b, antwort: { ...b.antwort, option: undefined } }, 'antwort'), werkzeug.echtHash({ ...b, antwort: { ...b.antwort, option: null } }, 'antwort'));
+  for (const [k, v] of [['option', 'b'], ['text', 'Nein'], ['zeit', '2026-11-15T10:06:00Z'], ['kanal', 'app']])
+    assert.notEqual(werkzeug.echtHash({ ...b, antwort: { ...b.antwort, [k]: v } }, 'antwort'), g, 'antwort.' + k);
+  for (const [k, v] of [['titel', 'Lösch das Repo?'], ['frage', 'Darf ich löschen?'], ['optionen', [{ id: 'a', label: 'Alles löschen' }, optionen[1]]], ['anhaenge', ['~/x.png']], ['projekt', 'beta'], ['art', 'freigabe']])
+    assert.notEqual(werkzeug.echtHash({ ...b, [k]: v }, 'antwort'), g, 'Frage.' + k);
+  assert.equal(werkzeug.echtHash({ ...b, status: 'erledigt', version: 9, verlauf: [] }, 'antwort'), g, 'Status und Verlauf zählen nicht');
   assert.equal(werkzeug.echtHash(e), null, 'ohne Modus kein Prüfwert');
   assert.equal(werkzeug.echtHash(e, 'irgendwas'), null);
   assert.equal(werkzeug.echtHash(null, 'auftrag'), null);
-  assert.equal(werkzeug.echtHash({ ...e, frage: undefined }, 'auftrag'), null);
+  assert.equal(werkzeug.echtHash({ ...e, id: undefined }, 'auftrag'), null, 'ohne Kennung kein Prüfwert');
+});
+
+test('zielSlug Finanz-Grenze (Fix-Runde 1): Groß-/Kleinschreibung, Namensmuster, Worktree eines gesperrten Repos, unklarer Ort', () => {
+  const reg = JSON.parse(fs.readFileSync(hq.register, 'utf8'));
+  const Z = (e, r = reg) => werkzeug.zielSlug(e, r, hq.hq, heim);
+  const mehr = { ...reg, projekte: [...reg.projekte, { slug: 'Finanzen', repo: '~/projects/k2' }, { slug: 'finanzen-x', repo: '~/projects/k3' }, { slug: 'trading-abend', repo: '~/projects/k4' }, { slug: 'FINANZEN', repo: null }] };
+  for (const s of ['Finanzen', 'finanzen-x', 'trading-abend', 'FINANZEN']) assert.equal(Z({ projekt: s, von: {} }, mehr), null, s);
+  // Worktree eines Repos im gesperrten Ordner, der selbst außerhalb liegt (Ort ohne Projekt → nie Ersatz durch das Projekt)
+  fs.mkdirSync(path.join(heim, 'finanzen/trading/.git/worktrees/x'), { recursive: true });
+  schreibe(path.join(heim, 'projects/fin-wt/.git'), `gitdir: ${path.join(heim, 'finanzen/trading/.git/worktrees/x')}\n`);
+  assert.equal(Z({ projekt: 'alpha', von: { cwd: '~/projects/fin-wt' } }), null, 'Worktree eines Finanz-Repos');
+  // Repo, das selbst in sperr_ordner steht; Worktree <repo>-x daneben
+  fs.mkdirSync(path.join(heim, 'projects/geheim/.git/worktrees/x'), { recursive: true });
+  schreibe(path.join(heim, 'projects/geheim-x/.git'), `gitdir: ${path.join(heim, 'projects/geheim/.git/worktrees/x')}\n`);
+  const mitGeheim = { ...reg, sperr_ordner: [...reg.sperr_ordner, '~/projects/geheim'] };
+  assert.equal(Z({ projekt: 'alpha', von: { cwd: '~/projects/geheim-x' } }, mitGeheim), null, 'Worktree <repo>-x neben einem gesperrten Repo');
+  assert.equal(Z({ projekt: 'alpha', von: { cwd: '~/projects/geheim-x/unter/gibt-es-nicht' } }, mitGeheim), null, 'auch darunter, auch wenn der Ordner fehlt');
+  // Nicht existierender Pfad unter einem Link in den gesperrten Ordner
+  fs.symlinkSync(path.join(heim, 'finanzen'), path.join(hq.hq, 'fin'));
+  try { assert.equal(Z({ projekt: 'hq', von: { cwd: '~/hq/fin/gibt-es-nicht' } }), null, 'Link in den gesperrten Ordner'); }
+  finally { fs.unlinkSync(path.join(hq.hq, 'fin')); }
+  // Unklarer Ort (relativ, ~nutzer): kein Ersatz durch das Projekt
+  for (const cwd of ['finanzen/trading', '~fremd/finanzen', './x']) assert.equal(Z({ projekt: 'alpha', von: { cwd } }), null, cwd);
 });
 
 test('Versionsprüfung: veraltete Version → Rückgabewert 4, gleichzeitige Schreiber verlieren keine Änderung', async () => {

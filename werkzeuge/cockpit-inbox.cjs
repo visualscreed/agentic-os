@@ -480,9 +480,13 @@ const SPERRE_FEST = Object.freeze({
   tmux: Object.freeze(['rc-finanzen']),
 });
 
-/** Ist dieser Slug gesperrt? Feste Sperrliste oder Repo des Projekts (auch über Links) in einem gesperrten Ordner. */
+/**
+ * Ist dieser Slug gesperrt? Feste Sperrliste ohne Groß-/Kleinschreibung, Namensmuster der festen Sperre (z. B. „finanzen-x“,
+ * „trading-abend“) oder Repo des Projekts (auch über Links) in einem gesperrten Ordner.
+ */
 function slugGesperrt(slug, register, h) {
-  if (SPERRE_FEST.slugs.includes(slug)) return true;
+  const s = String(slug);
+  if (SPERRE_FEST.slugs.includes(s.toLowerCase()) || SPERRE_FEST.namen.some((re) => re.test(s))) return true;
   const p = register.projekte.find((x) => x && x.slug === slug);
   if (!p || typeof p.repo !== 'string' || !p.repo) return false;
   const roh = path.resolve(expandiere(p.repo, h));
@@ -490,12 +494,29 @@ function slugGesperrt(slug, register, h) {
 }
 
 /**
- * Gemeinsame Ziel-Regel (F6) für Antwort, Auftrag, Bote und Hook: Wessen Reiter wird geweckt? 'hq', ein Slug oder null.
+ * Liegt ein (absoluter) Ort in einem gesperrten Ordner? Geprüft werden der Pfad selbst, der echte Pfad des nächsten
+ * vorhandenen Ordners darüber (fängt Links in den gesperrten Ordner ab, auch wenn der Rest fehlt) und die Wurzel des
+ * git-Repos dort (fängt Worktrees eines gesperrten Repos ab, die selbst außerhalb liegen).
+ */
+function ortGesperrt(abs, register, h) {
+  const sperre = sperrOrte(register, h);
+  let d = abs;
+  while (!echt(d) && path.dirname(d) !== d) d = path.dirname(d);
+  const vorhanden = echt(d);
+  if (imSperrOrt([abs, vorhanden], sperre)) return true;
+  const wurzel = vorhanden ? repoWurzel(vorhanden) : null;
+  return Boolean(wurzel) && imSperrOrt([wurzel, echt(wurzel)], sperre);
+}
+
+/**
+ * Gemeinsame Ziel-Regel (F6) für Antwort, Auftrag, Bote, Hook und Wache: Wessen Reiter wird geweckt? 'hq', ein Slug oder null.
  * Der Ort (`von.cwd`) geht vor dem Projekt: geweckt wird der Reiter des Ortes, nicht eine einzelne Unter-Sitzung.
- *   - liegt der Ort in einem gesperrten Ordner (auch wenn er nicht existiert) → null, ohne Ersatz;
+ *   - ein unklarer Ort (relativ, `~nutzer/…`) → null, ohne Ersatz;
+ *   - liegt der Ort in einem gesperrten Ordner (auch wenn er nicht existiert, über Links oder als Worktree eines gesperrten
+ *     Repos) → null, ohne Ersatz;
  *   - sonst `projektVonOrt` des Ortes, falls 'hq' oder ein Register-Slug;
  *   - sonst das Projekt des Eintrags, falls 'hq' oder im Register;
- *   - null, wenn das Ergebnis in SPERRE_FEST.slugs steht oder sein Repo in einem gesperrten Ordner liegt.
+ *   - null, wenn das Ergebnis gesperrt ist (SPERRE_FEST: Slug ohne Groß-/Kleinschreibung, Namensmuster; Repo in `sperr_ordner`).
  * `heimOrdner` (optional, absolut) wie bei `projektVonOrt`: der Server übergibt seinen Heimatordner, sonst gilt HOME.
  */
 function zielSlug(eintrag, register, hqOrdner, heimOrdner) {
@@ -507,10 +528,10 @@ function zielSlug(eintrag, register, hqOrdner, heimOrdner) {
     const bekannt = (s) => s === 'hq' || register.projekte.some((x) => x && x.slug === s);
     let ziel = null;
     if (typeof von.cwd === 'string' && von.cwd) {
-      const roh = path.resolve(expandiere(von.cwd, h));
-      if (imSperrOrt([roh, echt(roh)], sperrOrte(register, h))) return null;
-      const ort = projektVonOrt(von.cwd, register, hqOrdner, h);
-      if (ort && bekannt(ort)) ziel = ort;
+      const ort = expandiere(von.cwd, h);
+      if (!path.isAbsolute(ort) || ortGesperrt(path.resolve(ort), register, h)) return null;
+      const p = projektVonOrt(von.cwd, register, hqOrdner, h);
+      if (p && bekannt(p)) ziel = p;
     }
     if (!ziel && typeof eintrag.projekt === 'string' && bekannt(eintrag.projekt)) ziel = eintrag.projekt;
     if (!ziel) return null;
@@ -520,22 +541,34 @@ function zielSlug(eintrag, register, hqOrdner, heimOrdner) {
   }
 }
 
+/** JSON mit sortierten Schlüsseln (kanonisch): gleiche Inhalte ergeben gleiche Zeichen, unabhängig von der Reihenfolge. */
+function kanonisch(v) {
+  if (Array.isArray(v)) return `[${v.map(kanonisch).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${kanonisch(v[k])}`).join(',')}}`;
+  return JSON.stringify(v === undefined ? null : v);
+}
+const feld = (v) => (v === undefined ? null : v);
+
 /**
- * Prüfwert für „echt aus dem Cockpit“ (F8): sha256 (64 Hex-Kleinbuchstaben) über ein kanonisches JSON-Array.
- *   'auftrag': [id, projekt, frage, erstellt]          'antwort': [id, antwort.option, antwort.text, antwort.zeit]
- * Server (nach dem Schreiben), Kern und Hook bilden ihn mit dieser einen Funktion. Fehlt ein Feld oder der Modus: null.
+ * Prüfwert für „echt aus dem Cockpit“ (F8, Fix-Runde 1): sha256 (64 Hex-Kleinbuchstaben) über ein kanonisches JSON-Array
+ * fester Inhaltsfelder; fehlende Felder zählen als null. Status, Version, Verlauf und `aktualisiert` zählen nicht.
+ *   'auftrag': [id, art, projekt, quelle, titel, frage, erstellt, dringlichkeit, anhaenge, frist]
+ *   'antwort': die Frage [id, art, projekt, titel, frage, optionen, anhaenge]
+ *              plus [antwort.option, antwort.text, antwort.zeit, antwort.kanal]
+ *              (eine nachträglich umformulierte Frage nimmt eine echte Antwort nicht mit)
+ * Server (nach dem Schreiben), Kern und Hook bilden ihn mit dieser einen Funktion. Ohne Kennung, Antwort oder Modus: null.
  */
 function echtHash(eintrag, modus) {
-  if (!eintrag || typeof eintrag !== 'object') return null;
+  if (!eintrag || typeof eintrag !== 'object' || typeof eintrag.id !== 'string' || !eintrag.id) return null;
+  const e = eintrag;
   let felder;
-  if (modus === 'auftrag') felder = [eintrag.id, eintrag.projekt, eintrag.frage, eintrag.erstellt];
+  if (modus === 'auftrag') felder = [e.id, e.art, e.projekt, e.quelle, e.titel, e.frage, e.erstellt, e.dringlichkeit, e.anhaenge, e.frist];
   else if (modus === 'antwort') {
-    const a = eintrag.antwort;
+    const a = e.antwort;
     if (!a || typeof a !== 'object') return null;
-    felder = [eintrag.id, a.option === undefined ? null : a.option, a.text, a.zeit];
+    felder = [e.id, e.art, e.projekt, e.titel, e.frage, e.optionen, e.anhaenge, a.option, a.text, a.zeit, a.kanal];
   } else return null;
-  if (felder.some((f) => f === undefined)) return null;
-  return crypto.createHash('sha256').update(JSON.stringify(felder)).digest('hex');
+  return crypto.createHash('sha256').update(kanonisch(felder.map(feld))).digest('hex');
 }
 
 /** Ordner, aus denen Anhänge kommen dürfen: Artefakt-Ordner der Projekte, Research-Ordner, weitere Ordner. */
@@ -1126,7 +1159,7 @@ module.exports = {
   SCHEMA, SCHEMA_NAME, ARTEN, STATUS, MASKE, ENDUNGEN, SPERR_ORDNERNAMEN, SPERR_DATEIMUSTER, MAX_BYTES, GEHEIMNIS_MUSTER,
   ausschlussGrund, maskiere, hatGeheimnis, findeSperrwort, pruefeSchema, pruefeEintrag, normalisiere, hauptprogramm, anlegen, aendere, Abbruch,
   orte, projektVonOrt, ticketVerbrauchen, leseRegister, alleDateien, sperrOrte, imSperrOrt,
-  ID_MUSTER, SPERRE_FEST, zielSlug, echtHash,
+  ID_MUSTER, SPERRE_FEST, zielSlug, echtHash, kurzTitel,
 };
 
 if (require.main === module) {

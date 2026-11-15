@@ -8,5 +8,5 @@ const regeln = require('../werkzeuge/cockpit-inbox.cjs');
 export const {
   SCHEMA, ARTEN, MASKE, ENDUNGEN, SPERR_ORDNERNAMEN, SPERR_DATEIMUSTER, MAX_BYTES,
   ausschlussGrund, maskiere, hatGeheimnis, pruefeEintrag, normalisiere, projektVonOrt, orte,
-  ID_MUSTER, SPERRE_FEST, zielSlug, echtHash, leseRegister,
+  ID_MUSTER, SPERRE_FEST, zielSlug, echtHash, kurzTitel, leseRegister,
 } = regeln;

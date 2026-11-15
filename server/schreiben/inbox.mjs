@@ -3,11 +3,14 @@
 // Versionsprüfung und Sperre genau wie beim Kommando. Benutzertext geht nur als eigenes Argument nach --text/--grund
 // (nie als --text=…) und nie ins Protokoll.
 // Nach jedem erfolgreichen Auftrag bzw. jeder Antwort merkt sich der Server Kennung und Prüfwert (echtHash) des frisch
-// geschriebenen Eintrags in <zustand>/auftraege-echt.json bzw. antworten-echt.json ({ eintraege: [{ id, hash }] }, höchstens 500).
+// geschriebenen Eintrags in <zustand>/auftraege-echt.json bzw. antworten-echt.json ({ eintraege: [{ id, hash }] }, höchstens 500) –
+// aber nur, wenn der nachgelesene Eintrag genau dem entspricht, was der Server geschickt hat (Fix-Runde 1: sonst könnte ein
+// Agent die Datei zwischen Werkzeug-Lauf und Nachlesen ändern und seinen Text als „echt“ ausgeben). Weicht etwas ab, wird
+// nichts gemerkt und nur „echt_abweichung“ mit der Art protokolliert (nie Text).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ID_MUSTER, echtHash } from '../gemeinsam.mjs';
+import { ID_MUSTER, echtHash, kurzTitel } from '../gemeinsam.mjs';
 
 const REPO = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const WERKZEUG = path.join(REPO, 'werkzeuge', 'cockpit-inbox.cjs');
@@ -66,11 +69,19 @@ function fehlerCode(r) {
 const falsch = (code) => ({ ok: false, code });
 const versionOk = (v) => Number.isInteger(v) && v >= 1;
 
+/** Merkt den Prüfwert nur, wenn der nachgelesene Eintrag dem Erwarteten gleicht (gleicher Prüfwert). */
+function merkeWennGleich(zustand, log, name, art, roh, erwartet) {
+  const hash = echtHash(roh, art);
+  if (hash && erwartet && hash === echtHash(erwartet, art)) { merkeEcht(zustand, name, roh.id, hash); return true; }
+  log?.warn('echt_abweichung', { art });
+  return false;
+}
+
 /**
- * abh: { config, kind, zustand }. Jede Methode liefert Promise<{ ok: true, id } | { ok: false, code }>;
+ * abh: { config, kind, zustand, log? }. Jede Methode liefert Promise<{ ok: true, id } | { ok: false, code }>;
  * code: geheimnis | gesperrt | konflikt | nicht_gefunden | eingabe | werkzeug.
  */
-export function erstelleInboxSchreiber({ config, kind, zustand }) {
+export function erstelleInboxSchreiber({ config, kind, zustand, log = null }) {
   const env = {
     PATH: '/usr/bin:/bin', HOME: config.home,
     COCKPIT_HQ: config.schreiben.hq_ordner, COCKPIT_INBOX: config.inbox, COCKPIT_REGISTER: config.register,
@@ -84,12 +95,22 @@ export function erstelleInboxSchreiber({ config, kind, zustand }) {
   }
 
   return {
-    async antwort(id, { option = null, text = '', version } = {}) {
+    /**
+     * `vorher`: der Eintrag, wie der Aufrufer ihn vor dem Schreiben gelesen hat. Die Frage (Titel, Text, Optionen, Anhänge)
+     * muss danach gleich sein, damit die Antwort als echt gilt; ohne `vorher` gilt die nachgelesene Frage.
+     */
+    async antwort(id, { option = null, text = '', version, vorher = null } = {}) {
       if (!istKennung(id) || (option !== null && (typeof option !== 'string' || !OPTION.test(option))) || typeof text !== 'string' || !versionOk(version)) return falsch('eingabe');
       const r = await rufe(['antwort', id, '--kanal', 'cockpit', '--erwartet-version', String(version),
         ...(option ? ['--option', option] : []), ...(text ? ['--text', text] : [])]);
       if (r.code) return falsch(r.code);
-      merkeEcht(zustand, ANTWORTEN_ECHT, id, echtHash(liesRoh(config.inbox, id), 'antwort'));
+      const roh = liesRoh(config.inbox, id);
+      const frage = vorher && vorher.id === id ? vorher : roh;
+      const gewaehlt = (frage && Array.isArray(frage.optionen) ? frage.optionen : []).find((o) => o && o.id === option);
+      const erwartet = roh && roh.antwort && frage ? {
+        ...frage, antwort: { option: option || null, text: text.trim() ? text : gewaehlt ? gewaehlt.label : null, zeit: roh.antwort.zeit, kanal: 'cockpit' },
+      } : null;
+      merkeWennGleich(zustand, log, ANTWORTEN_ECHT, 'antwort', roh, erwartet);
       return { ok: true, id };
     },
 
@@ -99,7 +120,10 @@ export function erstelleInboxSchreiber({ config, kind, zustand }) {
       if (r.code) return falsch(r.code);
       if (!istKennung(r.aus)) return falsch('werkzeug');
       const roh = liesRoh(config.inbox, r.aus);
-      if (roh && roh.art === 'auftrag' && roh.quelle === 'cockpit') merkeEcht(zustand, AUFTRAEGE_ECHT, r.aus, echtHash(roh, 'auftrag'));
+      // So legt das Werkzeug einen Auftrag aus dem Cockpit an (auftragAnlegen): Text getrimmt, Titel gekürzt, ohne Anhang und Frist.
+      const t = text.trim();
+      const erwartet = roh ? { id: r.aus, art: 'auftrag', projekt: ziel, quelle: 'cockpit', titel: kurzTitel(t), frage: t, erstellt: roh.erstellt, dringlichkeit: 'normal', anhaenge: [], frist: null } : null;
+      merkeWennGleich(zustand, log, AUFTRAEGE_ECHT, 'auftrag', roh, erwartet);
       return { ok: true, id: r.aus };
     },
 

@@ -88,7 +88,7 @@ export function erstelleSchreibRouten(abh) {
       || (option !== null && !(Array.isArray(roh.optionen) ? roh.optionen : []).some((o) => o && o.id === option));
     if (eingabe) return hilfen.sendeJson(req, res, 400, { fehler: 'eingabe' });
     if (roh.status !== 'offen') return schonBeantwortet(req, res, id, hilfen);
-    const r = await schreiber.antwort(id, { option, text: text.trim() ? text : '', version: k.version });
+    const r = await schreiber.antwort(id, { option, text: text.trim() ? text : '', version: k.version, vorher: roh });
     if (!r.ok) return fehler(req, res, r.code, id, hilfen);
     return erfolg(req, res, id, ziel(liesRoh(config.inbox, id), register()), 'antwort', hilfen);
   }

@@ -57,8 +57,9 @@ export function erstelleApp(config, opts = {}) {
   const identitaet = erstelleIdentitaet({ config, abruf: opts.abruf, uhr, log });
   const gedaechtnis = erstelleGedaechtnis({ config, text, log, abruf: opts.abruf, uhr, projekte: () => ((index.aktuell() || {}).register || { projekte: [] }).projekte.map((p) => p.slug) });
   // Phase 2: Schreiben über das Werkzeug cockpit-inbox (Kindprozess), Zustellung an den Reiter des Ziels.
-  const kind = erstelleKind({ log });
-  const schreiber = erstelleInboxSchreiber({ config, kind, zustand });
+  // opts.kind: nur Tests – Haken zwischen Werkzeug-Lauf und Nachlesen (z. B. eine Datei fälschen).
+  const kind = opts.kind || erstelleKind({ log });
+  const schreiber = erstelleInboxSchreiber({ config, kind, zustand, log });
   const zustellung = erstelleZustellung({ zustand, uhr });
   zustellung.beimStart(); // nach einem Neustart bestätigt kein Bote mehr: „gespeichert“ wird „nicht_erreicht“
   const bote = opts.bote || { wecke: async () => {} }; // Platzhalter, der echte Bote kommt in Aufgabe 6

@@ -147,6 +147,33 @@ test('F14: Finanz-Ort und unbekannter Ort → ask ohne die Inbox zu lesen', () =
   assert.equal(wache('git push origin feat/x', path.join(heim, 'finanzen/trading')).permissionDecision, 'ask');
 });
 
+test('Fix-Runde 1: Slug mit Namensmuster oder Großschreibung → kein_projekt; fehlen SPERRE_FEST oder zielSlug im Werkzeug → ask ohne Inbox', () => {
+  const zurueck = sichere();
+  const ordner = path.join(heim, 'wache-ohne-sperre');
+  try {
+    const reg = JSON.parse(fs.readFileSync(registerPfad, 'utf8'));
+    for (const [slug, o] of [['trading-abend', 'ta'], ['Finanzen', 'fg']]) {
+      fs.mkdirSync(path.join(heim, 'projects', o, '.git'), { recursive: true });
+      reg.projekte.push({ slug, name: o, status: 'aktiv', repo: `~/projects/${o}` });
+    }
+    fs.writeFileSync(registerPfad, JSON.stringify(reg));
+    let gelesen = 0; const hilfen = { liesEintraege: () => { gelesen++; return []; } };
+    const o = W().orteAus(path.dirname(WACHE()), heim);
+    for (const x of ['ta', 'fg']) assert.deepEqual(pick(W().entscheide(ein('git push origin feat/x', path.join(heim, 'projects', x)), o, Date.now(), hilfen), 'entscheidung', 'grund'), { entscheidung: 'ask', grund: 'kein_projekt' }, x);
+    // Kopie der Wache neben einem Werkzeug ohne SPERRE_FEST bzw. ohne zielSlug
+    for (const fehlt of ['SPERRE_FEST', 'zielSlug']) {
+      fs.rmSync(ordner, { recursive: true, force: true });
+      fs.mkdirSync(path.join(ordner, 'hooks'), { recursive: true });
+      fs.copyFileSync(WACHE(), path.join(ordner, 'hooks', `deploy-wache-${fehlt}.cjs`));
+      fs.writeFileSync(path.join(ordner, 'ticket.cjs'), `module.exports = require(${JSON.stringify(path.join(hq, 'tools/ticket.cjs'))});\n`);
+      fs.writeFileSync(path.join(ordner, 'cockpit-inbox.cjs'), `module.exports = { ...require(${JSON.stringify(path.join(hq, 'tools/cockpit-inbox.cjs'))}), ${fehlt}: undefined };\n`);
+      const kopie = require(path.join(ordner, 'hooks', `deploy-wache-${fehlt}.cjs`));
+      assert.deepEqual(pick(kopie.entscheide(ein('git push origin feat/x', alpha), o, Date.now(), hilfen), 'entscheidung', 'grund'), { entscheidung: 'ask', grund: 'sperre_fehlt' }, fehlt);
+    }
+    assert.equal(gelesen, 0);
+  } finally { zurueck(); fs.rmSync(ordner, { recursive: true, force: true }); }
+});
+
 test('SPERRE_FEST: ein Projekt-Slug aus der festen Sperrliste gilt als kein_projekt, auch wenn sein Repo nicht gesperrt ist (ohne die Inbox zu lesen)', () => {
   const zurueck = sichere();
   try {
