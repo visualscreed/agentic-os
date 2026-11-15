@@ -577,3 +577,70 @@ test('Fix 4: gewöhnliche Befehle bleiben unbewacht, Tickets für git push, git 
     assert.equal(T.bewacht(b), null, b);
   for (const b of ['git push origin feat/x', 'git merge feat/x', 'gh pr merge 12 --squash']) assert.ok(T.einfacherBefehl(b), b);
 });
+
+// ───────────────────────────── Fix-Runde 5: maskierte Trenner, Prozess-Ersetzung, Heredoc-Begrenzer, gh ─────────────────────────────
+
+test('Fix 5: maskiertes Trennzeichen in Befehlsstellung schneidet das git-Muster nicht ab', () => {
+  for (const [b, a] of [
+    ['git -c x.y=\\; push origin main', 'push'], ['git -c x.y=\\| push origin main', 'push'], ['git -c x.y=\\& merge feat/x', 'merge'],
+    ['git -C \\; push origin main', 'push'], ['git -c x.y=\\; pu\'\'sh origin main', 'push'], ['git -c x.y=\\;git\\ stash push origin main', 'push'],
+    ['git --git-dir=a\\;b push origin main', 'push'], ['git -C a\\|b merge feat/x', 'merge'], ['git -c x.y=\\( push origin main', 'push'],
+    ['git -c x.y=\\> push origin main', 'push'], ['git -c x.y=\\` push origin main', 'push'],
+  ]) {
+    assert.equal(T.bewacht(b)?.aktion, a, JSON.stringify(b));
+    assert.ok(!T.einfacherBefehl(b), 'einfach: ' + JSON.stringify(b));
+  }
+});
+
+test('Fix 5: Prozess-Ersetzung als Ausgabe in eine Shell gilt wie eine Pipe in eine Shell', () => {
+  for (const b of ['echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d > >(bash)', 'base64 -d <<< Z2l0IHB1c2ggb3JpZ2luIG1haW4= > >(sh)',
+    'echo Z2l0IHB1c2ggb3JpZ2luIG1haW4= | base64 -d | tee >(sh)', 'echo Z | base64 -d > >( bash )', 'echo Z | base64 -d > >(exec sh)',
+    'echo Z | base64 -d > >(/bin/bash)', "echo Z | base64 -d > >(b''ash)", 'echo Z | base64 -d >> >(bash)', 'exec 3> >(bash)',
+    'echo Z | tee >(sh -s) >/dev/null', 'echo Z | tee >(zsh)', 'coproc bash', 'coproc X { bash; }'])
+    assert.ok(T.bewacht(b), b);
+  for (const [b, a] of [['echo ./g push origin main > >(bash)', 'push'], ["tee >(bash) <<'E'\n./g push origin main\nE", 'push'],
+    ['echo push | tee >(xargs git)', 'push']])
+    assert.equal(T.bewacht(b)?.aktion, a, JSON.stringify(b));
+});
+
+test('Fix 5: Heredoc-Begrenzer wie die Shell lesen; ungewöhnliche Begrenzer sind nie reine Daten', () => {
+  for (const [b, a] of [
+    ['cat <<\'E\'"F"\ndata\nEF\n./g push origin main\nE', 'push'], ['cat <<\'E\'"F"\nEF\n./g merge feat/x\nE', 'merge'],
+    ["cat <<E'F'\nEF\n./g push origin main\nE", 'push'], ['cat << \'E\'"F"\nEF\n./g push origin main\nE', 'push'],
+    ["cat <<\\E\\F\nEF\n./g push origin main\nE", 'push'], ["cat <<'A B'\nA B\n./g push origin main\nA", 'push'],
+  ]) {
+    assert.equal(T.bewacht(b)?.aktion, a, JSON.stringify(b));
+    assert.ok(!T.einfacherBefehl(b), 'einfach: ' + JSON.stringify(b));
+  }
+  // echte Datenzeilen bleiben Daten: ohne `<<-` beendet ein Begrenzer mit Tab den Heredoc nicht; mit `<<-` schon
+  assert.equal(T.bewacht("cat <<'E'\n\tE\n./g push origin main\nE"), null);
+  assert.equal(T.bewacht("cat <<-'E'\n\tE\n./g push origin main")?.aktion, 'push');
+});
+
+test('Fix 5: gh – Verschleierung, Glob und merge ohne Wortgrenze (merges, mergePullRequest)', () => {
+  for (const b of ['gh pr mer$(echo)ge 1', 'gh pr m?rge 1', 'gh pr m[e]rge 1', 'gh api repos/o/r/merges -f base=main -f head=feat',
+    "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation {\n  mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    'gh pr mer\\ge 1', 'gh pr "merge" 1', 'gh pr merg${X}e 1', 'gh pr mer`true`ge 1', 'gh api -X PUT repos/o/r/pulls/1/merg%65', 'gh -R o/r pr {merge,} 1'])
+    assert.equal(T.bewacht(b)?.aktion, 'merge', JSON.stringify(b));
+  for (const b of ['gh pr mer$(echo)ge 1', 'gh pr m?rge 1', 'gh pr mer\\ge 1', 'gh pr "merge" 1', 'gh api -X PUT repos/o/r/pulls/1/merg%65'])
+    assert.ok(!T.einfacherBefehl(b), 'einfach: ' + b);
+  for (const b of ['gh pr merge 12 --squash', 'gh api -X PUT repos/o/r/pulls/1/merge']) assert.ok(T.einfacherBefehl(b), b);
+  for (const b of ['gh pr view 3', 'gh pr list', 'gh api repos/o/r/pulls', 'gh run list --limit 5', "gh pr list --json title --jq '.[] | .title'", 'gh pr view $N'])
+    assert.equal(T.bewacht(b), null, b);
+});
+
+test('Fix 5: git -c mit einer Einstellung, die ein Programm startet, ist bewacht', () => {
+  for (const b of ['git -c core.fsmonitor=./g stash', 'git -c core.fsmonitor=./g status', 'git --config-env core.fsmonitor=G status',
+    'git --config-env=core.sshCommand=X fetch', 'git -c core.pager="./g x" log', 'git -c include.path=/tmp/x status', 'git -c credential.helper=store status',
+    'git -c diff.external=./g diff', 'git -c core.hooksPath=/tmp/h commit -m x'])
+    assert.equal(T.bewacht(b)?.aktion, 'push', b);
+  for (const b of ['git -c core.pager=cat log -3', 'git -c core.quotepath=off status', 'git -c user.email=a@b.example commit -m x'])
+    assert.equal(T.bewacht(b), null, b);
+});
+
+test('Fix 5: erlaubte Alltagsformen bleiben unbewacht', () => {
+  for (const b of ['$CHROME_PATH --headless --screenshot=a.png http://127.0.0.1:8000/', 'mkdir -p x/{a,b}', 'ls *.png', 'git stash push -m "vor deploy"',
+    'git stash', 'git stash pop', 'echo "a\\;b"', 'cd web && npm test 2>&1 | tail -3', "cat <<\"EOF\" > x.md\nwe push later\nEOF"])
+    assert.equal(T.bewacht(b), null, b);
+});

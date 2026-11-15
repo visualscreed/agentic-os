@@ -61,13 +61,14 @@ const VORLAUF_MS = 60 * 1000;
 
 /**
  * Bewachte Muster, Reihenfolge = Priorität. [Muster, Aktion, Stichwort]. Das Stichwort ist ein fester Name, nie Befehlstext.
- * Die ersten acht stehen so im Plan; dazu (Fix-Runde 1): `gh pr merge` und die Merge-Schnittstelle der GitHub-API als merge,
+ * Die ersten acht stehen so im Plan; dazu (Fix-Runde 1): `gh pr merge` und die Merge-Schnittstelle der GitHub-API als merge
+ * (Fix-Runde 5: `merge` bei gh ohne Wortgrenze, damit auch `…/merges` und GraphQL `mergePullRequest` zählen),
  * `rsync` und `scp` als deploy (Upload; die Aktionsarten bleiben push/merge/deploy, weil Ticket-Anfragen sie so nennen).
  */
 const MUSTER = [
   [/\bgit\b[^|;&\n]*\spush\b/i, 'push', 'git push'],
   [/\bgit\b[^|;&\n]*\smerge\b/i, 'merge', 'git merge'],
-  [/\bgh\b[^|;&\n]*[\s/]merge\b/i, 'merge', 'gh pr merge'],
+  [/\bgh\b[^|;&\n]*merge/i, 'merge', 'gh pr merge'],
   [/\b(lftp|ncftp|ncftpput|sftp|ftps?)\b/i, 'deploy', 'FTP'],
   [/\bftps?:\/\//i, 'deploy', 'FTP-Adresse'],
   [/\bftplib\b/i, 'deploy', 'ftplib (Python-FTP)'],
@@ -91,6 +92,12 @@ const NUR_ASCII = /^[\x20-\x7e]*$/;
 const ZEILENZEICHEN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 /** git-Schalter, die Ablageort, Einstellungen oder ausgeführte Programme ändern (auch Kurzformen von --receive-pack/--exec). */
 const GIT_SCHALTER = /^(-C|-c|--(git-dir|work-tree|exec-path|config-env)(=.*)?|--rece[a-z-]*(=.*)?|--(e|ex|exe|exec)(=.*)?)$/;
+/**
+ * git-Einstellungen, die ein Programm starten oder eine Datei nachladen (Fix-Runde 5); `core.pager` nur mit Pfad oder Argumenten.
+ * Als `-c`/`--config-env` vor dem Unterbefehl gilt der Befehl als verschleiert (`git -c core.fsmonitor=./g stash`).
+ */
+const GIT_PROGRAMM_EINSTELLUNG = new RegExp('^[^=]*(fsmonitor|sshcommand|editor|askpass|hookspath|gitproxy|command|external|helper|program'
+  + '|textconv|process|clean|smudge|include|uploadpack|receivepack)[^=]*(=|$)|^[^=]*pager=.*[/\\s]', 'i');
 /** git-Schalter vor dem Unterbefehl, die das nächste Wort als Wert nehmen. */
 const GIT_MIT_WERT = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source']);
 /**
@@ -184,6 +191,20 @@ function ohneQuoting(befehl) {
     .replace(/["'\\]/g, '');
 }
 
+/** Heredoc-Anfang mit dem ganzen Begrenzer-Wort, wie die Shell es liest (`<<'E'"F"` ist ein Wort). Nur mit `^` bzw. global nutzen. */
+const HEREDOC_WORT = '<<(-?)[ \\t]*((?:\'[^\'\\n]*\'|"(?:[^"\\\\\\n]|\\\\.)*"|\\\\.|[^\\s;&|()<>\'"\\\\])+)';
+const HEREDOC = new RegExp('^' + HEREDOC_WORT);
+
+/**
+ * Begrenzer eines Heredocs nach der Quote-Entfernung der Shell (`'E'"F"` → `EF`). `zitiert`: Die Shell ersetzt im Heredoc nichts.
+ * `einfach`: genau eine schlichte Form (`E`, `'E'`, `"E"`, `\E` mit nur Buchstaben, Ziffern, `_`). Fix-Runde 5.
+ */
+function heredocBegrenzer(wort) {
+  const ende = wort.replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"|\\([\s\S])/g,
+    (_, a, b, c) => (a !== undefined ? a : b !== undefined ? b.replace(/\\([$`"\\])/g, '$1') : c));
+  return { ende, zitiert: /['"\\]/.test(wort), einfach: /^(?:'\w+'|"\w+"|\\\w+|\w+)$/.test(wort) };
+}
+
 /**
  * Lesart mit unschädlichen Trennzeichen in Anführungszeichen (Fix-Runde 4): `;` `&` `|` `(` `)` `<` `>`, Backtick und Zeilenumbruch
  * innerhalb von '…' und "…" werden zu `_`. So schneidet ein Wert wie `-c "x.y=;"` das git-Muster nicht mehr ab, und kein Teil eines
@@ -203,7 +224,9 @@ function trennerInZitaten(befehl) {
     }
     if (z === '\\') {
       const n = befehl[i + 1] ?? '';
-      out += z + (oben === '"' && /[;&|()<>`\n]/.test(n) ? '_' : n);
+      // Maskiertes Trennzeichen ist ein gewöhnliches Zeichen (`-c x.y=\;`), in "…" und in Befehlsstellung (Fix-Runde 5).
+      // Zeilenfortsetzung (`\` + Zeilenumbruch) bleibt außerhalb von "…" stehen; sie löst die Lesart ohne Quoting auf.
+      out += z + ((oben === '"' ? /[;&|()<>`\n]/ : /[;&|()<>`]/).test(n) ? '_' : n);
       i++;
       continue;
     }
@@ -219,16 +242,16 @@ function trennerInZitaten(befehl) {
     else if (z === '(') stapel.push('(');
     else if (z === ')' && oben === '(') stapel.pop();
     else if (z === '<' && befehl[i + 1] === '<' && befehl[i + 2] !== '<') {
-      const m = /^<<-?[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([^\s;&|()<>]+))/.exec(befehl.slice(i));
-      if (m) { heredocs.push(m[1] ?? m[2] ?? m[3]); out += m[0]; i += m[0].length - 1; continue; }
+      const m = HEREDOC.exec(befehl.slice(i));
+      if (m) { heredocs.push({ ende: heredocBegrenzer(m[2]).ende, tabs: m[1] === '-' }); out += m[0]; i += m[0].length - 1; continue; }
     } else if (z === '\n' && heredocs.length) {
       // Heredoc-Zeilen unverändert übernehmen bis zum Begrenzer.
       let rest = befehl.slice(i + 1);
       out += '\n';
-      for (const ende of heredocs.splice(0)) {
+      for (const { ende, tabs } of heredocs.splice(0)) {
         const zeilen = rest.split('\n');
         let k = 0;
-        while (k < zeilen.length && zeilen[k].replace(/^\t+/, '') !== ende) k++;
+        while (k < zeilen.length && (tabs ? zeilen[k].replace(/^\t+/, '') : zeilen[k]) !== ende) k++;
         const teil = zeilen.slice(0, Math.min(k + 1, zeilen.length)).join('\n');
         out += teil + (k < zeilen.length - 1 ? '\n' : '');
         rest = zeilen.slice(k + 1).join('\n');
@@ -242,8 +265,8 @@ function trennerInZitaten(befehl) {
 }
 
 /**
- * Text ohne die Zeilen von Heredocs, die nur Daten sind (Fix-Runde 4, nur für die Umweg-Regeln): Begrenzer in Anführungszeichen
- * (`<<'EOF'`, `<<"EOF"`, `<<\EOF`, dann ersetzt die Shell darin nichts) und der Befehl davor ist keine Shell und kein Vorsatz,
+ * Text ohne die Zeilen von Heredocs, die nur Daten sind (Fix-Runde 4, nur für die Umweg-Regeln): Begrenzer in genau einer schlichten
+ * zitierten Form (`<<'EOF'`, `<<"EOF"`, `<<\EOF`, dann ersetzt die Shell darin nichts) und der Befehl davor ist keine Shell und kein Vorsatz,
  * z. B. die Commit-Nachricht in `git commit -m "$(cat <<'EOF' … EOF)"`. Heredocs an eine Shell (`bash <<'E'`) bleiben.
  * Die Heredocs werden in der Lesart `trennerInZitaten` gesucht (gleiche Länge): `<<` in Anführungszeichen beginnt keinen.
  * Die Datenzeilen werden zu Leerzeichen, die Zeilen bleiben erhalten.
@@ -253,7 +276,7 @@ function ohneDatenHeredoc(befehl) {
   if (neutral.length !== befehl.length) return befehl;
   const z = befehl.split('');
   let belegtBis = -1, letzteZeile = -1, weiterAb = -1;
-  for (const m of neutral.matchAll(/<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\([A-Za-z0-9_]+))/g)) {
+  for (const m of neutral.matchAll(new RegExp(HEREDOC_WORT, 'g'))) {
     const zeilenEnde = neutral.indexOf('\n', m.index);
     if (zeilenEnde < 0) break;
     if (m.index <= belegtBis && zeilenEnde !== letzteZeile) continue; // steht selbst in einem Heredoc
@@ -261,8 +284,11 @@ function ohneDatenHeredoc(befehl) {
     let k = 0;
     while (k < davor.length && (ZUWEISUNG.test(davor[k]) || VOR_BEFEHL.has(davor[k]))) k++;
     const name = k < davor.length ? basis(davor[k].replace(/["']/g, '')) : '';
-    const daten = name !== '' && !SHELL.has(name) && !VORSATZ.has(name);
-    const ende = m[2] ?? m[3] ?? m[4], tabs = m[1] === '-';
+    const begrenzer = heredocBegrenzer(m[2]);
+    // Ungewöhnlicher Begrenzer (gemischtes Quoting, Sonderzeichen): ab hier nichts mehr als Daten behandeln (Fix-Runde 5).
+    if (!begrenzer.einfach) break;
+    const daten = begrenzer.zitiert && name !== '' && !SHELL.has(name) && !VORSATZ.has(name);
+    const ende = begrenzer.ende, tabs = m[1] === '-';
     let anfang = zeilenEnde === letzteZeile ? weiterAb : zeilenEnde + 1;
     while (anfang <= befehl.length) {
       let eol = befehl.indexOf('\n', anfang);
@@ -294,13 +320,18 @@ function entschaerft(text) {
     .replace(/[?*[\]]/g, '');
 }
 
-/** Sätze eines Textes (getrennt an ; & | ( ) ` Zeilenumbruch) als Wortlisten; `nachPipe` = der Satz bekommt Text aus einer Pipe. */
+/**
+ * Sätze eines Textes (getrennt an ; & | ( ) ` Zeilenumbruch) als Wortlisten; `nachPipe` = der Satz bekommt Text aus einer Pipe
+ * oder ist eine Prozess-Ersetzung als Ausgabe (`… > >(bash)`, `tee >(sh)`, Fix-Runde 5).
+ */
 function saetze(text) {
   const teile = text.split(/([;&|()`\n])/);
   const out = [];
   for (let i = 0; i < teile.length; i += 2) {
     const woerter = teile[i].trim().split(/\s+/).filter(Boolean);
-    if (woerter.length) out.push({ woerter, nachPipe: i > 0 && teile[i - 1] === '|' && teile[i - 2] !== '' });
+    const pipe = i > 0 && teile[i - 1] === '|' && teile[i - 2] !== '';
+    const ausgabe = i > 0 && teile[i - 1] === '(' && />$/.test(teile[i - 2]);
+    if (woerter.length) out.push({ woerter, nachPipe: pipe || ausgabe });
   }
   return out;
 }
@@ -418,10 +449,31 @@ function verschleierung(roh, texte, streng) {
         if (SHELL.has(basis(wort)) && (nachPipe || woerter.slice(k + 1).some((w) => /[$`]|^\d*<(?!<)/.test(w)))) return '';
         if (basis(wort) === 'git') {
           let j = k + 1;
-          while (j < woerter.length && woerter[j].startsWith('-')) j += GIT_MIT_WERT.has(woerter[j]) ? 2 : 1;
+          while (j < woerter.length && woerter[j].startsWith('-')) {
+            // -c/--config-env mit einer Einstellung, die ein Programm startet (`core.fsmonitor=./g`), Fix-Runde 5.
+            const wert = woerter[j] === '-c' || woerter[j] === '--config-env' ? woerter[j + 1] : woerter[j].replace(/^--config-env=/, '');
+            if (/^(-c|--config-env)/.test(woerter[j]) && typeof wert === 'string' && GIT_PROGRAMM_EINSTELLUNG.test(wert)) return 'push';
+            j += GIT_MIT_WERT.has(woerter[j]) ? 2 : 1;
+          }
           if (j < woerter.length && !/^[a-z-]+$/.test(woerter[j])) return 'push';
         }
+        if (basis(wort) === 'gh') {
+          // gh (Fix-Runde 5): Glob, der „merge“ ergeben kann (`gh pr m?rge`), %-Kodierung im Pfad, oder – wenn irgendwo „merge“
+          // steht – ein Unterbefehl mit Quoting oder Sonderzeichen (`gh pr "merge"`, `gh pr mer\ge`; bei `api` der Pfad).
+          const rest = woerter.slice(k + 1);
+          if (rest.some((w) => (/[?*[]/.test(w) && koennteEnthalten(w, 'merge', false)) || /%[0-9a-f]{2}/i.test(w))) return 'merge';
+          const unter = [];
+          for (let j = 0; j < rest.length && unter.length < 2; j++) {
+            if (/^(-R|--repo)$/.test(rest[j])) j++;
+            else if (!rest[j].startsWith('-')) unter.push(rest[j]);
+          }
+          const sauber = unter.every((w, n) => (n === 1 && unter[0] === 'api' ? /^[A-Za-z0-9_./:-]+$/ : /^[a-z][a-z-]*$/).test(w));
+          if (!sauber && texte.some((x) => /merge/i.test(x))) return 'merge';
+        }
       }
+      // Shell als coproc liest ihre Befehle später aus einem Kanal (`coproc bash`, `coproc X { bash; }`, Fix-Runde 5).
+      const co = woerter.indexOf('coproc');
+      if (co >= 0 && woerter.slice(co + 1).some((w) => SHELL.has(basis(w)))) return '';
     }
   }
   return null;
@@ -502,12 +554,27 @@ function umweg(texte, b, streng) {
 
 /**
  * Alle Lesarten eines Befehls: `lesarten` (Befehl selbst, ohne Quoting, mit unschädlichen Trennzeichen in Anführungszeichen,
- * beides zusammen) und `texte` (dazu die entschärften Fassungen, nur zum Erkennen).
+ * beides zusammen) und `texte` (dazu die entschärften Fassungen und die Fassung ohne Ersetzungen, nur zum Erkennen).
  */
 function lesartenVon(befehl) {
   const ohne = ohneQuoting(befehl), neutral = trennerInZitaten(befehl), neutralOhne = ohneQuoting(neutral);
   const lesarten = [...new Set([befehl, ohne, neutral, neutralOhne])];
-  return { lesarten, texte: [...new Set([...lesarten, entschaerft(ohne), entschaerft(neutralOhne)])] };
+  const leer = ohneErsetzung(neutralOhne);
+  return { lesarten, texte: [...new Set([...lesarten, entschaerft(ohne), entschaerft(neutralOhne), leer, entschaerft(leer)])] };
+}
+
+/**
+ * Lesart ohne Ersetzungen (Fix-Runde 5, nur zum Erkennen): `$(…)`, Backticks und Variablen fallen weg, so wie eine leere Ausgabe.
+ * So wird `gh pr mer$(echo)ge 1` als `gh pr merge 1` erkannt.
+ */
+function ohneErsetzung(text) {
+  let x = text;
+  for (let i = 0; i < 5; i++) {
+    const vorher = x;
+    x = x.replace(/\$\([^()]*\)/g, '').replace(/`[^`]*`/g, '');
+    if (x === vorher) break;
+  }
+  return x.replace(/\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*/g, '');
 }
 
 /**
