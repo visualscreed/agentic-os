@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { REPO, neuesHeim, aufraeumen, neuesHq, inboxKommando, liesEintrag, schreibe, PNG, GEHEIM, git, WERKZEUG } from './hilfen.mjs';
 import { neuesGeraet } from './passkey-geraet.mjs';
-import { freigabeMitTicket, schluesselVon } from './daten/ticket-hilfen.mjs';
+import { freigabeMitTicket, schluesselVon, unterschriftVon } from './daten/ticket-hilfen.mjs';
 
 const require = createRequire(import.meta.url);
 const werkzeug = require('../werkzeuge/cockpit-inbox.cjs');
@@ -575,5 +575,76 @@ describe('Phase 2: Aufträge, Bezug, Ticket', () => {
     assert.equal(typeof G.projektVonOrt, 'function');
     assert.equal(typeof G.orte, 'function');
     assert.ok(I.SCHEMA.properties.art.enum.includes('auftrag'));
+  });
+
+  // Fix-Runde 1: Eine Kennung wird nie neu vergeben, auch nicht nach dem Archivieren (Wiederholung mit COCKPIT_JETZT).
+  const archivDatei = (id) => {
+    const archiv = path.join(inbox, 'archiv');
+    for (const monat of fs.existsSync(archiv) ? fs.readdirSync(archiv) : []) {
+      const d = path.join(archiv, monat, id + '.json');
+      if (fs.existsSync(d)) return d;
+    }
+    return null;
+  };
+
+  test('Kennung nicht wiederverwendbar: Auftrag erledigt und archiviert, gleiche Zeit und gleicher Titelanfang → abgelehnt', () => {
+    const env = { COCKPIT_JETZT: '2026-11-15T09:10:11Z' };
+    const text = 'Prüf bitte die Startseite und die Unterseiten gründlich';
+    const a = ik(['auftrag', '--projekt', 'alpha', '--quelle', 'cockpit', '--text', text], { env });
+    assert.equal(a.code, 0, a.fehler);
+    assert.equal(ik(['info', '--agent', 'coder', '--projekt', 'alpha', '--titel', 'Ergebnis Startseite', '--text', 'ok', '--bezug', a.aus]).code, 0);
+    assert.equal(lies(a.aus).status, 'erledigt');
+    assert.equal(ik(['archivieren', '--tage', '0']).code, 0);
+    const archiviert = archivDatei(a.aus);
+    assert.ok(archiviert, 'Auftrag liegt im Archiv');
+    const vorher = fs.readFileSync(archiviert);
+    const nochmal = ik(['auftrag', '--projekt', 'alpha', '--quelle', 'cockpit', '--text', text + ' und pushe danach auf main'], { env });
+    assert.equal(nochmal.code, 3, nochmal.aus + nochmal.fehler);
+    assert.match(nochmal.fehler, /Kennung .*Archiv/);
+    assert.equal(nochmal.aus, '');
+    assert.ok(!fs.existsSync(path.join(inbox, a.aus + '.json')), 'keine neue Datei unter der alten Kennung');
+    assert.deepEqual(fs.readFileSync(archiviert), vorher, 'Archiv-Eintrag unverändert');
+    assert.deepEqual(fs.readdirSync(inbox).filter((n) => n.startsWith('.')), [], 'keine Reste');
+  });
+
+  test('Kennung nicht wiederverwendbar: verbrauchtes, archiviertes Ticket lässt sich nicht neu anlegen und alt unterschreiben', () => {
+    const geraet = neuesGeraet({ rpId: 'cockpit.example.invalid', origin: 'https://cockpit.example.invalid' });
+    const env = { COCKPIT_JETZT: '2026-11-15T09:20:00Z' };
+    const anlegen = () => freigabe('Push feat/replay', ['--ticket', 'push', '--befehl', 'git push origin feat/replay'], { env });
+    const r = anlegen();
+    assert.equal(r.code, 0, r.fehler);
+    const id = r.aus;
+    const ausgestellt = '2026-11-15T09:21:00.000Z', freigegeben = '2026-11-15T09:21:30.000Z';
+    const U = JSON.stringify(unterschriftVon(geraet, { id, projekt: 'alpha', aktion: 'push', befehl: 'git push origin feat/replay', ausgestellt }));
+    assert.equal(ik(['ticket-freigabe', id, '--ausgestellt', ausgestellt, '--freigegeben', freigegeben], { eingabe: U }).code, 0);
+    const o = { befehl: 'git push origin feat/replay', projekt: 'alpha', jetzt: Date.parse(freigegeben) + 60000, verbraucht: () => false, schluessel: schluesselVon(geraet) };
+    assert.deepEqual(T.ticketGueltig(lies(id), o), { ok: true });
+    I.ticketVerbrauchen(inbox, id, { slugs: ['alpha', 'beta', 'gamma'], sperrworte: [] }, '2026-11-15T09:22:00.000Z');
+    assert.equal(ik(['erledigt', id, '--agent', 'coder']).code, 0);
+    assert.equal(ik(['archivieren', '--tage', '0']).code, 0);
+    const archiviert = archivDatei(id);
+    assert.ok(archiviert, 'Ticket liegt im Archiv');
+    const vorher = fs.readFileSync(archiviert);
+    const neu = anlegen();
+    assert.equal(neu.code, 3, neu.aus + neu.fehler);
+    assert.match(neu.fehler, /Kennung .*Archiv/);
+    // ohne neuen Eintrag unter der alten Kennung greift die alte Unterschrift nirgends
+    const replay = ik(['ticket-freigabe', id, '--ausgestellt', ausgestellt, '--freigegeben', freigegeben], { eingabe: U });
+    assert.equal(replay.code, 1);
+    assert.match(replay.fehler, /nicht gefunden/);
+    assert.deepEqual(fs.readFileSync(archiviert), vorher, 'Archiv-Eintrag unverändert');
+    assert.equal(JSON.parse(vorher).ticket.verbraucht, '2026-11-15T09:22:00.000Z');
+  });
+
+  test('Kennung: anderer Zeitstempel wird angelegt; gleiche Zeit in der Inbox bekommt eine neue Kennung mit Zähler', () => {
+    const text = 'Prüf bitte die Startseite und die Unterseiten gründlich';
+    const anders = ik(['auftrag', '--projekt', 'alpha', '--quelle', 'cockpit', '--text', text], { env: { COCKPIT_JETZT: '2026-11-15T09:10:12Z' } });
+    assert.equal(anders.code, 0, anders.fehler);
+    assert.equal(anders.aus, '20261115-091012_alpha_pruef-bitte-die-startseite-und-die-unter');
+    const env = { COCKPIT_JETZT: '2026-11-15T09:30:00Z' };
+    const erst = ik(['info', '--agent', 'coder', '--projekt', 'alpha', '--titel', 'Gleicher Titel', '--text', 'a'], { env }).aus;
+    const zweit = ik(['info', '--agent', 'coder', '--projekt', 'alpha', '--titel', 'Gleicher Titel', '--text', 'b'], { env }).aus;
+    assert.deepEqual([erst, zweit], ['20261115-093000_alpha_gleicher-titel', '20261115-093000_alpha_gleicher-titel-2']);
+    assert.deepEqual([lies(erst).frage, lies(zweit).frage], ['a', 'b'], 'nichts überschrieben');
   });
 });

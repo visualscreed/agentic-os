@@ -760,12 +760,31 @@ function anlegen(art, opt, ctx, { ohneOrt = false } = {}) {
     eintrag.id = n === 1 ? basis : `${basis}-${n}`;
     const fehler = pruefeEintrag(eintrag, { slugs, sperrworte });
     if (fehler.length) throw new Abbruch('Eintrag abgelehnt:\n  - ' + fehler.join('\n  - ') + (hatGeheimnisFehler(fehler) ? '\n  Passwörter, Tokens, Keys und gesperrte Themen gehören nie in die Inbox.' : ''), hatGeheimnisFehler(fehler) ? 3 : 1);
+    pruefeNichtArchiviert(inbox, eintrag.id);
     const datei = path.join(inbox, eintrag.id + '.json');
     const tmp = path.join(inbox, `.${eintrag.id}.${process.pid}.tmp`);
     fs.writeFileSync(tmp, JSON.stringify(eintrag, null, 2) + '\n', { mode: 0o600 });
-    try { fs.linkSync(tmp, datei); fs.unlinkSync(tmp); return eintrag; } catch (err) { fs.unlinkSync(tmp); if (err.code !== 'EEXIST') throw err; }
+    try { fs.linkSync(tmp, datei); fs.unlinkSync(tmp); } catch (err) { fs.unlinkSync(tmp); if (err.code !== 'EEXIST') throw err; continue; }
+    // Wurde die alte Datei gerade erst archiviert (zwischen Prüfung und Anlegen), gilt die Kennung ebenfalls als vergeben.
+    try { pruefeNichtArchiviert(inbox, eintrag.id); } catch (err) { fs.unlinkSync(datei); throw err; }
+    return eintrag;
   }
   throw new Abbruch('Konnte keine freie Kennung finden.', 1);
+}
+
+/**
+ * Eine Kennung wird nie ein zweites Mal vergeben (Fix-Runde 1): Sie ist Teil des unterschriebenen Ticket-Inhalts und der Liste
+ * echter Aufträge. Mit gleicher Zeit (COCKPIT_JETZT) und gleichem Titelanfang entstünde nach dem Archivieren sonst dieselbe
+ * Kennung mit neuem Inhalt. In der Inbox weicht `anlegen` auf eine Kennung mit Zähler aus (die gibt es noch nicht);
+ * steht die Kennung im Archiv (archiv/JJJJ-MM/<id>.json), wird abgelehnt (Code 3), ohne etwas zu schreiben.
+ */
+function pruefeNichtArchiviert(inbox, id) {
+  const archiv = path.join(inbox, 'archiv');
+  let monate;
+  try { monate = fs.readdirSync(archiv); } catch (err) { if (err.code === 'ENOENT') return; throw new Abbruch('Archiv nicht lesbar.', 1); }
+  for (const monat of monate) {
+    if (fs.existsSync(path.join(archiv, monat, id + '.json'))) throw new Abbruch(`Abgelehnt: Kennung ${id} gibt es schon im Archiv. Eine Kennung wird nie neu vergeben.`, 3);
+  }
 }
 
 function pruefen(ctx, opt) {
@@ -833,7 +852,7 @@ Lesen und pflegen:
 Regeln: Titel höchstens 80 Zeichen, Text höchstens 2.000. Keine Passwörter, Tokens, Keys, Finanzdaten
 oder Personendaten von Endkunden. Anhänge nur als Pfad zu Dateien in den freigegebenen Ordnern.
 Rückgabewerte: 0 ok · 1 Prüfung fehlgeschlagen · 2 falscher Aufruf · 3 abgelehnt (Geheimnis, gesperrtes Thema, Anhang,
-gesperrter Ort, Ticket-Befehl) · 4 Versionskonflikt oder schon beantwortet`;
+gesperrter Ort, Ticket-Befehl, Kennung schon im Archiv) · 4 Versionskonflikt oder schon beantwortet`;
 
 const MAX_UNTERSCHRIFT = 8 * 1024;
 const UNTERSCHRIFT_FELDER = ['id', 'authenticator_data', 'client_data_json', 'signatur'];

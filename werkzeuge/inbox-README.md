@@ -59,9 +59,10 @@ können weder Einträge anlegen noch lesen.
 ## Technik
 
 - Format: `SCHEMA.json` in diesem Ordner (Version `cockpit.inbox/1`). `cockpit-inbox schema` gibt dasselbe aus.
+- Eine Kennung wird nie neu vergeben: Gibt es sie schon in der Inbox, bekommt der neue Eintrag einen Zähler (`…-2`); steht sie im Archiv, lehnt das Kommando mit Rückgabewert 3 ab.
 - Geschrieben wird atomar (temporäre Datei, dann umbenennen). `version` zählt bei jeder Änderung um 1 hoch.
   Wer schreibt, prüft vorher die Version. Bei einem Konflikt endet das Kommando mit Rückgabewert 4.
 - `von.session_id` und `von.rc_session` kommen aus `CLAUDE_CODE_SESSION_ID` und `CLAUDE_CODE_BRIDGE_SESSION_ID`.
 - Ungültige Dateien zeigt das Cockpit als „fehlerhafter Eintrag“. Sie werden nie stillschweigend weggelassen.
-- Rückgabewerte: 0 ok · 1 Prüfung fehlgeschlagen · 2 falscher Aufruf · 3 abgelehnt (Geheimnis, gesperrtes Thema, Ticket-Befehl) · 4 Versionskonflikt oder schon beantwortet.
+- Rückgabewerte: 0 ok · 1 Prüfung fehlgeschlagen · 2 falscher Aufruf · 3 abgelehnt (Geheimnis, gesperrtes Thema, Ticket-Befehl, Kennung im Archiv) · 4 Versionskonflikt oder schon beantwortet.
 - Quelle und Tests: `~/projects/agentic-os/werkzeuge/` und `tests/`.
