@@ -58,7 +58,7 @@ Seit D1j (HQ in der Mitte, Projekte im Orbit) kreisen Projekte statt Agenten; Ag
 | `status` | `'aktiv' \| 'pausiert' \| 'abgeschlossen'` | Status aus dem Register |
 | `platz` | `{ index, bahn, winkel }` | `index` = Position unter den Teilnehmern (Register-Reihenfolge), `bahn` 0 = innen (ab 11 Teilnehmern 1 = außen), `winkel` in Grad (−90 = oben). Rechnet der Server mit `platz(i, n)` |
 | `farbe` | `[dunkel, hell, Körper]` | Drei `#rrggbb`: aus dem Register (geprüft wie `agenten[].farbe`), sonst `server/projekt-farben.json` nach `platz.index`. Eigene Farben vorher mit `werkzeuge/farbsatz.py` prüfen |
-| `zeichen` | `string` | Ein oder zwei Zeichen auf Kugel und Marke: aus dem Register (geprüft) oder aus dem Namen abgeleitet |
+| `zeichen` | `string` | Ein oder zwei Zeichen auf Kugel und Marke: aus dem Register (geprüft) oder aus dem Namen abgeleitet. Auf der Kugel ist das Zeichen in Dunkel immer Weiß (mit dunkler Kontur), in Hell Weiß oder Tinte nach dem gezeichneten Kugelton; abweichend von SPEC 3.1 (Akzentton in Dunkel), weil H3 (mindestens 3 : 1 im Bild, auch unter Glanzlichtern im Fokus) vorgeht (`web/src/orbit/orbit3d/stimmung.ts`, `zeichenFarbe`) |
 | `gedaempft` | `boolean` | `status` ist nicht `aktiv` (pausiert oder abgeschlossen mit Offenem): Körper und Marke gedämpft, Zeile „pausiert · N offen“ |
 | `offen` | `number` | Offene Fragen und Freigaben dieses Projekts (Infos zählen nicht) |
 | `ueberfaellig` | `number` | Davon mit abgelaufener Frist |
