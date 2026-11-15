@@ -396,7 +396,7 @@ test('Fix 2: $VAR als Befehlswort, git stash push, Klammer/Glob ohne Bezug sind 
     '$EDITOR README.md', '"$PW" test', 'git stash', 'git stash push', 'git stash push -u -m "tag"', 'git stash push -u -m "vor deploy, merge und push"',
     'git stash push -- src/a.ts', 'git -C ../x stash push -m "wip"', 'git -c core.quotepath=off stash push', 'git --no-pager stash push -p',
     'git stash push -m "{a,b}"', 'mkdir -p x/{a,b}', 'ls -la ~/x/{a,b}', 'cp datei{,.bak}', 'ls *.png', 'echo {1..3}', './node_modules/.bin/v?te build',
-    'touch docs/{readme,notiz}.md', '$CHROME_PATH --headless --screenshot=a.png http://x && ls *.png'])
+    'touch docs/{readme,notiz}.md'])
     assert.equal(T.bewacht(b), null, b);
 });
 
@@ -421,4 +421,40 @@ test('Fix 2: mit git- oder Deploy-Bezug bleibt alles bewacht; keine Umgehung üb
     assert.ok(T.bewacht(b), b);
   // git stash push bleibt ohne Ticket-Fähigkeit irrelevant: nicht bewacht heißt auch nicht einfach
   assert.equal(T.einfacherBefehl('git stash push'), false);
+});
+
+// ───────────────────────────── Fix-Runde 3: Umgehungen der Lockerungen schließen ─────────────────────────────
+
+test('Fix 3: stash-Ausnahme nur mit sauberem Kopf (kein \\ " \' $, Glob, Klammer, nur Leerzeichen/Tab als Trenner)', () => {
+  for (const [b, a] of [['git -c x.y=b\\ stash push origin main', 'push'], ['git -C dir\\ stash push origin main', 'push'],
+    ['git -c x.y=b\\ stash merge feat/x', 'merge'], ['git -c x.y=b\u00a0stash push origin main', 'push'], ['git -c "x.y=b stash" push origin main', 'push'],
+    ["git -c 'x.y=b' stash push origin main", 'push'], ['git -C $D stash push origin main', 'push'], ['git -C d* stash push origin main', 'push'],
+    ['git -C {a,b} stash push origin main', 'push'], ['X=1 git stash push origin main', 'push'], ['git\\ stash push origin main', 'push']])
+    assert.equal(T.bewacht(b)?.aktion, a, JSON.stringify(b));
+  for (const b of ['git stash push -m "vor deploy"', "git stash push -m 'merge und push'", 'git -C ../x stash push -m "wip $X"', 'git stash push -- "pfad mit leer"'])
+    assert.equal(T.bewacht(b), null, b);
+});
+
+test('Fix 3: $VAR und Glob werden nur bei einem einzigen, schlichten Befehl ohne Zuweisung gelockert', () => {
+  for (const b of ['c=gi; p=pu; ${c}t ${p}sh origin main', "printf -v c '\\x67\\x69\\x74'; printf -v p '\\x70\\x75\\x73\\x68'; $c $p origin main",
+    'C=$(echo Z2l0 | base64 -d); P=$(echo cHVzaA== | base64 -d); $C $P origin main', 'd=dep; ./scripts/${d}loy.sh', 's=./scripts/de; ${s}ploy.sh',
+    'g?? p*h origin main', 'x=ne; ${x}tlify d*y --prod',
+    // weitere Formen derselben Art
+    '$(printf "\\x67\\x69\\x74 \\x70\\x75\\x73\\x68") origin main', '`printf x` origin main', '${A:0:3} status', '$C$IFS$P origin main', '$1 $2 origin main',
+    'read -r c; $c origin main', 'export c=git && $c status', '$A ${B}', 'g?? *', 'c=git $c status', '$C p\\ush origin main',
+    '"`printf x`" origin main', 'X=1 `printf x` origin main', 'env `printf x` origin main', 'ls; `printf x` origin main'])
+    assert.ok(T.bewacht(b), JSON.stringify(b));
+  for (const b of ['$CHROME_PATH --headless --screenshot=a.png http://127.0.0.1:8000/', '"$PW" test', '${CHROME_PATH} --headless x.html', 'mkdir -p x/{a,b}',
+    'ls *.png', 'ls *.png *.jpg', 'cp datei{,.bak}', 'git stash push -m "vor deploy"', 'git commit -m "Fix `x`"', 'echo "`date`"'])
+    assert.equal(T.bewacht(b), null, b);
+  // Sicherheit vor Bequemlichkeit: mit Verkettung oder zweitem auffälligen Wort keine Lockerung mehr
+  for (const b of ['$CHROME_PATH --headless --screenshot=a.png http://x && ls *.png', 'mkdir -p x/{a,b} && cd x', '$CHROME_PATH --screenshot=$OUT x.html'])
+    assert.ok(T.bewacht(b), b);
+});
+
+test('Fix 3: Dateikopf nennt das Restrisiko', () => {
+  const quelle = fs.readFileSync(new URL('../werkzeuge/ticket.cjs', import.meta.url), 'utf8');
+  assert.match(quelle, /Restrisiko/);
+  assert.match(quelle, /demselben\s+\*?\s*Linux-Konto/);
+  assert.match(quelle, /Auto-Prüfung/);
 });
