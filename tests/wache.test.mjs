@@ -1,0 +1,248 @@
+// Deploy-Wache (Aufgabe 3): einziger Hook, der über Push, Merge und Deploy entscheidet.
+// Ohne gültiges Einmal-Ticket aktiv „ask“, mit gültigem Ticket genau einmal „allow“. Alles läuft im Test-Home unter .tmp/.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
+import { REPO, neuesHeim, aufraeumen, neuesHq, inboxKommando, liesEintrag, schreibe } from './hilfen.mjs';
+import { neuesGeraet } from './passkey-geraet.mjs';
+import { freigabeMitTicket, schluesselVon } from './daten/ticket-hilfen.mjs';
+
+const require = createRequire(import.meta.url);
+const T = require('../werkzeuge/ticket.cjs');
+const E = require('../werkzeuge/vorbereitet/claude/settings-einfuegen.cjs');
+const fragment = JSON.parse(fs.readFileSync(path.join(REPO, 'werkzeuge/vorbereitet/claude/settings.fragment.json'), 'utf8'));
+const SIEBEN = ['Bash(lftp *)', 'Bash(curl *ftp*)', 'Bash(netlify deploy *)', 'Bash(npx netlify *)', 'Bash(git push *)', 'Bash(git merge *)', 'Bash(*deploy*)'];
+
+let heim, hq, inbox, registerPfad, alpha, beta, geraet, fremdesGeraet;
+const schluesselPfad = () => path.join(heim, 'zustand/ticket-schluessel.json');
+
+before(() => {
+  heim = neuesHeim('wache');
+  ({ hq, inbox, register: registerPfad } = neuesHq(heim));
+  alpha = path.join(heim, 'projects/alpha');
+  beta = path.join(heim, 'projects/beta');
+  fs.mkdirSync(path.join(alpha, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(beta, '.git'), { recursive: true });
+  schreibe(path.join(heim, 'projects/alpha-x/.git'), `gitdir: ${path.join(alpha, '.git/worktrees/alpha-x')}\n`);
+  fs.mkdirSync(path.join(heim, 'finanzen/trading'), { recursive: true });
+  fs.mkdirSync(path.join(heim, 'sonstwo'), { recursive: true });
+  const r = spawnSync(process.execPath, [path.join(REPO, 'werkzeuge/installieren.cjs'), '--hq', hq, '--hooks', '--dienst-zustand', path.join(heim, 'zustand')],
+    { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: heim } });
+  assert.equal(r.status, 0, r.stderr);
+  geraet = neuesGeraet({ rpId: 'cockpit.example.invalid', origin: 'https://cockpit.example.invalid' });
+  fremdesGeraet = neuesGeraet({ rpId: 'cockpit.example.invalid', origin: 'https://cockpit.example.invalid' });
+  schreibe(schluesselPfad(), JSON.stringify(schluesselVon(geraet)));
+});
+after(() => aufraeumen(heim));
+
+const WACHE = () => path.join(hq, 'tools/hooks/deploy-wache.cjs');
+const W = () => createRequire(import.meta.url)(WACHE()); // installierte Kopie, im Testprozess
+const ein = (command, cwd) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd });
+function wache(command, cwd, env = {}) {
+  const r = spawnSync(process.execPath, [WACHE()], { input: JSON.stringify(ein(command, cwd)), env: { HOME: heim, PATH: process.env.PATH, ...env }, encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null;
+}
+const jetztFrei = () => { const f = Date.now(); return { ausgestellt: new Date(f - 60000).toISOString(), freigegeben: new Date(f).toISOString() }; };
+const pick = (o, ...k) => Object.fromEntries(k.map((x) => [x, o[x]]));
+
+/** Kopie von Register, Dienst-Datei und Inbox; die zurückgegebene Funktion stellt alles wieder her. */
+function sichere() {
+  const dienst = path.join(hq, 'tools/hooks/cockpit-dienst.json');
+  const reg = fs.readFileSync(registerPfad);
+  const d = fs.readFileSync(dienst);
+  const kopie = path.join(heim, 'sicherung-inbox');
+  fs.rmSync(kopie, { recursive: true, force: true });
+  fs.cpSync(inbox, kopie, { recursive: true });
+  return () => {
+    fs.writeFileSync(registerPfad, reg);
+    fs.writeFileSync(dienst, d, { mode: 0o600 }); // nach dem Löschen neu angelegt: Rechte wie vom Installer
+    fs.rmSync(inbox, { recursive: true, force: true });
+    fs.rmSync(inbox + '.weg', { recursive: true, force: true });
+    fs.cpSync(kopie, inbox, { recursive: true });
+  };
+}
+
+test('Ohne Ticket: jede bewachte Aktion bekommt aktiv ask, andere Befehle und cockpit-inbox keine Ausgabe (F3, F17)', () => {
+  for (const c of ['git push origin main', 'git merge feat/x', 'lftp -e "mirror -R" ftp.example.invalid', 'curl -T a ftp://h/', 'netlify deploy --prod', 'npx netlify status', './deploy.sh'])
+    assert.equal(wache(c, alpha)?.permissionDecision, 'ask', c);
+  for (const c of ['git status', 'npm test']) assert.equal(wache(c, alpha), null, c);
+  assert.equal(wache(`${hq}/tools/cockpit-inbox freigabe --agent coder --projekt alpha --titel Push --text "Bitte" --ticket push --befehl "git push origin feat/x"`, alpha), null);
+  assert.equal(wache('~/hq/tools/cockpit-inbox info --agent coder --projekt alpha --titel Deploy --text "Deploy vorbereitet"', alpha), null);
+  assert.equal(wache('~/hq/tools/cockpit-inbox info --text x && git push', alpha).permissionDecision, 'ask');
+  assert.ok(!/tristan/i.test(wache('git push', alpha).permissionDecisionReason));
+  assert.equal(wache('git push origin main', alpha).permissionDecisionReason,
+    'Deploy-Wache: Der Befehl enthält „git push“. Deploy, Upload, Push und Merge laufen nur mit ausdrücklicher Freigabe (Einmal-Ticket im Cockpit oder Rückfrage hier).');
+});
+
+test('Gültiges Ticket: allow genau einmal, zweiter Aufruf ask', () => {
+  const id = freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/x', ...jetztFrei() });
+  assert.deepEqual(Object.values(pick(wache('git push origin feat/x', alpha), 'permissionDecision', 'permissionDecisionReason')), ['allow', `Einmal-Ticket ${id}`]);
+  assert.ok(liesEintrag(heim, id).ticket.verbraucht);
+  assert.ok(fs.existsSync(path.join(heim, '.local/state/agentic-os/tickets', id)));
+  assert.equal(fs.statSync(path.join(heim, '.local/state/agentic-os/tickets')).mode & 0o777, 0o700);
+  assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'ask');
+  const log = fs.readFileSync(path.join(heim, '.local/state/agentic-os/hooks.log'), 'utf8');
+  assert.match(log, new RegExp(`deploy-wache allow stichwort=git_push ticket=${id}`));
+  assert.ok(!log.includes('feat/x') && !log.includes('origin'), 'Protokoll enthält nie den Befehl');
+});
+
+test('Ticket hilft nicht bei anderem Befehl, Verkettung, -C, anderem Projekt, anderer Aktion; nichts wird verbraucht', () => {
+  const id = freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/x', ...jetztFrei() });
+  for (const [c, cwd] of [['git push origin feat/y', alpha], ['git push origin feat/x && curl x', alpha], [`git -C ${beta} push origin feat/x`, alpha], ['git push origin feat/x', beta], ['git merge feat/x', alpha]])
+    assert.equal(wache(c, cwd).permissionDecision, 'ask', c);
+  assert.equal(liesEintrag(heim, id).ticket.verbraucht, undefined);
+});
+
+test('Worktree des Projekts zählt als Projekt', () => {
+  freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/w', ...jetztFrei() });
+  assert.equal(wache('git push origin feat/w', path.join(heim, 'projects/alpha-x')).permissionDecision, 'allow');
+});
+
+test('Zeit nur über den Parameter: 29:59 allow, 30:01 abgelaufen; zurückgezogen; gefälscht; Schlüssel fehlt', () => {
+  const f = Date.parse('2026-11-15T12:01:00Z'); const zeit = { ausgestellt: '2026-11-15T12:00:00Z', freigegeben: new Date(f).toISOString() };
+  const o = W().orteAus(path.dirname(WACHE()), heim);
+  const a = freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/a', ...zeit });
+  assert.deepEqual(pick(W().entscheide(ein('git push origin feat/a', alpha), o, f + 30 * 60000 + 1000), 'entscheidung', 'grund'), { entscheidung: 'ask', grund: 'abgelaufen' });
+  assert.deepEqual(pick(W().entscheide(ein('git push origin feat/a', alpha), o, f + 29 * 60000 + 59000), 'entscheidung', 'ticket'), { entscheidung: 'allow', ticket: a });
+  assert.equal(liesEintrag(heim, a).ticket.verbraucht, new Date(f + 29 * 60000 + 59000).toISOString(), 'Verbrauchszeit = Parameter');
+  const b = freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/b', ...zeit });
+  inboxKommando(heim, ['ticket-zurueck', b]);
+  assert.equal(W().entscheide(ein('git push origin feat/b', alpha), o, f + 60000).grund, 'zurueckgezogen');
+  freigabeMitTicket(heim, fremdesGeraet, { befehl: 'git push origin feat/c', ...zeit });
+  assert.equal(W().entscheide(ein('git push origin feat/c', alpha), o, f + 60000).grund, 'schluessel_unbekannt');
+  // dieselbe Freigabe mit einem anderen Schlüssel des bekannten Geräts → 'signatur'
+  const d = freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/d', ...zeit, melde: { andererSchluessel: true } });
+  assert.deepEqual(pick(W().entscheide(ein('git push origin feat/d', alpha), o, f + 60000), 'entscheidung', 'grund'), { entscheidung: 'ask', grund: 'signatur' });
+  // Schlüsseldatei fehlt → ask, nichts verbraucht
+  const e = freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/e', ...zeit });
+  fs.renameSync(schluesselPfad(), schluesselPfad() + '.weg');
+  try { assert.deepEqual(pick(W().entscheide(ein('git push origin feat/e', alpha), o, f + 60000), 'entscheidung', 'grund'), { entscheidung: 'ask', grund: 'schluessel_fehlt' }); }
+  finally { fs.renameSync(schluesselPfad() + '.weg', schluesselPfad()); }
+  for (const x of [b, d, e]) assert.equal(liesEintrag(heim, x).ticket.verbraucht, undefined, x);
+  assert.equal(W().entscheide(ein('git push origin feat/e', alpha), o, f + 60000).entscheidung, 'allow', 'mit Schlüssel wieder gültig');
+});
+
+test('F15: Wache liest keine Zeit und keine Orte aus der Umgebung', () => {
+  const s = fs.readFileSync(path.join(REPO, 'werkzeuge/hooks/deploy-wache.cjs'), 'utf8');
+  assert.ok(!/COCKPIT_[A-Z_]+/.test(s));
+  assert.ok(!/process\.env\.(?!HOME\b)/.test(s), 'nur HOME aus der Umgebung');
+  assert.match(s, /entscheide\([^;]*Date\.now\(\)\)/);
+  const f = Date.now() - 31 * 60000;
+  freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/alt', ausgestellt: new Date(f - 60000).toISOString(), freigegeben: new Date(f).toISOString() });
+  assert.equal(wache('git push origin feat/alt', alpha, { COCKPIT_JETZT: new Date(f + 60000).toISOString() }).permissionDecision, 'ask');
+  freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/neu', ...jetztFrei() });
+  assert.equal(wache('git push origin feat/neu', alpha, { COCKPIT_INBOX: path.join(heim, 'leer') }).permissionDecision, 'allow');
+});
+
+test('F14: Finanz-Ort und unbekannter Ort → ask ohne die Inbox zu lesen', () => {
+  let gelesen = 0; const hilfen = { liesEintraege: () => { gelesen++; return []; } };
+  const o = W().orteAus(path.dirname(WACHE()), heim);
+  for (const cwd of [path.join(heim, 'finanzen/trading'), path.join(heim, 'sonstwo')])
+    assert.deepEqual(pick(W().entscheide(ein('git push origin feat/x', cwd), o, Date.now(), hilfen), 'entscheidung', 'grund'), { entscheidung: 'ask', grund: 'kein_projekt' });
+  assert.equal(gelesen, 0);
+  assert.equal(wache('git push origin feat/x', path.join(heim, 'finanzen/trading')).permissionDecision, 'ask');
+});
+
+test('Skript-Ticket: ./deploy.sh und ~/bin/deploy.sh mit passendem Hash → allow; Datei danach geändert → ask (anderes_skript), nichts verbraucht', () => {
+  const o = W().orteAus(path.dirname(WACHE()), heim);
+  // Wache und cockpit-inbox lösen den Pfad mit derselben Funktion auf
+  assert.equal(T.skriptPfad('./x.sh', { heim, cwd: alpha }), path.join(alpha, 'x.sh'));
+  assert.equal(T.skriptPfad('~/x.sh', { heim, cwd: alpha }), path.join(heim, 'x.sh'));
+  assert.equal(T.skriptPfad('/opt/x.sh', { heim, cwd: alpha }), '/opt/x.sh');
+  for (const kaputt of [['./x.sh', { heim }], ['~/x.sh', { cwd: alpha }], ['~x/y.sh', { heim, cwd: alpha }], ['./x.sh', { heim, cwd: 'relativ' }], ['', { heim, cwd: alpha }]])
+    assert.equal(T.skriptPfad(...kaputt), null, JSON.stringify(kaputt));
+  const skript = schreibe(path.join(alpha, 'deploy.sh'), '#!/bin/sh\necho veroeffentlichen\n');
+  const eins = freigabeMitTicket(heim, geraet, { befehl: './deploy.sh', ...jetztFrei(), cwd: alpha });
+  assert.equal(liesEintrag(heim, eins).ticket.skript_sha256, T.skriptSha256(fs.readFileSync(skript)));
+  assert.deepEqual(pick(wache('./deploy.sh', alpha), 'permissionDecision', 'permissionDecisionReason'), { permissionDecision: 'allow', permissionDecisionReason: `Einmal-Ticket ${eins}` });
+  const zwei = freigabeMitTicket(heim, geraet, { befehl: './deploy.sh', ...jetztFrei(), cwd: alpha });
+  fs.appendFileSync(skript, 'echo noch etwas\n');
+  assert.deepEqual(pick(W().entscheide(ein('./deploy.sh', alpha), o, Date.now()), 'entscheidung', 'grund'), { entscheidung: 'ask', grund: 'anderes_skript' });
+  assert.equal(wache('./deploy.sh', alpha).permissionDecision, 'ask');
+  assert.equal(liesEintrag(heim, zwei).ticket.verbraucht, undefined);
+  fs.rmSync(skript);
+  assert.equal(wache('./deploy.sh', alpha).permissionDecision, 'ask', 'Datei fehlt');
+  // ~/… wird gegen den Heimatordner aufgelöst, in cockpit-inbox (beim Anlegen) wie in der Wache
+  const heimSkript = schreibe(path.join(heim, 'bin/deploy.sh'), '#!/bin/sh\necho heim\n');
+  const drei = freigabeMitTicket(heim, geraet, { befehl: '~/bin/deploy.sh', ...jetztFrei(), cwd: alpha });
+  assert.equal(liesEintrag(heim, drei).ticket.skript_sha256, T.skriptSha256(fs.readFileSync(heimSkript)));
+  assert.equal(wache('~/bin/deploy.sh', alpha).permissionDecision, 'allow');
+  // Skript wird nach der Freigabe durch einen Link in den gesperrten Ordner ersetzt (gleicher Inhalt): nie allow, nichts verbraucht
+  const inhalt = '#!/bin/sh\necho gleich\n';
+  schreibe(path.join(alpha, 'fin-deploy.sh'), inhalt);
+  const vier = freigabeMitTicket(heim, geraet, { befehl: './fin-deploy.sh', ...jetztFrei(), cwd: alpha });
+  fs.rmSync(path.join(alpha, 'fin-deploy.sh'));
+  schreibe(path.join(heim, 'finanzen/deploy.sh'), inhalt);
+  fs.symlinkSync(path.join(heim, 'finanzen/deploy.sh'), path.join(alpha, 'fin-deploy.sh'));
+  assert.deepEqual(pick(W().entscheide(ein('./fin-deploy.sh', alpha), o, Date.now()), 'entscheidung', 'grund'), { entscheidung: 'ask', grund: 'anderes_skript' });
+  assert.equal(liesEintrag(heim, vier).ticket.verbraucht, undefined);
+});
+
+test('Fehler machen nie allow: Eingabe kein JSON, Register kaputt, Dienst-Datei fehlt, Inbox fehlt', () => {
+  freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/x', ...jetztFrei() });
+  const roh = spawnSync(process.execPath, [WACHE()], { input: 'kein json', env: { HOME: heim, PATH: process.env.PATH }, encoding: 'utf8' });
+  assert.equal(roh.status, 0);
+  assert.equal(JSON.parse(roh.stdout).hookSpecificOutput.permissionDecision, 'ask');
+  for (const kaputt of [() => fs.writeFileSync(registerPfad, '{'), () => fs.rmSync(path.join(hq, 'tools/hooks/cockpit-dienst.json')), () => fs.renameSync(inbox, inbox + '.weg')]) {
+    const zurueck = sichere(); kaputt();
+    assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'ask');
+    zurueck();
+  }
+});
+
+test('Installer --hooks: Wache, Ticket-Regeln, cockpit-dienst.json im HQ des Test-Homes', () => {
+  for (const f of ['tools/ticket.cjs', 'tools/cockpit-inbox.cjs', 'tools/hooks/deploy-wache.cjs', 'tools/hooks/cockpit-dienst.json']) assert.ok(fs.existsSync(path.join(hq, f)), f);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(hq, 'tools/hooks/cockpit-dienst.json'), 'utf8')), { zustand: path.join(heim, 'zustand') });
+  assert.equal(fs.statSync(path.join(hq, 'tools/hooks/deploy-wache.cjs')).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(path.join(hq, 'tools/hooks/cockpit-dienst.json')).mode & 0o777, 0o600);
+  // ohne --hooks wie bisher: Hooks nur nach vorbereitet/
+  const ziel = path.join(heim, 'hq-ohne-hooks');
+  const r = spawnSync(process.execPath, [path.join(REPO, 'werkzeuge/installieren.cjs'), '--hq', ziel], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: heim } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(path.join(ziel, 'tools/hooks')));
+  assert.ok(fs.existsSync(path.join(ziel, 'vorbereitet/claude/hooks/deploy-wache.cjs')));
+});
+
+test('Settings-Fragment: entfernt genau die sieben ask-Regeln, fügt die Wache ein, warnt bei zweitem Bash-Hook', () => {
+  assert.deepEqual(fragment.permissions_entfernen, { ask: SIEBEN });
+  const ziel = { permissions: { ask: [...SIEBEN, 'Bash(rm *)'] }, hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '"$HOME/hq/tools/hooks/deploy-wache.cjs"' }] }] } };
+  const r = E.fuegeEin(ziel, fragment);
+  assert.deepEqual(r.neu.permissions.ask, ['Bash(rm *)']);
+  assert.equal(r.weg.length, 7);
+  assert.equal(r.neu.hooks.PreToolUse.filter((h) => h.matcher === 'Bash').length, 1);
+  assert.equal(r.neu.permissions_entfernen, undefined, 'der Steuer-Schlüssel landet nicht in den Einstellungen');
+  assert.deepEqual(E.zweiteBashHooks(r.neu), []);
+  const zwei = structuredClone(ziel); zwei.hooks.PreToolUse.push({ matcher: 'Bash|Edit', hooks: [{ type: 'command', command: 'x' }] });
+  assert.deepEqual(E.zweiteBashHooks(E.fuegeEin(zwei, fragment).neu), ['x']);
+  // Wache fehlt noch: wird eingefügt, mit Zeitlimit 10
+  const leer = E.fuegeEin({}, fragment).neu.hooks.PreToolUse.find((h) => h.matcher === 'Bash');
+  assert.deepEqual(leer.hooks, [{ type: 'command', command: '"$HOME/hq/tools/hooks/deploy-wache.cjs"', timeout: 10 }]);
+  // Kommandozeile: zweiter Bash-Hook → Warnung und Ausgang 1, auch mit --schreiben ohne zu schreiben
+  const datei = path.join(heim, 'settings-zwei.json');
+  fs.writeFileSync(datei, JSON.stringify(zwei));
+  const vorher = fs.readFileSync(datei, 'utf8');
+  const lauf = (extra) => spawnSync(process.execPath, [path.join(REPO, 'werkzeuge/vorbereitet/claude/settings-einfuegen.cjs'), '--ziel', datei,
+    '--fragment', path.join(REPO, 'werkzeuge/vorbereitet/claude/settings.fragment.json'), ...extra], { encoding: 'utf8' });
+  for (const extra of [[], ['--schreiben']]) {
+    const l = lauf(extra);
+    assert.equal(l.status, 1, extra.join(' '));
+    assert.match(l.stderr, /weiterer Hook/);
+  }
+  assert.equal(fs.readFileSync(datei, 'utf8'), vorher);
+  // ohne zweiten Hook: anzeigen, dann schreiben; ask-Regeln weg
+  fs.writeFileSync(datei, JSON.stringify(ziel));
+  const anzeige = lauf([]);
+  assert.equal(anzeige.status, 0);
+  assert.match(anzeige.stdout, /Würde entfernen \(7\)/);
+  assert.equal(lauf(['--schreiben']).status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(datei, 'utf8')).permissions.ask, ['Bash(rm *)']);
+});
+
+test('Kein anderer Hook im Repo liefert eine Entscheidung', () => {
+  for (const f of fs.readdirSync(path.join(REPO, 'werkzeuge/hooks')).filter((n) => n !== 'deploy-wache.cjs'))
+    assert.ok(!/permissionDecision/.test(fs.readFileSync(path.join(REPO, 'werkzeuge/hooks', f), 'utf8')), f);
+});

@@ -18,9 +18,10 @@ export function schluesselVon(geraet) {
 
 /**
  * Legt per Kommando eine Freigabe mit Ticket an (Aktion aus `bewacht`), unterschreibt die Challenge mit `geraet`
- * und ruft `ticket-freigabe`. `cwd` ist der Arbeitsordner des Agenten (für Skript-Befehle). Gibt die Kennung zurück.
+ * und ruft `ticket-freigabe`. `cwd` ist der Arbeitsordner des Agenten (für Skript-Befehle); `melde` geht an das Gerät
+ * (z. B. `{ andererSchluessel: true }` für eine gefälschte Unterschrift). Gibt die Kennung zurück.
  */
-export function freigabeMitTicket(heim, geraet, { befehl, projekt = 'alpha', ausgestellt, freigegeben, cwd }) {
+export function freigabeMitTicket(heim, geraet, { befehl, projekt = 'alpha', ausgestellt, freigegeben, cwd, melde = {} }) {
   const aktion = T.bewacht(befehl)?.aktion;
   if (!aktion) throw new Error(`kein bewachter Befehl: ${befehl}`);
   const a = inboxKommando(heim, ['freigabe', '--agent', 'coder', '--projekt', projekt, '--titel', `Freigabe ${aktion}`, '--text', 'Bitte freigeben.',
@@ -29,7 +30,7 @@ export function freigabeMitTicket(heim, geraet, { befehl, projekt = 'alpha', aus
   const id = a.aus;
   const e = liesEintrag(heim, id);
   const t = { id, projekt: e.projekt, aktion: e.ticket.aktion, befehl: e.ticket.befehl, ausgestellt, skript_sha256: e.ticket.skript_sha256 };
-  const f = inboxKommando(heim, ['ticket-freigabe', id, '--ausgestellt', ausgestellt, '--freigegeben', freigegeben], { eingabe: JSON.stringify(unterschriftVon(geraet, t)) });
+  const f = inboxKommando(heim, ['ticket-freigabe', id, '--ausgestellt', ausgestellt, '--freigegeben', freigegeben], { eingabe: JSON.stringify(unterschriftVon(geraet, t, melde)) });
   if (f.code !== 0) throw new Error(`ticket-freigabe fehlgeschlagen (${f.code}): ${f.fehler}`);
   return id;
 }

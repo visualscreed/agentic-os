@@ -2,10 +2,14 @@
 'use strict';
 /*
  * Spielt Werkzeug, Schema und vorbereitete Dateien in einen HQ-Ordner ein (wiederholbar, überschreibt nur eigene Dateien).
- *   node werkzeuge/installieren.cjs --hq <ordner> [--trocken]
+ *   node werkzeuge/installieren.cjs --hq <ordner> [--hooks] [--dienst-zustand <ordner>] [--trocken]
  * Angelegt wird: <hq>/inbox (700) mit SCHEMA.json und README.md, <hq>/tools/cockpit-inbox (mit cockpit-inbox.cjs und ticket.cjs),
  * <hq>/tools/daily-check-cockpit.sh,
  * <hq>/vorbereitet/claude/… (nur Vorlagen, nichts davon wird aktiviert). Das Projekt-Register wird nicht angefasst.
+ * --hooks: zusätzlich alle werkzeuge/hooks/*.cjs nach <hq>/tools/hooks/ (700), u. a. die Deploy-Wache. Das ist ein
+ *   Release-Schritt (docs/inbetriebnahme.md): Die Hooks wirken erst, wenn die settings.json auf sie zeigt.
+ * --dienst-zustand <ordner>: schreibt <hq>/tools/hooks/cockpit-dienst.json (600) mit { "zustand": "<ordner>" };
+ *   dort liest die Wache die Schlüsseldatei ticket-schluessel.json des Cockpit-Dienstes.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,7 +23,11 @@ exec node "$(dirname -- "$(readlink -f -- "$0")")/cockpit-inbox.cjs" "$@"
 `;
 const heim = process.env.HOME || os.homedir();
 
-function plan(hq) {
+/**
+ * Liste der Dateien. `optionen.hooks`: Hooks auch nach <hq>/tools/hooks/; `optionen.dienstZustand`: absoluter Ordner
+ * für cockpit-dienst.json.
+ */
+function plan(hq, optionen = {}) {
   const v = path.join(hier, 'vorbereitet', 'claude');
   const liste = [
     // Startdatei ohne Endung plus Code daneben: so läuft das Kommando unabhängig davon, ob ein package.json in der Nähe „module“ vorgibt.
@@ -33,24 +41,38 @@ function plan(hq) {
   ];
   for (const n of fs.readdirSync(v)) liste.push({ quelle: path.join(v, n), ziel: path.join(hq, 'vorbereitet', 'claude', n), modus: n.endsWith('.cjs') ? 0o700 : 0o644 });
   for (const n of fs.readdirSync(path.join(hier, 'hooks'))) liste.push({ quelle: path.join(hier, 'hooks', n), ziel: path.join(hq, 'vorbereitet', 'claude', 'hooks', n), modus: 0o700 });
+  const hooks = path.join(hq, 'tools', 'hooks');
+  if (optionen.hooks) {
+    for (const n of fs.readdirSync(path.join(hier, 'hooks')).filter((x) => x.endsWith('.cjs'))) {
+      liste.push({ quelle: path.join(hier, 'hooks', n), ziel: path.join(hooks, n), modus: 0o700, ordnerModus: 0o700 });
+    }
+  }
+  if (optionen.dienstZustand) {
+    liste.push({ inhalt: JSON.stringify({ zustand: optionen.dienstZustand }, null, 2) + '\n', ziel: path.join(hooks, 'cockpit-dienst.json'), modus: 0o600, ordnerModus: 0o700 });
+  }
   return liste;
 }
 
+const AUFRUF = 'Aufruf: installieren.cjs --hq <ordner> [--hooks] [--dienst-zustand <ordner>] [--trocken]\n';
+const absolut = (roh) => path.resolve(roh.startsWith('~/') ? path.join(heim, roh.slice(2)) : roh);
+
 function haupt(argv) {
   const i = argv.indexOf('--hq');
-  if (i < 0 || !argv[i + 1]) { process.stderr.write('Aufruf: installieren.cjs --hq <ordner> [--trocken]\n'); return 2; }
-  const roh = argv[i + 1];
-  const hq = path.resolve(roh.startsWith('~/') ? path.join(heim, roh.slice(2)) : roh);
+  if (i < 0 || !argv[i + 1]) { process.stderr.write(AUFRUF); return 2; }
+  const hq = absolut(argv[i + 1]);
+  const d = argv.indexOf('--dienst-zustand');
+  if (d >= 0 && (!argv[d + 1] || argv[d + 1].startsWith('--'))) { process.stderr.write(AUFRUF); return 2; }
+  const optionen = { hooks: argv.includes('--hooks'), dienstZustand: d >= 0 ? absolut(argv[d + 1]) : null };
   const trocken = argv.includes('--trocken');
   if (!trocken) { fs.mkdirSync(path.join(hq, 'inbox'), { recursive: true, mode: 0o700 }); fs.chmodSync(path.join(hq, 'inbox'), 0o700); }
-  for (const e of plan(hq)) {
+  for (const e of plan(hq, optionen)) {
     const neu = e.inhalt !== undefined ? Buffer.from(e.inhalt) : fs.readFileSync(e.quelle);
     let alt = null;
     try { alt = fs.readFileSync(e.ziel); } catch { /* neu */ }
     const stand = alt === null ? 'neu' : alt.equals(neu) ? 'gleich' : 'geändert';
     process.stdout.write(`${stand.padEnd(8)} ${e.ziel}\n`);
     if (trocken || stand === 'gleich') continue;
-    fs.mkdirSync(path.dirname(e.ziel), { recursive: true });
+    fs.mkdirSync(path.dirname(e.ziel), { recursive: true, ...(e.ordnerModus ? { mode: e.ordnerModus } : {}) });
     fs.writeFileSync(e.ziel, neu, { mode: e.modus });
     fs.chmodSync(e.ziel, e.modus);
   }

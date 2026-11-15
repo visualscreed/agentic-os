@@ -262,14 +262,15 @@ test('Hook Auto-Commit (K4 im Test-Ordner): Änderung im Skill-Ordner erzeugt Co
 });
 
 test('settings-einfuegen: fügt Fragment ein, lässt Vorhandenes stehen, zweiter Lauf ändert nichts', () => {
-  const { fuegeEin } = require('../werkzeuge/vorbereitet/claude/settings-einfuegen.cjs');
+  const { fuegeEin, zweiteBashHooks } = require('../werkzeuge/vorbereitet/claude/settings-einfuegen.cjs');
   const fragment = JSON.parse(fs.readFileSync(path.join(REPO, 'werkzeuge/vorbereitet/claude/settings.fragment.json'), 'utf8'));
   const bestand = { autoMemoryEnabled: false, permissions: { allow: ['Bash(ls *)'], deny: ['Read(~/x/**)'] }, hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'wache.sh' }] }] } };
   const a = fuegeEin(bestand, fragment);
-  assert.equal(a.dazu.length, 4);
+  assert.equal(a.dazu.length, 5, 'allow-Regel, Deploy-Wache, AskUserQuestion vor und nach, Auto-Commit');
   assert.deepEqual(a.neu.permissions.allow, ['Bash(ls *)', 'Bash(~/hq/tools/cockpit-inbox *)']);
   assert.deepEqual(a.neu.permissions.deny, ['Read(~/x/**)']);
-  assert.equal(a.neu.hooks.PreToolUse.length, 2); assert.equal(a.neu.hooks.PostToolUse.length, 2);
+  assert.equal(a.neu.hooks.PreToolUse.length, 3); assert.equal(a.neu.hooks.PostToolUse.length, 2);
+  assert.deepEqual(zweiteBashHooks(a.neu), ['wache.sh'], 'fremder Bash-Hook neben der Deploy-Wache wird gemeldet');
   assert.equal(a.neu.autoMemoryEnabled, false);
   assert.equal(fuegeEin(a.neu, fragment).dazu.length, 0);
   const ziel = path.join(heim, 'settings-test.json');

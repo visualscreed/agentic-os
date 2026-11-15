@@ -285,12 +285,13 @@ test('Grenzfall Zustand: kaputte Freigabe bleibt offen, nichts wirft', () => {
   assert.equal(T.ticketZustand(eintrag().ticket), 'offen');
 });
 
-test('F15/F16: ticket.cjs liest weder Umgebung noch Uhr, nur node:crypto; Werte gibt es nur hier', () => {
+test('F15/F16: ticket.cjs liest weder Umgebung noch Uhr, nur node:crypto und node:path; Werte gibt es nur hier', () => {
   const quelle = fs.readFileSync(new URL('../werkzeuge/ticket.cjs', import.meta.url), 'utf8');
   const code = quelle.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   assert.ok(!/process\.env/.test(code), 'process.env');
   assert.ok(!/Date\.now|new Date\(\s*\)/.test(code), 'Uhr');
-  assert.deepEqual([...code.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), ['node:crypto']);
+  assert.deepEqual([...code.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), ['node:crypto', 'node:path']);
+  assert.ok(!/process\.cwd/.test(code), 'kein Arbeitsverzeichnis des Prozesses');
   assert.ok(!/readFile|statSync|openSync/.test(code), 'kein Dateizugriff');
   assert.ok(Object.isFrozen(T.AKTIONEN));
 });

@@ -370,7 +370,8 @@ function normalisiere(e) {
 // ───────────────────────────── Pfade und Register ─────────────────────────────
 
 const heim = () => process.env.HOME || os.homedir();
-const expandiere = (p) => (p === '~' ? heim() : typeof p === 'string' && p.startsWith('~/') ? path.join(heim(), p.slice(2)) : p);
+/** `~` und `~/…` mit dem Heimatordner auflösen; `h` = Heimatordner des Aufrufers (Wache), sonst der des Prozesses. */
+const expandiere = (p, h = heim()) => (p === '~' ? h : typeof p === 'string' && p.startsWith('~/') ? path.join(h, p.slice(2)) : p);
 function kuerze(p) {
   const h = heim();
   return p === h ? '~' : p.startsWith(h + path.sep) ? '~/' + p.slice(h.length + 1) : p;
@@ -402,12 +403,12 @@ function leseRegister(datei) {
   return r;
 }
 
-/** Gesperrte Ordner aus dem Register, je als aufgelöster und (falls anders) als echter Pfad. */
-function sperrOrte(register) {
+/** Gesperrte Ordner aus dem Register, je als aufgelöster und (falls anders) als echter Pfad. `h` wie bei `expandiere`. */
+function sperrOrte(register, h) {
   const liste = [];
   for (const s of (register && Array.isArray(register.sperr_ordner) ? register.sperr_ordner : [])) {
     if (typeof s !== 'string' || !s) continue;
-    const roh = path.resolve(expandiere(s));
+    const roh = path.resolve(expandiere(s, h));
     const e = echt(roh);
     liste.push(roh);
     if (e && e !== roh) liste.push(e);
@@ -439,23 +440,26 @@ function repoWurzel(ort) {
  * null immer, wenn der Ort (auch über Links, realpath) oder das gefundene Repo in einem gesperrten Ordner liegt,
  * der Ort nicht existiert oder kein Projekt passt. Projekte: von realpath(cwd) nach oben bis zu einem `.git`;
  * ist `.git` eine Datei mit `gitdir: <repo>/.git/worktrees/<name>`, gilt das Projekt mit diesem `repo`.
+ * `heimOrdner` (optional, absolut): Heimatordner für `~/` im Register; die Wache übergibt ihn (F15), sonst gilt HOME.
  */
-function projektVonOrt(cwd, register, hqOrdner) {
+function projektVonOrt(cwd, register, hqOrdner, heimOrdner) {
   try {
     if (typeof cwd !== 'string' || !cwd || !register || !Array.isArray(register.projekte)) return null;
-    const roh = path.resolve(expandiere(cwd));
+    if (heimOrdner !== undefined && (typeof heimOrdner !== 'string' || !path.isAbsolute(heimOrdner))) return null;
+    const h = heimOrdner === undefined ? heim() : heimOrdner;
+    const roh = path.resolve(expandiere(cwd, h));
     const ort = echt(roh);
     if (!ort) return null;
-    const sperre = sperrOrte(register);
+    const sperre = sperrOrte(register, h);
     if (imSperrOrt([roh, ort], sperre)) return null;
-    const hq = typeof hqOrdner === 'string' && hqOrdner ? echt(path.resolve(expandiere(hqOrdner))) : null;
+    const hq = typeof hqOrdner === 'string' && hqOrdner ? echt(path.resolve(expandiere(hqOrdner, h))) : null;
     if (hq && !imSperrOrt([hq], sperre) && liegtIn(ort, hq)) return 'hq';
     const wurzel = repoWurzel(ort);
     const wurzelEcht = wurzel && echt(wurzel);
     if (!wurzelEcht || imSperrOrt([wurzel, wurzelEcht], sperre)) return null;
     for (const p of register.projekte) {
       if (!p || typeof p.slug !== 'string' || typeof p.repo !== 'string' || !p.repo) continue;
-      const repoRoh = path.resolve(expandiere(p.repo));
+      const repoRoh = path.resolve(expandiere(p.repo, h));
       const repo = echt(repoRoh);
       if (repo === wurzelEcht && !imSperrOrt([repoRoh, repo], sperre)) return p.slug;
     }
@@ -637,9 +641,10 @@ function pruefeSitzungsort(register) {
   }
 }
 
-/** sha256 der Skript-Datei eines Ticket-Befehls: `~/` = Heimatordner, relativ = gegen das Arbeitsverzeichnis (wie die Wache). */
+/** sha256 der Skript-Datei eines Ticket-Befehls; Pfad über ticket.skriptPfad (dieselbe Auflösung wie in der Wache). */
 function skriptHash(skript, register) {
-  const datei = skript.startsWith('~/') ? path.join(heim(), skript.slice(2)) : path.resolve(process.cwd(), skript);
+  const datei = ticketRegeln.skriptPfad(skript, { heim: heim(), cwd: process.cwd() });
+  if (datei === null) throw new Abbruch('Skript-Pfad für das Ticket nicht auflösbar.', 1);
   const ziel = echt(datei);
   if (!ziel || !fs.statSync(ziel).isFile()) throw new Abbruch(`Skript für das Ticket nicht gefunden: ${kuerze(datei)}`, 1);
   if (imSperrOrt([datei, ziel], sperrOrte(register))) throw new Abbruch('Skript liegt in einem gesperrten Ordner.', 3);
@@ -1051,7 +1056,7 @@ function hauptprogramm(argv, { eingabe = leseStdin } = {}) {
 module.exports = {
   SCHEMA, SCHEMA_NAME, ARTEN, STATUS, MASKE, ENDUNGEN, SPERR_ORDNERNAMEN, SPERR_DATEIMUSTER, MAX_BYTES, GEHEIMNIS_MUSTER,
   ausschlussGrund, maskiere, hatGeheimnis, findeSperrwort, pruefeSchema, pruefeEintrag, normalisiere, hauptprogramm, anlegen, aendere, Abbruch,
-  orte, projektVonOrt, ticketVerbrauchen, leseRegister, alleDateien,
+  orte, projektVonOrt, ticketVerbrauchen, leseRegister, alleDateien, sperrOrte, imSperrOrt,
 };
 
 if (require.main === module) {

@@ -9,12 +9,21 @@ Das Aktivieren gehört zum Umzug (Paket B1), nach Tristans Anmeldung in Claude C
 | Datei | Ziel beim Aktivieren |
 |---|---|
 | CLAUDE.md.abschnitt.md | als Abschnitt in ~/.claude/CLAUDE.md |
-| settings.fragment.json | in ~/.claude/settings.json einfügen (allow-Regel und drei Hooks) |
+| settings.fragment.json | in ~/.claude/settings.json einfügen (allow-Regel, Deploy-Wache und drei Hooks; entfernt die sieben festen ask-Regeln für Push, Merge, Deploy, FTP und Netlify) |
 | finanz-sitzung.settings.fragment.json | in die settings.json des Finanz-Projekts einfügen (deny für das Kommando) |
+| hooks/deploy-wache.cjs | nach ~/hq/tools/hooks/ (PreToolUse „Bash“): einziger Hook, der über Push, Merge und Deploy entscheidet |
 | hooks/inbox-frage.cjs | nach ~/hq/tools/hooks/ (PreToolUse und PostToolUse „AskUserQuestion“) |
 | hooks/skill-autocommit.cjs | nach ~/hq/tools/hooks/ (PostToolUse „Write|Edit“) |
 | librarian-stand-vorlage.md | Text für Subagent librarian und Skill memory-filing |
 | settings-einfuegen.cjs | Hilfsskript: fügt ein Fragment in eine settings.json ein (Standard: nur anzeigen) |
+
+## Deploy-Wache und Einmal-Ticket (Phase 2)
+
+Die Wache, ihre Dienst-Datei und das Entfernen der festen ask-Regeln gehören zum Release-Schritt in
+`docs/inbetriebnahme.md` des Projekts (Aufgabe 13). Dort steht die Reihenfolge; hier wird nichts davon ausgeführt.
+Kurz: `node werkzeuge/installieren.cjs --hq ~/hq --hooks --dienst-zustand <Zustandsordner des Cockpit-Dienstes>`,
+danach `settings-einfuegen.cjs` erst ohne, dann mit `--schreiben`. Meldet das Skript einen weiteren Hook für Bash neben
+der Wache, bricht es ab (Ausgang 1, nichts geschrieben): Ein „ask“ eines zweiten Hooks schlägt das „allow“ der Wache.
 
 ## Schritte (in dieser Reihenfolge)
 

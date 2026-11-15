@@ -7,7 +7,7 @@
  * Deploy-Wache, cockpit-inbox und Server nutzen dieses Modul; die Werte GUELTIG_MIN und CHALLENGE_MIN gibt es nur hier.
  *
  * Harte Regeln:
- *   - Keine Zusatzpakete, CommonJS, läuft mit dem System-Node. Nur node:crypto.
+ *   - Keine Zusatzpakete, CommonJS, läuft mit dem System-Node. Nur node:crypto und node:path (ohne Dateizugriff).
  *   - Liest weder Umgebungsvariablen noch die Uhr: Die Zeit kommt immer als Parameter (`jetzt`).
  *   - Im Zweifel nie gültig: Jede Prüfung schlägt bei fehlenden, leeren oder kaputten Angaben fehl.
  *     `ticketGueltig`, `pruefeUnterschrift`, `pruefeZeit` und `ticketZustand` werfen nie.
@@ -15,9 +15,9 @@
  * Skript-Bindung (für Wache, cockpit-inbox und Server):
  *   Führt ein bewachter Befehl eine lokale Datei aus, nennt `skriptDatei(befehl)` deren Pfad so, wie er im Befehl steht
  *   (erstes Wort mit `/`, z. B. `./scripts/deploy.sh`, `~/bin/x`, `/opt/x`; oder bei einem Interpreter wie `node`/`python3`
- *   das erste Argument). Der Aufrufer löst `~/` mit dem Heimatordner und relative Pfade gegen das Arbeitsverzeichnis des
- *   Befehls auf, liest die Datei und bildet `skriptSha256(inhalt)` (sha256, 64 Kleinbuchstaben hex). Dieses Modul greift
- *   selbst nie auf Dateien zu.
+ *   das erste Argument). `skriptPfad(skript, { heim, cwd })` löst `~/` mit dem Heimatordner und relative Pfade gegen das
+ *   Arbeitsverzeichnis des Befehls auf (einzige Stelle, Wache und cockpit-inbox nutzen sie). Der Aufrufer liest die Datei
+ *   und bildet `skriptSha256(inhalt)` (sha256, 64 Kleinbuchstaben hex). Dieses Modul greift selbst nie auf Dateien zu.
  *   - Beim Anlegen des Tickets (cockpit-inbox) steht der Hash in `ticket.skript_sha256`; er ist Teil des unterschriebenen
  *     Inhalts (7. Zeile `skript-sha256 <hex>`). Ohne Skript darf das Feld nicht gesetzt sein.
  *   - Beim Ausführen übergibt die Wache den aktuellen Hash als `ticketGueltig(…, { skriptSha256 })`. Fehlt die Datei oder
@@ -46,6 +46,7 @@
  *     Challenge-Fensters (CHALLENGE_MIN ab der unterschriebenen Ausstellzeit) verschieben.
  */
 const crypto = require('node:crypto');
+const path = require('node:path');
 
 const AKTIONEN = Object.freeze(['push', 'merge', 'deploy']);
 /** Ein Ticket gilt so viele Minuten ab der erfolgreichen Freigabe. */
@@ -640,6 +641,20 @@ function skriptDatei(befehl) {
   return woerter[0].includes('/') ? woerter[0] : null;
 }
 
+/**
+ * Absoluter Pfad der Skript-Datei aus `skriptDatei(befehl)`: `~/…` gegen `heim`, relativ gegen `cwd`, absolut bleibt absolut
+ * (jeweils normalisiert). Ohne absoluten `heim` bzw. `cwd`, bei `~name/…` oder leerem Pfad → null. Liest keine Datei.
+ */
+function skriptPfad(skript, orte) {
+  if (!nichtLeer(skript) || STEUERZEICHEN.test(skript)) return null;
+  const o = istObjekt(orte) ? orte : {};
+  const absolut = (p) => nichtLeer(p) && path.isAbsolute(p);
+  if (skript.startsWith('~/')) return absolut(o.heim) ? path.join(o.heim, skript.slice(2)) : null;
+  if (skript.startsWith('~')) return null;
+  if (path.isAbsolute(skript)) return path.resolve(skript);
+  return absolut(o.cwd) ? path.resolve(o.cwd, skript) : null;
+}
+
 /** sha256 eines Skript-Inhalts (Buffer oder Text) als 64 Kleinbuchstaben hex. Alle Aufrufer bilden den Hash hiermit. */
 function skriptSha256(inhalt) {
   if (!Buffer.isBuffer(inhalt) && typeof inhalt !== 'string') throw new TypeError('Skript-Inhalt fehlt');
@@ -844,7 +859,7 @@ function ticketZustand(ticket, optionen) {
 
 module.exports = {
   AKTIONEN, GUELTIG_MIN, CHALLENGE_MIN,
-  bewacht, werkzeugAufruf, normiere, einfacherBefehl, skriptDatei, skriptSha256,
+  bewacht, werkzeugAufruf, normiere, einfacherBefehl, skriptDatei, skriptPfad, skriptSha256,
   ticketInhalt, ticketChallenge, challengeBytes,
   pruefeUnterschrift, pruefeZeit, ticketGueltig, ticketZustand,
 };
