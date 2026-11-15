@@ -34,6 +34,22 @@ cockpit-inbox archivieren                                                 # Erle
 Status: `offen` → `beantwortet` (Antwort liegt vor, noch nicht umgesetzt) → `erledigt`. Außerdem `zurueckgezogen`.
 Es wird nichts gelöscht.
 
+## Aufträge, Ergebnisse und Einmal-Tickets (Phase 2)
+
+| Befehl | Wer ruft auf | Wirkung |
+|---|---|---|
+| `auftrag --projekt <slug\|hq> --text "…" --agent <name>` | Agent | Neuer Eintrag der Art `auftrag`, `quelle: agent`. Titel = Text, auf 80 Zeichen an der Wortgrenze gekürzt („…“). |
+| `auftrag --projekt <slug\|hq> --text "…" --quelle cockpit` | nur der Cockpit-Server | Auftrag des Nutzers: `quelle: cockpit`, Absender = `nutzer` aus dem Register, ohne Ort. |
+| `frage\|info\|freigabe … --bezug <auftrag-id>` | Agent | Ergebnis zu einem Auftrag desselben Projekts (sonst Rückgabewert 1). Danach ist der Auftrag `erledigt` mit Notiz `Ergebnis: <id>`. |
+| `freigabe … --ticket push\|merge\|deploy --befehl "<befehl>" [--angabe "Commit=abc123"]…` | Agent | Freigabe mit Einmal-Ticket für genau diesen einfachen Befehl. Verkettung, Umleitung, Variablen oder eine unpassende Aktion → Rückgabewert 3 („Ticket-Befehl nicht erlaubt“). Führt der Befehl eine Datei aus (`./scripts/deploy.sh`, `node x.mjs`), steht ihr sha256 im Ticket. Bis zu 6 Angaben; `Commit` wird in fester Breite gezeigt. |
+| `antwort <id> [--text "…"] [--option a] --kanal app\|cockpit` | Agent (`app`), Server (`cockpit`) | Nur mit Option: Text = Beschriftung der Option. `cockpit` nur aus `offen` (sonst 4). Aufträge und Tickets nehmen keine Antwort an (2). |
+| `ticket-freigabe <id> --ausgestellt <iso> --freigegeben <iso>` | nur der Cockpit-Server | Passkey-Unterschrift als JSON auf stdin (höchstens 8 KB). Gilt 30 Minuten ab der Freigabe; die Freigabe muss innerhalb von 2 Minuten nach der Ausstellung liegen (sonst 1). |
+| `ticket-ablehnung <id> [--grund "…"]` | nur der Cockpit-Server | Ticket abgelehnt, Antwort „Abgelehnt: <grund>“ bzw. „Abgelehnt.“ |
+| `ticket-zurueck <id>` | nur der Cockpit-Server | Freigegebenes, unbenutztes Ticket zurückziehen (sonst 1). |
+
+Ein Ticket gilt genau einmal: Die Deploy-Wache markiert es nach dem Gebrauch als `verbraucht`. Die Ticket-Regeln stehen in
+`ticket.cjs` neben dem Werkzeug; beide Dateien gehören zusammen.
+
 ## Was nie hineingehört
 
 Passwörter, Tokens, Keys, Finanzdaten, Personendaten von Endkunden. Das Kommando erkennt typische Muster
@@ -47,5 +63,5 @@ können weder Einträge anlegen noch lesen.
   Wer schreibt, prüft vorher die Version. Bei einem Konflikt endet das Kommando mit Rückgabewert 4.
 - `von.session_id` und `von.rc_session` kommen aus `CLAUDE_CODE_SESSION_ID` und `CLAUDE_CODE_BRIDGE_SESSION_ID`.
 - Ungültige Dateien zeigt das Cockpit als „fehlerhafter Eintrag“. Sie werden nie stillschweigend weggelassen.
-- Rückgabewerte: 0 ok · 1 Prüfung fehlgeschlagen · 2 falscher Aufruf · 3 abgelehnt · 4 Versionskonflikt.
+- Rückgabewerte: 0 ok · 1 Prüfung fehlgeschlagen · 2 falscher Aufruf · 3 abgelehnt (Geheimnis, gesperrtes Thema, Ticket-Befehl) · 4 Versionskonflikt oder schon beantwortet.
 - Quelle und Tests: `~/projects/agentic-os/werkzeuge/` und `tests/`.

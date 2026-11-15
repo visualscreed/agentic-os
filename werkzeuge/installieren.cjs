@@ -3,7 +3,8 @@
 /*
  * Spielt Werkzeug, Schema und vorbereitete Dateien in einen HQ-Ordner ein (wiederholbar, überschreibt nur eigene Dateien).
  *   node werkzeuge/installieren.cjs --hq <ordner> [--trocken]
- * Angelegt wird: <hq>/inbox (700) mit SCHEMA.json und README.md, <hq>/tools/cockpit-inbox, <hq>/tools/daily-check-cockpit.sh,
+ * Angelegt wird: <hq>/inbox (700) mit SCHEMA.json und README.md, <hq>/tools/cockpit-inbox (mit cockpit-inbox.cjs und ticket.cjs),
+ * <hq>/tools/daily-check-cockpit.sh,
  * <hq>/vorbereitet/claude/… (nur Vorlagen, nichts davon wird aktiviert). Das Projekt-Register wird nicht angefasst.
  */
 const fs = require('node:fs');
@@ -24,6 +25,8 @@ function plan(hq) {
     // Startdatei ohne Endung plus Code daneben: so läuft das Kommando unabhängig davon, ob ein package.json in der Nähe „module“ vorgibt.
     { inhalt: STARTDATEI, ziel: path.join(hq, 'tools', 'cockpit-inbox'), modus: 0o700 },
     { quelle: path.join(hier, 'cockpit-inbox.cjs'), ziel: path.join(hq, 'tools', 'cockpit-inbox.cjs'), modus: 0o600 },
+    // Ticket-Regeln liegen immer daneben: cockpit-inbox.cjs lädt sie (F1).
+    { quelle: path.join(hier, 'ticket.cjs'), ziel: path.join(hq, 'tools', 'ticket.cjs'), modus: 0o600 },
     { quelle: path.join(hier, 'daily-check-cockpit.sh'), ziel: path.join(hq, 'tools', 'daily-check-cockpit.sh'), modus: 0o700 },
     { inhalt: JSON.stringify(werkzeug.SCHEMA, null, 2) + '\n', ziel: path.join(hq, 'inbox', 'SCHEMA.json'), modus: 0o644 },
     { quelle: path.join(hier, 'inbox-README.md'), ziel: path.join(hq, 'inbox', 'README.md'), modus: 0o644 },
