@@ -75,6 +75,20 @@ export function pruefeConfig(roh, datei = '') {
     } catch { f.push('hindsight.url fehlt'); }
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(h.bank || '')) f.push('hindsight.bank fehlt oder ist ungültig');
   }
+  // Phase 2: Schreiben (Antworten, Aufträge, Tickets) nur auf der Tailscale-Instanz. Mit Cloudflare Access ist es immer aus –
+  // hier als Konfigurationsfehler, zur Laufzeit noch einmal in server/schreiben/tor.mjs (schreibenErlaubt).
+  const sRoh = c.schreiben && typeof c.schreiben === 'object' ? c.schreiben : {};
+  const schreibAktiv = sRoh.aktiv === true;
+  if (schreibAktiv && quelle === 'cloudflare-access') f.push('schreiben ist nur über Tailscale erlaubt');
+  if (schreibAktiv && !istText(sRoh.claude)) f.push('schreiben.claude fehlt');
+  const spRoh = sRoh.sprache && typeof sRoh.sprache === 'object' ? sRoh.sprache : null;
+  if (spRoh && !['python', 'ffmpeg', 'modell'].every((k) => istText(spRoh[k]))) f.push('schreiben.sprache braucht python, ffmpeg und modell');
+  // Verweis der lesenden Instanz auf die schreibende (nur https, nur Schema, Rechner und Port)
+  let tailnet = null;
+  if (c.tailnet_url !== undefined && c.tailnet_url !== null) {
+    try { tailnet = new URL(c.tailnet_url); } catch { tailnet = null; }
+    if (!tailnet || tailnet.protocol !== 'https:' || tailnet.username || tailnet.password) { f.push('tailnet_url muss https sein'); tailnet = null; }
+  }
   if (f.length) throw new ConfigFehler(`Konfiguration ungültig${datei ? ` (${datei})` : ''}:\n  - ${f.join('\n  - ')}`);
 
   const g = c.gedaechtnis && typeof c.gedaechtnis === 'object' ? c.gedaechtnis : {};
@@ -116,6 +130,15 @@ export function pruefeConfig(roh, datei = '') {
       tailscale_proxy_uid: quelle === 'tailscale' ? proxyUid : null,
       cloudflare: quelle === 'cloudflare-access' ? Object.freeze({ team_domain: cf.team_domain, aud: Object.freeze(cf.aud), emails: Object.freeze(cf.emails) }) : null,
     },
+    schreiben: {
+      aktiv: schreibAktiv,
+      hq_ordner: istText(sRoh.hq_ordner) ? expandiere(sRoh.hq_ordner) : path.dirname(expandiere(c.inbox)),
+      claude: istText(sRoh.claude) ? expandiere(sRoh.claude) : null,
+      bote_modell: istText(sRoh.bote_modell) ? sRoh.bote_modell : null,
+      // Modell: ein Name (z. B. „small“) bleibt, wie er ist; ein Pfad wird aufgelöst.
+      sprache: spRoh ? { python: expandiere(spRoh.python), ffmpeg: expandiere(spRoh.ffmpeg), modell: /^[~/]/.test(spRoh.modell) ? expandiere(spRoh.modell) : spRoh.modell, woerter: liste(spRoh.woerter) } : null,
+    },
+    tailnet_url: tailnet ? tailnet.origin : null,
     port,
     scan_sekunden: Math.max(5, Number(c.scan_sekunden) || 30),
     zustand: istText(c.zustand) ? expandiere(c.zustand) : path.join(home, '.local', 'share', 'agentic-os', c.mandant),

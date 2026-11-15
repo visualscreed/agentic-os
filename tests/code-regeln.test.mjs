@@ -1,5 +1,5 @@
-// Regeln am Quelltext selbst: E10 (kein fester Pfad, kein Name), E8 (kein claude-Prozess, keine Claude-Nutzung),
-// nur lesen (Phase 1), wenige Abhängigkeiten.
+// Regeln am Quelltext selbst: E10 (kein fester Pfad, kein Name), E8 (Kindprozesse nur über zwei Tore, keine Claude-Bibliothek),
+// Schreiben nur über zustand.mjs, wenige Abhängigkeiten.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -50,25 +50,24 @@ test('E10 Pfade kommen aus der Konfiguration: der Server nutzt das Heimatverzeic
   }
 });
 
-test('E8 Phase 1 startet keinen claude-Prozess: einziger Kindprozess ist git (nur lesend), keine Claude-Bibliothek', () => {
-  const mitKind = dateien('server', ['.mjs']).filter((p) => /child_process/.test(lies(p))).map(rel);
-  assert.deepEqual(mitKind, ['server/quellen/hilfen.mjs']);
+test('E8 Phase 2: Kindprozesse nur über hilfen.mjs (Git, lesend) und kind.mjs (ohne Shell), keine Claude-Bibliothek', () => {
+  const mitKind = dateien('server', ['.mjs']).filter((p) => /child_process/.test(lies(p))).map(rel).sort();
+  assert.deepEqual(mitKind, ['server/kind.mjs', 'server/quellen/hilfen.mjs']);
+  const k = lies(path.join(REPO, 'server/kind.mjs'));
+  assert.match(k, /shell: false/);
+  assert.ok(!/\bexec(Sync)?\(/.test(k));
+  for (const p of [...dateien('server', ['.mjs']), ...dateien('web/src', ['.ts', '.tsx'])]) assert.ok(!/anthropic|claude-agent-sdk|@anthropic-ai/i.test(lies(p)), rel(p));
+  // Git-Befehle unverändert nur lesend (wie bisher)
   const h = lies(path.join(REPO, 'server/quellen/hilfen.mjs'));
   assert.match(h, /execFile\('git', \['--no-pager'/);
   assert.equal((h.match(/execFile\(/g) || []).length, 1);
-  for (const p of [...dateien('server', ['.mjs']), ...dateien('web/src', ['.ts', '.tsx'])]) {
-    const t = lies(p);
-    assert.ok(!/(spawn|exec|execFile|fork)(Sync)?\([^)]*claude/i.test(t), `${rel(p)} startet claude`);
-    assert.ok(!/anthropic|claude-agent-sdk|@anthropic-ai/i.test(t), `${rel(p)} nennt eine Claude-Bibliothek`);
-  }
-  // Git-Befehle im Server: ausschließlich lesende Unterbefehle
   const befehle = new Set();
   for (const p of dateien('server', ['.mjs'])) for (const m of lies(p).matchAll(/git\([^,]+,\s*\['([a-z-]+)'/g)) befehle.add(m[1]);
   assert.deepEqual([...befehle].sort(), ['for-each-ref', 'log', 'rev-list', 'rev-parse', 'show', 'symbolic-ref', 'worktree']);
   assert.match(lies(path.join(REPO, 'server/quellen/git.mjs')), /\['worktree', 'list', '--porcelain'\]/);
 });
 
-test('Nur lesen: der Server schreibt ausschließlich in seinen eigenen Zustandsordner, kein fs.watch', () => {
+test('Der Server schreibt ausschließlich über zustand.mjs in seinen eigenen Zustandsordner, kein fs.watch', () => {
   const schreibend = /\b(writeFile|writeFileSync|appendFile|appendFileSync|renameSync|rename\(|unlink|rmSync|rm\(|mkdirSync|mkdir\(|chmodSync|symlink|copyFile|truncate|createWriteStream)\b/;
   const treffer = dateien('server', ['.mjs']).filter((p) => schreibend.test(lies(p))).map(rel);
   assert.deepEqual(treffer, ['server/zustand.mjs']);

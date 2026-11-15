@@ -1,4 +1,5 @@
 // HTTP-Dienst des Cockpits. Hört nur auf 127.0.0.1. Phase 1: nur lesen (GET), dazu Anmeldung und die enge Gedächtnis-Suche.
+// Phase 2: schreibende Wege (POST) nur über server/schreiben/routen.mjs mit Schreib-Tor (Schalter, Herkunft, Inhaltstyp, Häufigkeit).
 // Regeln (PLAN 3.5/3.6): jede /api-Adresse verlangt eine Passkey-Sitzung (sonst 401), Dateien nur über Kennungen aus dem Index,
 // HTML-Entwürfe nur auf eigenem Pfad mit Sandbox-CSP, Text-Filter auf allem, was angezeigt wird.
 import http from 'node:http';
@@ -26,6 +27,8 @@ import { urheberNamen } from '../urheber.mjs';
 import { ladeStatisch } from './statisch.mjs';
 import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, cspEntwurf, MIME } from './kopfzeilen.mjs';
 import { ausschlussGrund, ENDUNGEN, MAX_BYTES } from '../gemeinsam.mjs';
+import { schreibenErlaubt } from '../schreiben/tor.mjs';
+import { erstelleSchreibRouten } from '../schreiben/routen.mjs';
 
 const REPO = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VERSION = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version;
@@ -49,6 +52,8 @@ export function erstelleApp(config, opts = {}) {
   const passkeys = erstellePasskeys({ config, zustand, uhr });
   const identitaet = erstelleIdentitaet({ config, abruf: opts.abruf, uhr, log });
   const gedaechtnis = erstelleGedaechtnis({ config, text, log, abruf: opts.abruf, uhr, projekte: () => ((index.aktuell() || {}).register || { projekte: [] }).projekte.map((p) => p.slug) });
+  // opts.schreibRouten: nur Tests – ein Weg, der nach Tor und Häufigkeit antwortet.
+  const routen = erstelleSchreibRouten({ config, weg: opts.schreibRouten || null });
   const statisch = ladeStatisch(config.web || path.join(REPO, 'web', 'dist'));
   const cookieName = `__Host-aos-${config.mandant}`;
   const basis = grundKopfzeilen(config);
@@ -159,6 +164,9 @@ export function erstelleApp(config, opts = {}) {
         eingerichtet: passkeys.anzahl() > 0, sitzung_grund: s ? null : ctx.sitzungGrund,
         darf_registrieren: Boolean(s) && s.registrieren_bis > uhr(), gesperrt_s: gesperrtSek(),
         ...(s && ctx.tsOk ? { passkeys: passkeys.anzahl(), sitzung_bis: new Date(s.erstellt + MAX_MS).toISOString() } : {}),
+        // Phase 2: Darf diese Instanz schreiben? Sonst der Verweis auf die schreibende Instanz im Tailnet (falls eingetragen).
+        schreiben: schreibenErlaubt(config), schreib_url: schreibenErlaubt(config) ? null : config.tailnet_url,
+        sprache: schreibenErlaubt(config) && config.schreiben.sprache !== null,
       });
     }
     if (req.method !== 'POST') return sendeJson(req, res, 405, { fehler: 'methode' }, { Allow: 'POST' });
@@ -316,7 +324,10 @@ export function erstelleApp(config, opts = {}) {
     const [a, b, c] = teile;
 
     if (req.method === 'POST') {
-      if (pfad !== '/api/suche/gedaechtnis') return sendeJson(req, res, 405, { fehler: 'methode' }, { Allow: 'GET' });
+      if (pfad !== '/api/suche/gedaechtnis') {
+        if (await routen.behandle(req, res, pfad, ctx, { sendeJson, rate, leseJson })) return res.statusCode;
+        return sendeJson(req, res, 405, { fehler: 'methode' }, { Allow: 'GET' });
+      }
       if (req.headers.origin !== config.auth.origin) return sendeJson(req, res, 403, { fehler: 'herkunft' });
       if (!gedaechtnis.aktiv) return sendeJson(req, res, 404, { fehler: 'gedaechtnis_aus' });
       let k;

@@ -221,6 +221,8 @@ function weitereProjekte(p, menge) {
   return { register, fragen };
 }
 
+/** Gültige Test-Konfiguration (Identitätsquelle tailscale). `extra` ersetzt Schlüssel der obersten Ebene, z. B.
+ *  `{ schreiben: { aktiv: true, claude: process.execPath } }` für die schreibende Instanz oder `{ tailnet_url }` für die lesende. */
 export function testConfig(heim, hindsightUrl, extra = {}) {
   return pruefeConfig({
     mandant: 'test', anzeige_name: 'Testzentrale', home: heim,
@@ -251,12 +253,14 @@ export async function starteApp(config, opts = {}) {
   const app = erstelleApp(config, { log, ...opts });
   const port = await app.lausche(0);
   const basis = `http://127.0.0.1:${port}`;
-  /** Anfrage; `als` = Cookie-Zeile, `ts` = Tailscale-Konto (Standard: freigegebenes Konto, null = ohne Kopfzeile). */
+  /** Anfrage; `als` = Cookie-Zeile, `ts` = Tailscale-Konto (Standard: freigegebenes Konto, null = ohne Kopfzeile),
+   *  `kopf` = weitere Kopfzeilen (Wert null = weglassen, auch die sonst gesetzte Origin). */
   async function hole(pfad, { als, ts = LOGIN, methode = 'GET', json, kopf = {} } = {}) {
     const h = { ...kopf };
     if (ts) h['tailscale-user-login'] = ts;
     if (als) h.cookie = als;
     if (json !== undefined) { h['content-type'] = 'application/json'; if (!('origin' in h)) h.origin = config.auth.origin; }
+    for (const [n, w] of Object.entries(h)) if (w === null) delete h[n]; // Kopfzeile mit Wert null = weglassen (z. B. ohne Origin)
     const r = await fetch(basis + pfad, { method: methode, headers: h, body: json !== undefined ? JSON.stringify(json) : undefined, redirect: 'manual' });
     const roh = Buffer.from(await r.arrayBuffer());
     let j = null;
