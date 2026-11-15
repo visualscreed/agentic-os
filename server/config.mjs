@@ -75,11 +75,11 @@ export function pruefeConfig(roh, datei = '') {
     } catch { f.push('hindsight.url fehlt'); }
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(h.bank || '')) f.push('hindsight.bank fehlt oder ist ungültig');
   }
-  // Phase 2: Schreiben (Antworten, Aufträge, Tickets) nur auf der Tailscale-Instanz. Mit Cloudflare Access ist es immer aus –
+  // Phase 2: Schreiben (Antworten, Aufträge, Tickets) nur mit Quelle tailscale (bzw. keine in lokalen Tests). Mit Cloudflare Access ist es immer aus –
   // hier als Konfigurationsfehler, zur Laufzeit noch einmal in server/schreiben/tor.mjs (schreibenErlaubt).
   const sRoh = c.schreiben && typeof c.schreiben === 'object' ? c.schreiben : {};
   const schreibAktiv = sRoh.aktiv === true;
-  if (schreibAktiv && quelle === 'cloudflare-access') f.push('schreiben ist nur über Tailscale erlaubt');
+  if (schreibAktiv && quelle !== 'tailscale' && quelle !== 'keine') f.push('schreiben ist nur über Tailscale erlaubt');
   if (schreibAktiv && !istText(sRoh.claude)) f.push('schreiben.claude fehlt');
   const spRoh = sRoh.sprache && typeof sRoh.sprache === 'object' ? sRoh.sprache : null;
   if (spRoh && !['python', 'ffmpeg', 'modell'].every((k) => istText(spRoh[k]))) f.push('schreiben.sprache braucht python, ffmpeg und modell');

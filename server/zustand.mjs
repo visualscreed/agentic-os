@@ -26,33 +26,56 @@ export function erstelleZustand(ordner) {
     if (!g || typeof g.schluessel !== 'string') { g = { schluessel: crypto.randomBytes(32).toString('base64url'), erstellt: new Date().toISOString() }; schreibe('instanz', g); }
     return Buffer.from(g.schluessel, 'base64url');
   }
-  /** Relativer Pfad → absoluter Pfad im Zustandsordner. Kein absoluter Pfad, keine leeren, „.“- oder „..“-Teile. */
+  // Echter Ort des Zustandsordners (er selbst darf über einen Link erreicht werden). Alles darunter wird ohne Links geprüft.
+  const echt = fs.realpathSync(ordner);
+  const imEchten = (p) => p === echt || p.startsWith(echt + path.sep);
+
+  /**
+   * Relativer Pfad → absoluter Pfad im echten Zustandsordner. Kein absoluter Pfad, keine leeren, „.“- oder „..“-Teile,
+   * und kein vorhandener Teilpfad (auch nicht das Ziel selbst) ist ein Symlink. Sonst Fehler, bevor etwas geschieht.
+   */
   function innen(relpfad) {
     const teile = typeof relpfad === 'string' ? relpfad.split('/') : [];
     if (!teile.length || teile.some((t) => t === '' || t === '.' || t === '..' || t.includes('\\') || t.includes('\0'))) throw new Error('pfad ungültig');
-    return path.join(ordner, ...teile);
+    let p = echt;
+    for (const t of teile) {
+      p = path.join(p, t);
+      let st;
+      try { st = fs.lstatSync(p); } catch (err) { if (err.code === 'ENOENT') break; throw err; }
+      if (st.isSymbolicLink()) throw new Error('pfad ungültig (Verweis)');
+    }
+    return path.join(echt, ...teile);
+  }
+  /** Der aufgelöste Ordner muss im echten Zustandsordner liegen (zweite Prüfung nach dem Anlegen). */
+  function pruefeEcht(o) {
+    if (!imEchten(fs.realpathSync(o))) throw new Error('pfad ungültig (außerhalb)');
   }
   /** Unterordner (700), wird bei Bedarf angelegt. */
   function ordnerFuer(name) {
     const o = innen(name);
     fs.mkdirSync(o, { recursive: true, mode: 0o700 });
+    pruefeEcht(o);
     fs.chmodSync(o, 0o700);
     return o;
   }
-  /** Rohe Datei (600), atomar über eine Zwischendatei im selben Ordner. Liefert den absoluten Pfad. */
+  /** Rohe Datei (600), atomar über eine neu angelegte Zwischendatei im selben Ordner. Liefert den absoluten Pfad. */
   function schreibeRoh(relpfad, inhalt) {
     const ziel = innen(relpfad);
     const o = path.dirname(ziel);
-    const unter = path.relative(ordner, o);
+    const unter = path.relative(echt, o);
     if (unter) ordnerFuer(unter.split(path.sep).join('/'));
+    pruefeEcht(o);
     const tmp = path.join(o, `.${path.basename(ziel)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
-    fs.writeFileSync(tmp, inhalt, { mode: 0o600 });
+    // „wx“: nur neu anlegen – folgt keinem vorhandenen Link und überschreibt nichts.
+    fs.writeFileSync(tmp, inhalt, { mode: 0o600, flag: 'wx' });
     fs.renameSync(tmp, ziel);
     return ziel;
   }
   /** Löscht eine Datei oder einen Unterordner im Zustandsordner; fehlt sie schon, ist das kein Fehler. */
   function loesche(relpfad) {
-    fs.rmSync(innen(relpfad), { recursive: true, force: true });
+    const ziel = innen(relpfad);
+    pruefeEcht(path.dirname(ziel));
+    fs.rmSync(ziel, { recursive: true, force: true });
   }
   return { ordner, lies, schreibe, instanzSchluessel, ordnerFuer, schreibeRoh, loesche };
 }

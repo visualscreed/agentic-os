@@ -177,3 +177,47 @@ test('Zustand: ordnerFuer (700), schreibeRoh (600, atomar), loesche – nur inne
   }
   for (const schlecht of ['..', '../x', '/tmp', '']) assert.throws(() => z.ordnerFuer(schlecht), /pfad/, schlecht);
 });
+
+test('Zustand: Symlinks im Zustandsordner führen nie nach außen (schreibeRoh, ordnerFuer, loesche)', () => {
+  const z = erstelleZustand(path.join(heim, '.local/share/agentic-os/link'));
+  const aussen = path.join(heim, 'aussen');
+  fs.mkdirSync(aussen, { recursive: true, mode: 0o755 });
+  fs.chmodSync(aussen, 0o755);
+  fs.writeFileSync(path.join(aussen, 'x.bin'), 'bleibt');
+  fs.symlinkSync(aussen, path.join(z.ordner, 'kind'));
+  fs.symlinkSync(path.join(aussen, 'x.bin'), path.join(z.ordner, 'datei.bin'));
+  const unveraendert = () => {
+    assert.equal(fs.readFileSync(path.join(aussen, 'x.bin'), 'utf8'), 'bleibt');
+    assert.deepEqual(fs.readdirSync(aussen).sort(), ['x.bin']);
+    assert.equal(fs.statSync(aussen).mode & 0o777, 0o755);
+  };
+  // schreibeRoh: weder über einen Ordner-Link noch auf einen Datei-Link
+  assert.throws(() => z.schreibeRoh('kind/x.bin', Buffer.from('neu')), /pfad/);
+  assert.throws(() => z.schreibeRoh('kind/neu.bin', Buffer.from('neu')), /pfad/);
+  assert.throws(() => z.schreibeRoh('datei.bin', Buffer.from('neu')), /pfad/);
+  unveraendert();
+  // ordnerFuer: keine Rechte am Ziel ändern, nichts darunter anlegen
+  assert.throws(() => z.ordnerFuer('kind'), /pfad/);
+  assert.throws(() => z.ordnerFuer('kind/unter'), /pfad/);
+  unveraendert();
+  // loesche: nichts im Ziel löschen
+  assert.throws(() => z.loesche('kind/x.bin'), /pfad/);
+  assert.throws(() => z.loesche('kind'), /pfad/);
+  assert.throws(() => z.loesche('datei.bin'), /pfad/);
+  unveraendert();
+  // Der Zustandsordner selbst darf über einen Link erreicht werden; geschrieben wird nur in seinem echten Ordner.
+  const echt = path.join(heim, 'echter-zustand');
+  fs.mkdirSync(echt);
+  fs.symlinkSync(echt, path.join(heim, 'zustand-link'));
+  const zl = erstelleZustand(path.join(heim, 'zustand-link'));
+  zl.schreibeRoh('a/b.bin', Buffer.from('ok'));
+  assert.equal(fs.readFileSync(path.join(echt, 'a', 'b.bin'), 'utf8'), 'ok');
+});
+
+test('schreibenErlaubt ist eine Erlaubt-Liste: nur tailscale oder keine', () => {
+  for (const quelle of ['irgendwas', 'cloudflare', undefined, '']) assert.equal(schreibenErlaubt({ schreiben: { aktiv: true }, auth: { quelle } }), false, String(quelle));
+  for (const quelle of ['tailscale', 'keine']) assert.equal(schreibenErlaubt({ schreiben: { aktiv: true }, auth: { quelle } }), true, quelle);
+  assert.throws(() => pruefeConfig({ ...ts, auth: { ...ts.auth, quelle: 'irgendwas' }, schreiben: { aktiv: true, claude: '/x/claude' } }), /nur über Tailscale/);
+  const lokal = pruefeConfig({ ...grund(heim), auth: { quelle: 'keine', rp_id: 'localhost', origin: 'http://localhost:7999' }, schreiben: { aktiv: true, claude: '/x/claude' } });
+  assert.equal(schreibenErlaubt(lokal), true);
+});

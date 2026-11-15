@@ -3,9 +3,12 @@
 // Hier: Schalter „schreiben“ der Instanz, Herkunft (Origin Pflicht, Sec-Fetch-Site falls gesendet) und Inhaltstyp.
 // Die Häufigkeit prüft server/schreiben/routen.mjs, weil sie die Sitzung braucht.
 
-/** Darf diese Instanz schreiben? Nur mit eingeschaltetem Schalter und nie mit Cloudflare Access (zweite Sperre zur Laufzeit). */
+/** Identitätsquellen, mit denen geschrieben werden darf (Erlaubt-Liste): Tailscale, „keine“ nur für lokale Tests. */
+const SCHREIB_QUELLEN = ['tailscale', 'keine'];
+
+/** Darf diese Instanz schreiben? Nur mit eingeschaltetem Schalter und erlaubter Quelle – nie mit Cloudflare Access (zweite Sperre zur Laufzeit). */
 export function schreibenErlaubt(config) {
-  return config?.schreiben?.aktiv === true && config.auth?.quelle !== 'cloudflare-access';
+  return config?.schreiben?.aktiv === true && SCHREIB_QUELLEN.includes(config.auth?.quelle);
 }
 
 const TYP = {
