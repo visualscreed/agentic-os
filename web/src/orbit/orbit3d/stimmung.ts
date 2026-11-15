@@ -160,7 +160,9 @@ export function kugelTon(farbe: readonly [string, string, string], stimmung: 'du
 export const zeichenGedaempft = (gedaempft: boolean, dim: number): boolean => gedaempft && dim < (1 + PROJEKT.gedaempftKoerper) / 2;
 /** Farbe des Zeichens auf der Kugel je Stimmung (farbe = [dunkel, hell, Körper] des Projekts; gedaempft = pausiert/abgeschlossen mit Offenem).
  *  Dunkel: immer Weiß. Abweichung von SPEC 3.1 (Akzentton farbe[0]), weil H3 (≥ 3 : 1 im Bild) vorgeht: Im Fokus liegt je nach Platz ein
- *  Glanzlicht des Nachtglases unter dem Zeichen (Kugel L ≈ 0,2); der Akzentton fiel dort auf 2,45 : 1, Weiß hält über 4 : 1 (Bericht Aufgabe 6).
+ *  Glanzlicht des Nachtglases unter dem Zeichen (Kugel L ≈ 0,2); der Akzentton fiel dort auf 2,45 : 1. Weiß gemessen (Belege D1j, Smaragd im
+ *  Fokus an Platz 4, gedämpft und ungedämpft gleich): Strichkern 3,6 : 1, Median aller Glyphen-Pixel 3,3 : 1 (1440) bzw. 2,8 : 1 (390); in der
+ *  Übersicht liegt Smaragd darunter (docs/belege/hq-mitte/README.md, H3).
  *  Hell: Weiß oder Tinte, je nachdem, was gegen den Kugelton mehr Kontrast hat (Gravur im Farbglas).
  *  kontur = die andere der beiden neutralen Farben (die mit mehr Kontrast zur Füllung). In Dunkel also Tinte um Weiß: Sie trennt das Zeichen
  *  gerade dort vom Glanzlicht, wo Weiß auf Weiß träfe; die Identität trägt weiter die Kugel und die Marke im DOM. */

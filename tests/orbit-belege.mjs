@@ -19,6 +19,11 @@
 //                 dazu Messwerte bei jeder Breite: Kontrast je Ansicht, Zahl am Kern, Himmelsfarbe unten, Zahl der Flächen mit
 //                 backdrop-filter, Farben der 2D-Scheiben, Fallback. Braucht --web3d. --ohne-bf <dist>: Kopie des Builds, in der die
 //                 @supports-Regel „ohne backdrop-filter“ immer greift (Gegenprobe für Browser ohne backdrop-filter).
+//   --d1j         Belege zur Abnahme D1j in diesen Ordner (z. B. docs/belege/hq-mitte), braucht --web3d: je Breite 390, 1024, 1440 und Stimmung
+//                 Übersicht, Fokus, HQ, Leiste, Pausiert, 2D, 2D-Blatt (Handy dazu fokus-ablage) mit Kontrast, Unschärfe und Zeichen-Kontrast (H3),
+//                 danach H3 an Platz 4 (gedämpft + Fokus, Smaragd, Dunkel; --ohne-h3 lässt das aus). --register <datei>: Namen der fünf Projekte
+//                 (liest nur name, status, farbe, zeichen der ersten 5 Einträge). --projekte 20: nur Übersicht mit 20 Projekten und die
+//                 Überdeckungen der Etiketten am Desktop. --stufe (Standard mittel), --breiten und --stimmung wie bei --d1i.
 //   --web         anderer Build (z. B. der Stand vor dem Orbit, zum Vergleich)
 // Der Browser läuft ohne Grafikkarte (Software-WebGL). Die Automatik erkennt das und bleibt bei 2D; für die 3D-Bilder schaltet das Skript
 // „3D trotzdem einschalten“ in der Oberfläche. Bildraten aus diesem Lauf sagen nichts über echte Geräte.
@@ -573,7 +578,7 @@ async function h3Platz4(namen) {
           await klick(b, '.o3tag--projekt[data-id="epsilon"]'); await b.bis(`!!document.querySelector('.o3tag--projekt.is-on')`, 10000, 'Fokus epsilon'); await schlaf(700); await fest(b, 4500);
           for (let i = 0; i < 3 && Math.abs((await b.js('window.__orbit.focusAmt()')) - 1) > 0.01; i++) await fest(b, 2000);
           const z = await zeichenKontrast(b, lage, 'dunkel');
-          werte[`${fall}_${w}`] = { platz: lage.epsilon.platz, gedaempft: lage.epsilon.gedaempft, ...z.je.epsilon };
+          werte[`${fall}_${w}`] = { platz: lage.epsilon.platz, ...z.je.epsilon, status: lage.epsilon.status, projekt_gedaempft: lage.epsilon.gedaempft }; // im Fokus hebt die Szene die Dämpfung auf (gedaempft am Zeichen = false)
           if (fall === 'gedaempft') await b.bild(path.join(path.resolve(D1J), `${w}_h3-platz4-gedaempft-fokus.png`));
         } catch (err) { werte[`${fall}_${w}`] = { fehler: String(err.message || err) }; }
         await b.ende();
