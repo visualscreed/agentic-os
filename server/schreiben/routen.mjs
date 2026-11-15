@@ -1,25 +1,115 @@
 // Verteiler der schreibenden Wege (POST unter /api). Jeder Weg läuft erst durch das Schreib-Tor (tor.mjs) und die
-// Häufigkeit (20 je Minute und Sitzung). Die Wege selbst kommen in späteren Schritten dazu; bis dahin antwortet ein
-// bekannter Weg nach dem Tor mit 404. Unbekannte Pfade gibt behandle() mit false zurück (der Server antwortet 405).
+// Häufigkeit (20 je Minute und Sitzung). Danach: Antwort (POST /api/inbox/:id/antwort) und Auftrag (POST /api/auftrag)
+// über den Inbox-Schreiber (inbox.mjs). Noch nicht belegte bekannte Wege antworten nach dem Tor mit 404; unbekannte Pfade
+// gibt behandle() mit false zurück (der Server antwortet 405).
+// Nach jedem Erfolg: Index neu einlesen (damit /api/kern die Änderung sofort zeigt), Ziel nach der gemeinsamen Regel
+// zielSlug bestimmen, Zustellung „gespeichert“ und den Boten wecken – ohne Ziel sofort „nicht_erreicht“, kein Bote.
 import { pruefeSchreibAnfrage } from './tor.mjs';
+import { liesRoh } from './inbox.mjs';
+import { zielSlug, leseRegister } from '../gemeinsam.mjs';
 
 const KENNUNG = '[A-Za-z0-9_-]{1,120}';
+const ANTWORT = new RegExp(`^/api/inbox/(${KENNUNG})/antwort$`);
+const AUFTRAG = /^\/api\/auftrag$/;
 /** Bekannte schreibende Wege mit ihrer Inhaltsart (Sprache: Ton, sonst JSON). */
 const WEGE = [
-  { muster: new RegExp(`^/api/inbox/${KENNUNG}/antwort$`), art: 'json' },
-  { muster: /^\/api\/auftrag$/, art: 'json' },
+  { muster: ANTWORT, art: 'json' },
+  { muster: AUFTRAG, art: 'json' },
   { muster: new RegExp(`^/api/zustellung/${KENNUNG}/erneut$`), art: 'json' },
   { muster: new RegExp(`^/api/ticket/${KENNUNG}/[a-z-]{1,20}$`), art: 'json' },
   { muster: /^\/api\/sprache$/, art: 'ton' },
 ];
 export const SCHREIBEN_PRO_MINUTE = 20;
+/** Kurzfeld (Antworttext, Auftrag): höchstens so viele Zeichen (SPEC). */
+export const MAX_ZEICHEN = 600;
+const MAX_KOERPER = 8 * 1024;
 
 /**
- * abh: { config, weg?: (req, res, pfad, ctx, hilfen) => Promise<boolean> } – `weg` behandelt eine Anfrage nach Tor und
- * Häufigkeit (in Tests ein Stub). hilfen: { sendeJson, rate, leseJson } aus server/http/server.mjs.
+ * abh: { config, weg?, index, schreiber, zustellung, bote, anreichern, log }.
+ *   weg        (nur Tests) behandelt jede Anfrage nach Tor und Häufigkeit anstelle der echten Wege.
+ *   anreichern (stand) → Inbox-Einträge mit zustellung, ergebnis, echt (server/schreiben/kern.mjs).
+ *   bote       { wecke(id, slug, anlass) } – hier noch ein Platzhalter (Aufgabe 6).
+ * hilfen: { sendeJson, rate, leseJson } aus server/http/server.mjs.
  */
 export function erstelleSchreibRouten(abh) {
-  const { config, weg = null } = abh;
+  const { config, weg = null, index, schreiber, zustellung, bote, anreichern, log } = abh;
+
+  /** Öffentlicher, angereicherter Eintrag aus dem aktuellen Stand des Index (oder null). */
+  const eintragAus = (id) => {
+    const s = index.aktuell();
+    return (s ? anreichern(s) : []).find((e) => e.id === id) || null;
+  };
+  const register = () => { try { return leseRegister(config.register); } catch { return null; } };
+  const ziel = (e, reg) => (e && reg ? zielSlug(e, reg, config.schreiben.hq_ordner, config.home) : null);
+
+  async function schonBeantwortet(req, res, id, hilfen) {
+    await index.scanne();
+    return hilfen.sendeJson(req, res, 409, { fehler: 'schon_beantwortet', eintrag: eintragAus(id) });
+  }
+
+  async function fehler(req, res, code, id, hilfen) {
+    if (code === 'konflikt') return schonBeantwortet(req, res, id, hilfen);
+    if (code === 'geheimnis' || code === 'gesperrt') return hilfen.sendeJson(req, res, 422, { fehler: code });
+    if (code === 'nicht_gefunden') return hilfen.sendeJson(req, res, 404, { fehler: 'nicht_gefunden' });
+    if (code === 'eingabe') return hilfen.sendeJson(req, res, 400, { fehler: 'eingabe' });
+    log?.warn('schreiben_fehler', { code });
+    return hilfen.sendeJson(req, res, 502, { fehler: 'werkzeug' });
+  }
+
+  /** Nach dem Schreiben: Index neu einlesen, Zustellung setzen, Boten wecken (läuft im Hintergrund), Eintrag liefern. */
+  async function erfolg(req, res, id, slug, anlass, hilfen) {
+    await index.scanne();
+    if (slug) {
+      const s = index.aktuell();
+      const p = slug === 'hq' ? null : (s?.register?.projekte || []).find((x) => x.slug === slug);
+      zustellung.setze(id, { status: 'gespeichert', sitzung: slug === 'hq' ? 'HQ' : (p ? p.name : slug), slug, anlass });
+      Promise.resolve().then(() => bote.wecke(id, slug, anlass)).catch((err) => log?.warn('bote_fehler', { grund: err?.code || err?.name }));
+    } else {
+      zustellung.setze(id, { status: 'nicht_erreicht', sitzung: null, slug: null, anlass });
+    }
+    return hilfen.sendeJson(req, res, 200, { eintrag: eintragAus(id) });
+  }
+
+  async function leseKoerper(req, res, hilfen) {
+    try { return await hilfen.leseJson(req, MAX_KOERPER); } catch (err) { hilfen.sendeJson(req, res, err.status || 400, { fehler: 'eingabe' }); return null; }
+  }
+
+  /** POST /api/inbox/:id/antwort { option: string|null, text: string, version: number } */
+  async function antwortWeg(req, res, m, hilfen) {
+    const id = m[1];
+    const k = await leseKoerper(req, res, hilfen);
+    if (!k) return;
+    const roh = liesRoh(config.inbox, id);
+    if (!roh) return hilfen.sendeJson(req, res, 404, { fehler: 'nicht_gefunden' });
+    const option = k.option == null ? null : k.option;
+    const text = k.text == null ? '' : k.text;
+    const eingabe = (option !== null && typeof option !== 'string') || typeof text !== 'string' || !Number.isInteger(k.version) || k.version < 1
+      || roh.art === 'auftrag' || Boolean(roh.ticket) || text.length > MAX_ZEICHEN || (!option && !text.trim())
+      || (option !== null && !(Array.isArray(roh.optionen) ? roh.optionen : []).some((o) => o && o.id === option));
+    if (eingabe) return hilfen.sendeJson(req, res, 400, { fehler: 'eingabe' });
+    if (roh.status !== 'offen') return schonBeantwortet(req, res, id, hilfen);
+    const r = await schreiber.antwort(id, { option, text: text.trim() ? text : '', version: k.version });
+    if (!r.ok) return fehler(req, res, r.code, id, hilfen);
+    return erfolg(req, res, id, ziel(liesRoh(config.inbox, id), register()), 'antwort', hilfen);
+  }
+
+  /** POST /api/auftrag { ziel: 'hq'|slug, text } – Projekt = Ziel, quelle cockpit. */
+  async function auftragWeg(req, res, m, hilfen) {
+    const k = await leseKoerper(req, res, hilfen);
+    if (!k) return;
+    const reg = register();
+    // Dieselbe Regel wie für die Zustellung: ein Auftrag ohne Ort geht an das Projekt – nur hq oder ein Register-Slug,
+    // nie ein Slug der festen Sperrliste und nie ein Projekt, dessen Repo in einem gesperrten Ordner liegt.
+    if (typeof k.ziel !== 'string' || ziel({ projekt: k.ziel, von: { cwd: null } }, reg) !== k.ziel) return hilfen.sendeJson(req, res, 400, { fehler: 'ziel' });
+    const text = typeof k.text === 'string' ? k.text.trim() : '';
+    if (!text || text.length > MAX_ZEICHEN) return hilfen.sendeJson(req, res, 400, { fehler: 'eingabe' });
+    const r = await schreiber.auftrag(k.ziel, text);
+    if (!r.ok) return fehler(req, res, r.code, null, hilfen);
+    return erfolg(req, res, r.id, k.ziel, 'auftrag', hilfen);
+  }
+
+  const echteWege = schreiber ? [{ muster: ANTWORT, fn: antwortWeg }, { muster: AUFTRAG, fn: auftragWeg }] : [];
+
   return {
     /** true = beantwortet; false = kein schreibender Weg (der Aufrufer antwortet dann selbst). */
     async behandle(req, res, pfad, ctx, hilfen) {
@@ -28,7 +118,13 @@ export function erstelleSchreibRouten(abh) {
       const sperre = pruefeSchreibAnfrage(req, config, { art: w.art });
       if (sperre) { hilfen.sendeJson(req, res, sperre.status, { fehler: sperre.fehler }); return true; }
       if (!hilfen.rate(ctx.sitzung.id, 'schreiben', SCHREIBEN_PRO_MINUTE)) { hilfen.sendeJson(req, res, 429, { fehler: 'zu_oft' }, { 'Retry-After': '30' }); return true; }
-      if (weg && await weg(req, res, pfad, ctx, hilfen)) return true;
+      if (weg) { if (await weg(req, res, pfad, ctx, hilfen)) return true; }
+      else {
+        for (const e of echteWege) {
+          const m = e.muster.exec(pfad);
+          if (m) { await e.fn(req, res, m, hilfen); return true; }
+        }
+      }
       hilfen.sendeJson(req, res, 404, { fehler: 'nicht_gefunden' });
       return true;
     },

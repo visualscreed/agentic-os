@@ -17,6 +17,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const crypto = require('node:crypto');
 const ticketRegeln = require('./ticket.cjs');
 
 // ───────────────────────────── Gemeinsame Regeln ─────────────────────────────
@@ -467,6 +468,74 @@ function projektVonOrt(cwd, register, hqOrdner, heimOrdner) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Feste Untergrenze der Sperre (wie die Mindest-Sperrliste M2): gilt immer, zusätzlich zu `sperr_ordner` des Registers.
+ * Slug, Sitzungsnamen und tmux-Name der Finanz-Sitzung – nie Ziel des Boten, nie angezeigt, nie freigegeben.
+ */
+const SPERRE_FEST = Object.freeze({
+  slugs: Object.freeze(['finanzen']),
+  namen: Object.freeze([/^trading-/i, /finanzen/i]),
+  tmux: Object.freeze(['rc-finanzen']),
+});
+
+/** Ist dieser Slug gesperrt? Feste Sperrliste oder Repo des Projekts (auch über Links) in einem gesperrten Ordner. */
+function slugGesperrt(slug, register, h) {
+  if (SPERRE_FEST.slugs.includes(slug)) return true;
+  const p = register.projekte.find((x) => x && x.slug === slug);
+  if (!p || typeof p.repo !== 'string' || !p.repo) return false;
+  const roh = path.resolve(expandiere(p.repo, h));
+  return imSperrOrt([roh, echt(roh)], sperrOrte(register, h));
+}
+
+/**
+ * Gemeinsame Ziel-Regel (F6) für Antwort, Auftrag, Bote und Hook: Wessen Reiter wird geweckt? 'hq', ein Slug oder null.
+ * Der Ort (`von.cwd`) geht vor dem Projekt: geweckt wird der Reiter des Ortes, nicht eine einzelne Unter-Sitzung.
+ *   - liegt der Ort in einem gesperrten Ordner (auch wenn er nicht existiert) → null, ohne Ersatz;
+ *   - sonst `projektVonOrt` des Ortes, falls 'hq' oder ein Register-Slug;
+ *   - sonst das Projekt des Eintrags, falls 'hq' oder im Register;
+ *   - null, wenn das Ergebnis in SPERRE_FEST.slugs steht oder sein Repo in einem gesperrten Ordner liegt.
+ * `heimOrdner` (optional, absolut) wie bei `projektVonOrt`: der Server übergibt seinen Heimatordner, sonst gilt HOME.
+ */
+function zielSlug(eintrag, register, hqOrdner, heimOrdner) {
+  try {
+    if (!eintrag || typeof eintrag !== 'object' || !register || !Array.isArray(register.projekte)) return null;
+    if (heimOrdner !== undefined && (typeof heimOrdner !== 'string' || !path.isAbsolute(heimOrdner))) return null;
+    const h = heimOrdner === undefined ? heim() : heimOrdner;
+    const von = eintrag.von && typeof eintrag.von === 'object' ? eintrag.von : {};
+    const bekannt = (s) => s === 'hq' || register.projekte.some((x) => x && x.slug === s);
+    let ziel = null;
+    if (typeof von.cwd === 'string' && von.cwd) {
+      const roh = path.resolve(expandiere(von.cwd, h));
+      if (imSperrOrt([roh, echt(roh)], sperrOrte(register, h))) return null;
+      const ort = projektVonOrt(von.cwd, register, hqOrdner, h);
+      if (ort && bekannt(ort)) ziel = ort;
+    }
+    if (!ziel && typeof eintrag.projekt === 'string' && bekannt(eintrag.projekt)) ziel = eintrag.projekt;
+    if (!ziel) return null;
+    return ziel !== 'hq' && slugGesperrt(ziel, register, h) ? null : ziel;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Prüfwert für „echt aus dem Cockpit“ (F8): sha256 (64 Hex-Kleinbuchstaben) über ein kanonisches JSON-Array.
+ *   'auftrag': [id, projekt, frage, erstellt]          'antwort': [id, antwort.option, antwort.text, antwort.zeit]
+ * Server (nach dem Schreiben), Kern und Hook bilden ihn mit dieser einen Funktion. Fehlt ein Feld oder der Modus: null.
+ */
+function echtHash(eintrag, modus) {
+  if (!eintrag || typeof eintrag !== 'object') return null;
+  let felder;
+  if (modus === 'auftrag') felder = [eintrag.id, eintrag.projekt, eintrag.frage, eintrag.erstellt];
+  else if (modus === 'antwort') {
+    const a = eintrag.antwort;
+    if (!a || typeof a !== 'object') return null;
+    felder = [eintrag.id, a.option === undefined ? null : a.option, a.text, a.zeit];
+  } else return null;
+  if (felder.some((f) => f === undefined)) return null;
+  return crypto.createHash('sha256').update(JSON.stringify(felder)).digest('hex');
 }
 
 /** Ordner, aus denen Anhänge kommen dürfen: Artefakt-Ordner der Projekte, Research-Ordner, weitere Ordner. */
@@ -1057,6 +1126,7 @@ module.exports = {
   SCHEMA, SCHEMA_NAME, ARTEN, STATUS, MASKE, ENDUNGEN, SPERR_ORDNERNAMEN, SPERR_DATEIMUSTER, MAX_BYTES, GEHEIMNIS_MUSTER,
   ausschlussGrund, maskiere, hatGeheimnis, findeSperrwort, pruefeSchema, pruefeEintrag, normalisiere, hauptprogramm, anlegen, aendere, Abbruch,
   orte, projektVonOrt, ticketVerbrauchen, leseRegister, alleDateien, sperrOrte, imSperrOrt,
+  ID_MUSTER, SPERRE_FEST, zielSlug, echtHash,
 };
 
 if (require.main === module) {

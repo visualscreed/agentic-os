@@ -29,6 +29,10 @@ import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, cspEntwurf, MIME } from '
 import { ausschlussGrund, ENDUNGEN, MAX_BYTES } from '../gemeinsam.mjs';
 import { schreibenErlaubt } from '../schreiben/tor.mjs';
 import { erstelleSchreibRouten } from '../schreiben/routen.mjs';
+import { erstelleInboxSchreiber, echtListe, AUFTRAEGE_ECHT, ANTWORTEN_ECHT } from '../schreiben/inbox.mjs';
+import { erstelleZustellung } from '../schreiben/zustellung.mjs';
+import { reichereAn } from '../schreiben/kern.mjs';
+import { erstelleKind } from '../kind.mjs';
 
 const REPO = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VERSION = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version;
@@ -52,8 +56,19 @@ export function erstelleApp(config, opts = {}) {
   const passkeys = erstellePasskeys({ config, zustand, uhr });
   const identitaet = erstelleIdentitaet({ config, abruf: opts.abruf, uhr, log });
   const gedaechtnis = erstelleGedaechtnis({ config, text, log, abruf: opts.abruf, uhr, projekte: () => ((index.aktuell() || {}).register || { projekte: [] }).projekte.map((p) => p.slug) });
-  // opts.schreibRouten: nur Tests – ein Weg, der nach Tor und Häufigkeit antwortet.
-  const routen = erstelleSchreibRouten({ config, weg: opts.schreibRouten || null });
+  // Phase 2: Schreiben über das Werkzeug cockpit-inbox (Kindprozess), Zustellung an den Reiter des Ziels.
+  const kind = erstelleKind({ log });
+  const schreiber = erstelleInboxSchreiber({ config, kind, zustand });
+  const zustellung = erstelleZustellung({ zustand, uhr });
+  zustellung.beimStart(); // nach einem Neustart bestätigt kein Bote mehr: „gespeichert“ wird „nicht_erreicht“
+  const bote = opts.bote || { wecke: async () => {} }; // Platzhalter, der echte Bote kommt in Aufgabe 6
+  /** Inbox des Stands mit zustellung, ergebnis, echt und antwort_echt (server/schreiben/kern.mjs). */
+  const anreichern = (s) => reichereAn(s.inbox, {
+    zustellung: zustellung.alle(), auftraegeEcht: echtListe(zustand, AUFTRAEGE_ECHT), antwortenEcht: echtListe(zustand, ANTWORTEN_ECHT),
+    pruefwerte: s.inboxPruefwerte, jetzt: uhr(),
+  });
+  // opts.schreibRouten: nur Tests – ein Weg, der nach Tor und Häufigkeit antwortet (anstelle der echten Wege).
+  const routen = erstelleSchreibRouten({ config, weg: opts.schreibRouten || null, index, schreiber, zustellung, bote, anreichern, log });
   const statisch = ladeStatisch(config.web || path.join(REPO, 'web', 'dist'));
   const cookieName = `__Host-aos-${config.mandant}`;
   const basis = grundKopfzeilen(config);
@@ -363,7 +378,7 @@ export function erstelleApp(config, opts = {}) {
       for (const o of orbit.objekte) ids.add(o.agent);
       return sendeJson(req, res, 200, {
         system: { anzeige_name: config.anzeige_name, version: VERSION, index_zeit: new Date(s.zeit).toISOString(), generation: s.generation, scan_sekunden: config.scan_sekunden, letzter_besuch: seit, quellen: s.quellen, gedaechtnis: gedaechtnis.aktiv, agenten_live: false },
-        register: s.register, inbox: s.inbox, fehler: s.fehler, stand: s.stand, commits: s.commits, skills: s.skills, erkannt: s.erkannt,
+        register: s.register, inbox: anreichern(s), fehler: s.fehler, stand: s.stand, commits: s.commits, skills: s.skills, erkannt: s.erkannt,
         agenten: s.agenten, orbit, neu, artefakte_anzahl: s.artefakte.length, artefakte_letzte: letzte, urheber: urheberNamen(ids, config),
       });
     }

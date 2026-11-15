@@ -147,6 +147,27 @@ test('F14: Finanz-Ort und unbekannter Ort → ask ohne die Inbox zu lesen', () =
   assert.equal(wache('git push origin feat/x', path.join(heim, 'finanzen/trading')).permissionDecision, 'ask');
 });
 
+test('SPERRE_FEST: ein Projekt-Slug aus der festen Sperrliste gilt als kein_projekt, auch wenn sein Repo nicht gesperrt ist (ohne die Inbox zu lesen)', () => {
+  const zurueck = sichere();
+  try {
+    const kasse = path.join(heim, 'projects/kasse');
+    fs.mkdirSync(path.join(kasse, '.git'), { recursive: true });
+    const reg = JSON.parse(fs.readFileSync(registerPfad, 'utf8'));
+    reg.projekte.push({ slug: 'finanzen', name: 'Kasse', status: 'aktiv', repo: '~/projects/kasse' });
+    fs.writeFileSync(registerPfad, JSON.stringify(reg));
+    const I = require(path.join(hq, 'tools/cockpit-inbox.cjs'));
+    assert.equal(I.projektVonOrt(kasse, reg, hq, heim), 'finanzen', 'Ort allein sperrt hier nicht');
+    assert.ok(!reg.sperr_ordner.some((s) => kasse.startsWith(path.join(heim, s.slice(2)))));
+    const id = freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/x', projekt: 'finanzen', ...jetztFrei() });
+    let gelesen = 0; const hilfen = { liesEintraege: () => { gelesen++; return []; } };
+    const o = W().orteAus(path.dirname(WACHE()), heim);
+    assert.deepEqual(pick(W().entscheide(ein('git push origin feat/x', kasse), o, Date.now(), hilfen), 'entscheidung', 'grund'), { entscheidung: 'ask', grund: 'kein_projekt' });
+    assert.equal(gelesen, 0);
+    assert.equal(wache('git push origin feat/x', kasse).permissionDecision, 'ask');
+    assert.equal(liesEintrag(heim, id).ticket.verbraucht, undefined);
+  } finally { zurueck(); }
+});
+
 test('Skript-Ticket: ./deploy.sh und ~/bin/deploy.sh mit passendem Hash → allow; Datei danach geändert → ask (anderes_skript), nichts verbraucht', () => {
   const o = W().orteAus(path.dirname(WACHE()), heim);
   // Wache und cockpit-inbox lösen den Pfad mit derselben Funktion auf

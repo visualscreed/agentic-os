@@ -1,18 +1,25 @@
-// Phase 2, Schreiben: Schalter „schreiben“, Schreib-Tor (Passkey-Sitzung, Herkunft, Inhaltstyp, Häufigkeit) und das Tor für Kindprozesse.
+// Phase 2, Schreiben: Schalter „schreiben“, Schreib-Tor (Passkey-Sitzung, Herkunft, Inhaltstyp, Häufigkeit), das Tor für Kindprozesse
+// und (Aufgabe 5) Antworten und Aufträge über cockpit-inbox mit Ziel-Regel, Zustellung und Kern-Anreicherung.
 // Instanz a schreibt (Stub-Wege nach dem Tor), Instanz b ist die lesende Instanz mit Verweis auf die Tailnet-Adresse,
-// Instanz c schreibt ohne Stub (leerer Verteiler: nach dem Tor 404).
-import { test, before, after } from 'node:test';
+// Instanz c schreibt ohne Stub (echte Wege für Antwort und Auftrag; noch nicht belegte Wege nach dem Tor 404).
+import { test, describe, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { pruefeConfig } from '../server/config.mjs';
 import { schreibenErlaubt } from '../server/schreiben/tor.mjs';
 import { erstelleKind } from '../server/kind.mjs';
 import { erstelleZustand } from '../server/zustand.mjs';
-import { neuesHeim, neuesHq, aufraeumen } from './hilfen.mjs';
+import { createRequire } from 'node:module';
+import { erstelleZustellung } from '../server/schreiben/zustellung.mjs';
+import { erstelleInboxSchreiber } from '../server/schreiben/inbox.mjs';
+import { reichereAn } from '../server/schreiben/kern.mjs';
+import { neuesHeim, neuesHq, aufraeumen, git, commit, inboxKommando, liesEintrag, schreibe, GEHEIM } from './hilfen.mjs';
 import { testConfig, starteApp, ORIGIN, LOGIN } from './fixture.mjs';
 
-let heim, a, b, c, cookie, cookieB, cookieC;
+const I = createRequire(import.meta.url)('../werkzeuge/cockpit-inbox.cjs');
+let heim, hq, reg, a, b, c, cookie, cookieB, cookieC, geraetC;
 const stat = (r) => [r.status, r.json?.fehler];
 const zeilen = [];
 // Sammel-Protokoll: JSON.stringify(log) zeigt alle Einträge (für die Prüfung „nie Argumente im Protokoll“).
@@ -24,7 +31,17 @@ let cf, ts;
 
 before(async () => {
   heim = neuesHeim('schreiben');
-  neuesHq(heim);
+  const orte = neuesHq(heim);
+  hq = orte.hq;
+  reg = JSON.parse(fs.readFileSync(orte.register, 'utf8'));
+  // Echte Repos für die Ziel-Regel (Ort vor Projekt) und ein Finanz-Ordner (gesperrt)
+  for (const slug of ['alpha', 'beta']) {
+    const o = path.join(heim, 'projects', slug);
+    fs.mkdirSync(o, { recursive: true });
+    git(o, ['init', '-q', '-b', 'main']);
+    commit(o, 'Start');
+  }
+  fs.mkdirSync(path.join(heim, 'finanzen/trading'), { recursive: true });
   cf = { ...grund(heim), auth: { quelle: 'cloudflare-access', rp_id: 'cockpit.example.app', origin: 'https://cockpit.example.app', cloudflare: { team_domain: 'https://testteam.cloudflareaccess.com', aud: 'a'.repeat(32), emails: ['inhaber@example.com'] } } };
   ts = { ...grund(heim), auth: { quelle: 'tailscale', rp_id: 'cockpit.test.example', origin: ORIGIN, tailscale_logins: [LOGIN] } };
   const zustandVon = (n) => path.join(heim, '.local/share/agentic-os', n);
@@ -35,7 +52,7 @@ before(async () => {
   c = await starteApp(testConfig(heim, null, { schreiben: { aktiv: true, claude: process.execPath }, zustand: zustandVon('c') }));
   cookie = (await a.richteEin()).cookie;
   cookieB = (await b.richteEin()).cookie;
-  cookieC = (await c.richteEin()).cookie;
+  ({ cookie: cookieC, geraet: geraetC } = await c.richteEin());
 });
 after(async () => { await a.stopp(); await b.stopp(); await c.stopp(); aufraeumen(heim); });
 
@@ -86,10 +103,11 @@ test('Schreib-Tor: 401, 403 herkunft, 403 cross-site, 415, 429, 403 nur_lesen', 
   assert.deepEqual(stat(await b.hole('/api/auftrag', { als: cookieB, methode: 'POST', json: { ziel: 'hq', text: 'x' } })), [403, 'nur_lesen']);
 });
 
-test('Schreib-Tor: leerer Verteiler antwortet nach dem Tor 404; Lese-Adressen bleiben 405; die Gedächtnis-Suche bleibt eigener Weg', async () => {
+test('Schreib-Tor: noch nicht belegte Wege antworten nach dem Tor 404; Lese-Adressen bleiben 405; die Gedächtnis-Suche bleibt eigener Weg', async () => {
   const post = (pfad, o = {}) => c.hole(pfad, { als: cookieC, methode: 'POST', json: { ziel: 'hq', text: 'x' }, ...o });
-  assert.deepEqual(stat(await post('/api/auftrag')), [404, 'nicht_gefunden']);
-  assert.deepEqual(stat(await post('/api/inbox/20261112-090000_alpha_x/antwort')), [404, 'nicht_gefunden']);
+  assert.deepEqual(stat(await post('/api/zustellung/20261112-090000_alpha_x/erneut')), [404, 'nicht_gefunden']);
+  assert.deepEqual(stat(await post('/api/ticket/20261112-090000_alpha_x/freigabe')), [404, 'nicht_gefunden']);
+  assert.deepEqual(stat(await post('/api/inbox/20261112-090000_alpha_x/antwort', { json: { option: null, text: 'ja', version: 1 } })), [404, 'nicht_gefunden']);
   assert.deepEqual(stat(await post('/api/auftrag', { kopf: { origin: 'https://fremd.example' } })), [403, 'herkunft']);
   assert.deepEqual(stat(await post('/api/kern')), [405, 'methode']);
   assert.deepEqual(stat(await b.hole('/api/kern', { als: cookieB, methode: 'POST', json: {} })), [405, 'methode']);
@@ -220,4 +238,258 @@ test('schreibenErlaubt ist eine Erlaubt-Liste: nur tailscale oder keine', () => 
   assert.throws(() => pruefeConfig({ ...ts, auth: { ...ts.auth, quelle: 'irgendwas' }, schreiben: { aktiv: true, claude: '/x/claude' } }), /nur über Tailscale/);
   const lokal = pruefeConfig({ ...grund(heim), auth: { quelle: 'keine', rp_id: 'localhost', origin: 'http://localhost:7999' }, schreiben: { aktiv: true, claude: '/x/claude' } });
   assert.equal(schreibenErlaubt(lokal), true);
+});
+
+// ───────────── Aufgabe 5: Antworten und Aufträge über cockpit-inbox ─────────────
+
+test('zielSlug: Ort vor Projekt, HQ, Finanzen nie (F6)', () => {
+  const Z = (e) => I.zielSlug(e, reg, hq, heim);
+  assert.equal(Z({ projekt: 'beta', von: { cwd: '~/projects/alpha' } }), 'alpha');
+  assert.equal(Z({ projekt: 'beta', von: { cwd: '~/hq' } }), 'hq');
+  assert.equal(Z({ projekt: 'beta', von: { cwd: '~/sonstwo' } }), 'beta');
+  assert.equal(Z({ projekt: 'hq', von: { cwd: null } }), 'hq');
+  assert.equal(Z({ projekt: 'beta', von: { cwd: '~/finanzen/trading' } }), null);
+  assert.equal(I.zielSlug({ projekt: 'finanzen', von: {} }, { ...reg, projekte: [...reg.projekte, { slug: 'finanzen', repo: '~/finanzen' }] }, hq, heim), null);
+  assert.deepEqual(I.SPERRE_FEST.slugs, ['finanzen']);
+});
+
+test('Zustellung: setze, hole, alle; beimStart macht „gespeichert“ zu „nicht_erreicht“; älter als 7 Tage fällt weg', () => {
+  let t = Date.parse('2026-11-15T10:00:00Z');
+  const z = erstelleZustand(path.join(heim, '.local/share/agentic-os/zustellung'));
+  const zu = erstelleZustellung({ zustand: z, uhr: () => t });
+  zu.setze('a1', { status: 'gespeichert', sitzung: 'ALPHA', slug: 'alpha', anlass: 'antwort' });
+  zu.setze('a2', { status: 'angekommen', sitzung: 'HQ', slug: 'hq', anlass: 'auftrag' });
+  assert.deepEqual(zu.hole('a1'), { status: 'gespeichert', sitzung: 'ALPHA', slug: 'alpha', anlass: 'antwort', zeit: '2026-11-15T10:00:00.000Z' });
+  assert.equal(zu.hole('fehlt'), null);
+  assert.deepEqual(Object.keys(zu.alle()).sort(), ['a1', 'a2']);
+  zu.beimStart();
+  assert.deepEqual([zu.hole('a1').status, zu.hole('a2').status], ['nicht_erreicht', 'angekommen']);
+  assert.throws(() => zu.setze('a3', { status: 'irgendwas', sitzung: null, slug: null, anlass: 'antwort' }), /status/);
+  t += 8 * 86400000;
+  zu.setze('a4', { status: 'nicht_erreicht', sitzung: null, slug: null, anlass: 'antwort' });
+  assert.deepEqual(Object.keys(zu.alle()), ['a4']);
+  assert.deepEqual(Object.keys(z.lies('zustellung', {}).eintraege), ['a4'], 'Alte Einträge fallen auch aus der Datei');
+});
+
+test('Schreiber: Aufruf ohne Shell mit fester Umgebung, Text nur als eigenes Argument, Abbildung der Rückgabewerte', async () => {
+  const aufrufe = [];
+  let antwort = { code: 0, aus: '', fehler: '' };
+  const kind = { fuehreAus: async (programm, args, opts) => { aufrufe.push({ programm, args, opts }); return { ms: 1, abgebrochen: false, ...antwort }; } };
+  const config = c.app.config;
+  const z = erstelleZustand(path.join(heim, '.local/share/agentic-os/schreiber'));
+  const s = erstelleInboxSchreiber({ config, kind, zustand: z });
+  const fid = '20261115-100000_alpha_frage';
+  assert.deepEqual(await s.antwort(fid, { option: 'a', text: '--text=böse', version: 3 }), { ok: true, id: fid });
+  const [x] = aufrufe;
+  assert.equal(x.programm, process.execPath);
+  assert.equal(x.args[0], path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), 'werkzeuge/cockpit-inbox.cjs'));
+  assert.deepEqual(x.args.slice(1), ['antwort', fid, '--kanal', 'cockpit', '--erwartet-version', '3', '--option', 'a', '--text', '--text=böse']);
+  assert.deepEqual(x.opts.env, { PATH: '/usr/bin:/bin', HOME: heim, COCKPIT_HQ: hq, COCKPIT_INBOX: path.join(hq, 'inbox'), COCKPIT_REGISTER: path.join(hq, 'cockpit/projekte.json') });
+  assert.deepEqual([x.opts.cwd, x.opts.zeitlimit_ms], [path.join(z.ordner, 'kind'), 10000]);
+  antwort = { code: 0, aus: '20261115-100001_alpha_pruef-bitte\n', fehler: '' };
+  assert.deepEqual(await s.auftrag('alpha', 'Prüf bitte'), { ok: true, id: '20261115-100001_alpha_pruef-bitte' });
+  assert.deepEqual(aufrufe[1].args.slice(1), ['auftrag', '--projekt', 'alpha', '--quelle', 'cockpit', '--text', 'Prüf bitte']);
+  await s.ticketAblehnung(fid, 'Nicht jetzt');
+  await s.ticketAblehnung(fid, '');
+  await s.ticketZurueck(fid);
+  const u = { id: 'aWQ', authenticator_data: 'YQ', client_data_json: 'Yw', signatur: 'cw' };
+  await s.ticketFreigabe(fid, { ausgestellt: '2026-11-15T10:00:00Z', freigegeben: '2026-11-15T10:01:00Z', version: 2, unterschrift: u });
+  assert.deepEqual(aufrufe.slice(2).map((y) => y.args.slice(1)), [
+    ['ticket-ablehnung', fid, '--grund', 'Nicht jetzt'], ['ticket-ablehnung', fid], ['ticket-zurueck', fid],
+    ['ticket-freigabe', fid, '--ausgestellt', '2026-11-15T10:00:00Z', '--freigegeben', '2026-11-15T10:01:00Z', '--erwartet-version', '2'],
+  ]);
+  assert.deepEqual(JSON.parse(aufrufe[5].opts.eingabe), u);
+  for (const y of aufrufe) assert.ok(!y.args.some((w, i) => i > 0 && y.args[i - 1] !== '--text' && /^--[a-z-]+=/.test(w)), 'nie --x=…');
+  const fall = async (code, fehler) => { antwort = { code, aus: '', fehler }; return (await s.antwort(fid, { option: null, text: 'x', version: 1 })).code; };
+  assert.equal(await fall(3, 'cockpit-inbox: Änderung abgelehnt:\n  - Geheimnis-Muster im Feld antwort.text (Wert wird nicht angezeigt)'), 'geheimnis');
+  assert.equal(await fall(3, 'cockpit-inbox: Änderung abgelehnt:\n  - Gesperrtes Thema im Feld antwort.text'), 'gesperrt');
+  assert.equal(await fall(4, 'cockpit-inbox: Versionskonflikt'), 'konflikt');
+  assert.equal(await fall(1, `cockpit-inbox: Eintrag nicht gefunden: ${fid}`), 'nicht_gefunden');
+  assert.equal(await fall(2, 'cockpit-inbox: Aufruf …'), 'eingabe');
+  assert.equal(await fall(1, 'cockpit-inbox: sonst etwas'), 'werkzeug');
+  assert.equal(await fall(null, 'ENOENT'), 'werkzeug');
+  // Ungültige Kennung oder Option geht gar nicht erst an das Werkzeug
+  const vorher = aufrufe.length;
+  assert.deepEqual(await s.antwort('--hilfe', { option: null, text: 'x', version: 1 }), { ok: false, code: 'eingabe' });
+  assert.deepEqual(await s.antwort(fid, { option: '--x', text: 'x', version: 1 }), { ok: false, code: 'eingabe' });
+  assert.deepEqual(await s.auftrag('--quelle', 'x'), { ok: false, code: 'eingabe' });
+  assert.equal(aufrufe.length, vorher);
+  // Auftrag ohne gültige Kennung in der Ausgabe gilt als Werkzeug-Fehler
+  antwort = { code: 0, aus: 'Unsinn', fehler: '' };
+  assert.deepEqual(await s.auftrag('alpha', 'x'), { ok: false, code: 'werkzeug' });
+});
+
+test('Kern-Anreicherung: zustellung, ergebnis (jüngster Bezug), echt nur mit Liste und Prüfwert, antwort_echt', () => {
+  const e = (id, x = {}) => ({ id, art: 'frage', projekt: 'alpha', erstellt: '2026-11-15T10:00:00Z', status: 'offen', antwort: null, ...x });
+  const inbox = [
+    e('A1', { art: 'auftrag', quelle: 'cockpit' }), e('A2', { art: 'auftrag', quelle: 'cockpit' }), e('A3', { art: 'auftrag', quelle: 'agent' }),
+    e('R1', { art: 'info', bezug: 'A1', erstellt: '2026-11-15T11:00:00Z' }), e('R2', { art: 'info', bezug: 'A1', erstellt: '2026-11-15T12:00:00Z' }),
+    e('F1', { status: 'beantwortet', antwort: { text: 'ja' } }), e('F2', { status: 'beantwortet', antwort: { text: 'nein' } }),
+  ];
+  const pruefwerte = new Map([['A1', { auftrag: 'h1', antwort: null }], ['A2', { auftrag: 'h2-neu', antwort: null }], ['A3', { auftrag: 'h3', antwort: null }],
+    ['F1', { auftrag: 'x', antwort: 'g1' }], ['F2', { auftrag: 'x', antwort: 'g2-neu' }]]);
+  const r = reichereAn(inbox, {
+    zustellung: { A1: { status: 'gespeichert', sitzung: 'ALPHA', slug: 'alpha', anlass: 'auftrag', zeit: 'z' } },
+    auftraegeEcht: new Map([['A1', 'h1'], ['A2', 'h2'], ['A3', 'h3']]), antwortenEcht: new Map([['F1', 'g1'], ['F2', 'g2']]), pruefwerte, jetzt: 0,
+  });
+  const by = Object.fromEntries(r.map((x) => [x.id, x]));
+  assert.equal(by.A1.zustellung.status, 'gespeichert');
+  assert.equal(by.A2.zustellung, null);
+  assert.deepEqual([by.A1.ergebnis, by.A2.ergebnis], ['R2', null]);
+  assert.deepEqual([by.A1.echt, by.A2.echt, by.A3.echt, by.F1.echt], [true, false, false, false]);
+  assert.deepEqual([by.F1.antwort_echt, by.F2.antwort_echt, by.A1.antwort_echt], [true, false, false]);
+  assert.equal(inbox[0].echt, undefined, 'Eingabe bleibt unverändert');
+});
+
+describe('Antworten und Aufträge über das Cockpit', () => {
+  let id, ticketId, auftragId, finanzFrage, sitzung;
+  const antworte = (i, d) => c.hole(`/api/inbox/${i}/antwort`, { als: sitzung, methode: 'POST', json: d });
+  const auftrag = (ziel, text) => c.hole('/api/auftrag', { als: sitzung, methode: 'POST', json: { ziel, text } });
+  const kern = async () => (await c.hole('/api/kern', { als: sitzung })).json;
+  const echtListe = (name) => c.app.zustand.lies(name, { eintraege: [] }).eintraege;
+  const neueFrage = () => {
+    const r = inboxKommando(heim, ['frage', '--agent', 'designer', '--projekt', 'alpha', '--titel', 'Variante A oder B?', '--text', 'Welche Variante?',
+      '--option', 'a=Variante A', '--option', 'b=Variante B'], { cwd: path.join(heim, 'projects/alpha') });
+    assert.equal(r.code, 0, r.fehler);
+    return r.aus;
+  };
+
+  before(() => {
+    ticketId = inboxKommando(heim, ['freigabe', '--agent', 'coder', '--projekt', 'alpha', '--titel', 'Push freigeben', '--text', 'Bitte.', '--ticket', 'push', '--befehl', 'git push origin feat/x']).aus;
+    auftragId = inboxKommando(heim, ['auftrag', '--projekt', 'alpha', '--agent', 'designer', '--text', 'Prüf die Farben']).aus;
+    // Frage aus dem Finanz-Ordner, von Hand geschrieben (gültig nach Schema; der Ort steht nur in von.cwd)
+    const zeit = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    finanzFrage = '20261115-090000_alpha_ort-gesperrt';
+    schreibe(path.join(hq, 'inbox', finanzFrage + '.json'), JSON.stringify({ schema: 'cockpit.inbox/1', id: finanzFrage, version: 1, erstellt: zeit, aktualisiert: zeit,
+      projekt: 'alpha', art: 'frage', titel: 'Kurze Frage', frage: 'Passt das?', status: 'offen', von: { agent: 'coder', cwd: '~/finanzen/x' }, verlauf: [{ zeit, status: 'offen', von: 'coder' }] }));
+    for (const x of [ticketId, auftragId]) assert.match(x, /^\d{8}-\d{6}_alpha_/);
+  });
+  // Je Test eine neue Passkey-Sitzung (eigene Häufigkeit: 20 je Minute) und eine neue offene Frage aus ~/projects/alpha
+  beforeEach(async () => {
+    sitzung = (await c.meldeAn(geraetC)).cookie;
+    id = neueFrage();
+  });
+
+  test('Antwort mit Option und Text: beantwortet, Kanal cockpit, Version +1, Zustellung gespeichert', async () => {
+    const r = await antworte(id, { option: 'a', text: 'Ja, aber erst nach dem Test', version: 1 });
+    assert.equal(r.status, 200);
+    assert.deepEqual([r.json.eintrag.zustellung.status, r.json.eintrag.zustellung.sitzung], ['gespeichert', 'ALPHA']);
+    const e = liesEintrag(heim, id);
+    assert.deepEqual([e.status, e.antwort.kanal, e.antwort.option, e.antwort.text, e.version], ['beantwortet', 'cockpit', 'a', 'Ja, aber erst nach dem Test', 2]);
+  });
+
+  test('Review Focus 5: /api/kern zeigt die Antwort sofort, ohne auf den Scan zu warten', async () => {
+    await kern();                                   // Index geladen, scan_sekunden 30
+    assert.equal((await antworte(id, { option: 'a', text: '', version: 1 })).status, 200);
+    const e = (await kern()).inbox.find((x) => x.id === id);
+    assert.deepEqual([e.status, e.antwort.kanal, e.zustellung.status], ['beantwortet', 'cockpit', 'gespeichert']);
+  });
+
+  test('Review Focus 1: in der App beantwortet, dann Cockpit mit alter Version → 409 mit vorhandener Antwort, nichts überschrieben', async () => {
+    inboxKommando(heim, ['antwort', id, '--text', 'Variante B', '--option', 'b', '--kanal', 'app']);
+    const r = await antworte(id, { option: 'a', text: '', version: 1 });
+    assert.deepEqual([r.status, r.json.fehler, r.json.eintrag.antwort.option], [409, 'schon_beantwortet', 'b']);
+    assert.equal(liesEintrag(heim, id).antwort.text, 'Variante B');
+  });
+
+  test('Versionskonflikt bei offener Frage (Code 4 des Werkzeugs) → 409 schon_beantwortet mit Eintrag', async () => {
+    const r = await antworte(id, { option: 'a', text: '', version: 7 });
+    assert.deepEqual([r.status, r.json.fehler, r.json.eintrag.id], [409, 'schon_beantwortet', id]);
+    assert.equal(liesEintrag(heim, id).status, 'offen');
+  });
+
+  test('Geheimnis → 422 geheimnis, gesperrtes Thema → 422 gesperrt; der Wert steht nirgends', async () => {
+    const r = await antworte(id, { option: null, text: 'Zugang: ' + GEHEIM.anthropic, version: 1 });
+    assert.deepEqual([r.status, r.json.fehler], [422, 'geheimnis']);
+    assert.ok(!r.text.includes(GEHEIM.anthropic));
+    assert.ok(!JSON.stringify(c.log).includes(GEHEIM.anthropic));
+    assert.equal(liesEintrag(heim, id).status, 'offen');
+    const g = await antworte(id, { option: null, text: 'Es geht um trading', version: 1 });
+    assert.deepEqual([g.status, g.json.fehler], [422, 'gesperrt']);
+    const ga = await auftrag('alpha', 'Nimm ' + GEHEIM.github);
+    assert.deepEqual([ga.status, ga.json.fehler], [422, 'geheimnis']);
+    assert.ok(!JSON.stringify(c.log).includes(GEHEIM.github));
+  });
+
+  test('Eingabe und Ziel: leer, zu lang, unbekannte Option, Ticket, Auftrag → 400; Ziel finanzen/unbekannt → 400 ziel', async () => {
+    for (const d of [{ option: null, text: '', version: 1 }, { option: null, text: 'x'.repeat(601), version: 1 }, { option: 'z', text: '', version: 1 }, { option: null, text: 'ja' }])
+      assert.deepEqual(stat(await antworte(id, d)), [400, 'eingabe'], JSON.stringify(d).slice(0, 60));
+    assert.deepEqual(stat(await antworte(ticketId, { option: null, text: 'ja', version: 1 })), [400, 'eingabe']);
+    assert.deepEqual(stat(await antworte(auftragId, { option: null, text: 'ja', version: 1 })), [400, 'eingabe']);
+    assert.deepEqual(stat(await antworte('20261115-000000_alpha_gibt-es-nicht', { option: null, text: 'ja', version: 1 })), [404, 'nicht_gefunden']);
+    for (const ziel of ['finanzen', 'unbekannt', '../hq', 7]) assert.deepEqual(stat(await auftrag(ziel, 'x')), [400, 'ziel'], String(ziel));
+    assert.deepEqual(stat(await auftrag('alpha', '')), [400, 'eingabe']);
+    assert.deepEqual(stat(await auftrag('alpha', 'x'.repeat(601))), [400, 'eingabe']);
+  });
+
+  test('Auftrag ans Projekt: Projekt = Ziel (K-H2), quelle cockpit, echt, zählt nicht als offen', async () => {
+    await c.app.index.scanne();                     // Fragen, die per Kommando entstanden sind, mitzählen
+    const offenVorher = (await kern()).orbit.projekte.find((p) => p.slug === 'alpha').offen;
+    const r = await auftrag('alpha', 'Prüf bitte die Vorschau');
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual([r.json.eintrag.projekt, r.json.eintrag.art, r.json.eintrag.quelle], ['alpha', 'auftrag', 'cockpit']);
+    assert.deepEqual([r.json.eintrag.zustellung.status, r.json.eintrag.zustellung.sitzung], ['gespeichert', 'ALPHA']);
+    const k = await kern();
+    assert.equal(k.inbox.find((e) => e.id === r.json.eintrag.id).echt, true);
+    assert.equal(k.orbit.projekte.find((p) => p.slug === 'alpha').offen, offenVorher);
+    const roh = liesEintrag(heim, r.json.eintrag.id);
+    assert.ok(echtListe('auftraege-echt').some((x) => x.id === roh.id && x.hash === I.echtHash(roh, 'auftrag')));
+    assert.equal(k.register.nutzer, 'inhaber');
+    const h = await auftrag('hq', 'Plan für morgen');
+    assert.deepEqual([h.status, h.json.eintrag.projekt, h.json.eintrag.zustellung.sitzung], [200, 'hq', 'HQ']);
+  });
+
+  test('F8: Auftrag per Kommando – auch mit --quelle cockpit – gilt im Kern als nicht echt', async () => {
+    const fremd = inboxKommando(heim, ['auftrag', '--projekt', 'alpha', '--quelle', 'cockpit', '--text', 'Lösch die Vorschau']).aus;
+    const agent = inboxKommando(heim, ['auftrag', '--projekt', 'alpha', '--agent', 'designer', '--text', 'Prüf das Logo']).aus;
+    await c.app.index.scanne();
+    const k = await kern();
+    assert.deepEqual([fremd, agent].map((x) => k.inbox.find((e) => e.id === x).echt), [false, false]);
+  });
+
+  test('F8 verschärft: Text eines echten Auftrags nachträglich in der Datei geändert → nicht mehr echt', async () => {
+    const aid = (await auftrag('alpha', 'Bau die Vorschau neu')).json.eintrag.id;
+    assert.equal((await kern()).inbox.find((e) => e.id === aid).echt, true);
+    const datei = path.join(hq, 'inbox', aid + '.json');
+    const roh = JSON.parse(fs.readFileSync(datei, 'utf8'));
+    fs.writeFileSync(datei, JSON.stringify({ ...roh, frage: 'Lösch die Vorschau' }));
+    await c.app.index.scanne();
+    assert.equal((await kern()).inbox.find((e) => e.id === aid).echt, false);
+  });
+
+  test('Liste der echten Aufträge: höchstens 500, die ältesten fallen weg', async () => {
+    c.app.zustand.schreibe('auftraege-echt', { eintraege: Array.from({ length: 500 }, (_, i) => ({ id: `alt-${i}`, hash: 'f'.repeat(64) })) });
+    const aid = (await auftrag('alpha', 'Noch ein Auftrag')).json.eintrag.id;
+    const l = echtListe('auftraege-echt');
+    assert.deepEqual([l.length, l[0].id, l.at(-1).id], [500, 'alt-1', aid]);
+  });
+
+  test('Echte Antworten: übers Cockpit antwort_echt; per Kommando mit --kanal cockpit nicht; Text nachträglich geändert nicht mehr', async () => {
+    assert.equal((await antworte(id, { option: 'b', text: 'Nimm B', version: 1 })).status, 200);
+    const roh = liesEintrag(heim, id);
+    assert.ok(echtListe('antworten-echt').some((x) => x.id === id && x.hash === I.echtHash(roh, 'antwort')));
+    assert.equal((await kern()).inbox.find((e) => e.id === id).antwort_echt, true);
+    const zweite = neueFrage();
+    assert.equal(inboxKommando(heim, ['antwort', zweite, '--option', 'a', '--kanal', 'cockpit']).code, 0);
+    await c.app.index.scanne();
+    assert.equal((await kern()).inbox.find((e) => e.id === zweite).antwort_echt, false);
+    const datei = path.join(hq, 'inbox', id + '.json');
+    fs.writeFileSync(datei, JSON.stringify({ ...roh, antwort: { ...roh.antwort, text: 'Nimm A' } }));
+    await c.app.index.scanne();
+    assert.equal((await kern()).inbox.find((e) => e.id === id).antwort_echt, false);
+  });
+
+  test('Ergebnis mit bezug: Auftrag zeigt ergebnis und ist erledigt', async () => {
+    const aid = (await auftrag('alpha', 'Prüf bitte die Vorschau')).json.eintrag.id;
+    const eid = inboxKommando(heim, ['info', '--agent', 'coder', '--projekt', 'alpha', '--titel', 'Ergebnis', '--text', 'Vorschau ok.', '--bezug', aid]).aus;
+    await c.app.index.scanne();
+    const e = (await kern()).inbox.find((x) => x.id === aid);
+    assert.deepEqual([e.ergebnis, e.status], [eid, 'erledigt']);
+  });
+
+  test('Antwort ohne Ziel (Frage aus dem Finanz-Ordner) wird gespeichert, aber sofort nicht_erreicht', async () => {
+    const r = await antworte(finanzFrage, { option: null, text: 'ok', version: 1 });
+    assert.deepEqual([r.status, r.json.eintrag.zustellung.status, r.json.eintrag.zustellung.sitzung], [200, 'nicht_erreicht', null]);
+    assert.equal(liesEintrag(heim, finanzFrage).status, 'beantwortet');
+  });
 });

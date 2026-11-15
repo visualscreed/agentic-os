@@ -142,6 +142,46 @@ test('Ablauf: antwort → erledigt, Verlauf und Version zählen mit; zurueck; of
   assert.equal(lies(z).status, 'zurueckgezogen');
 });
 
+test('zielSlug (F6): gesperrter Ort auch ohne Ordner, unbekanntes Projekt, Repo im gesperrten Ordner, feste Sperrliste', () => {
+  const reg = JSON.parse(fs.readFileSync(hq.register, 'utf8'));
+  const Z = (e, r = reg) => werkzeug.zielSlug(e, r, hq.hq, heim);
+  assert.equal(Z({ projekt: 'beta', von: { cwd: '~/finanzen/gibt-es-nicht' } }), null, 'Ort im gesperrten Ordner: nie das Projekt als Ersatz');
+  assert.equal(Z({ projekt: 'beta', von: { cwd: path.join(heim, 'finanzen') } }), null);
+  assert.equal(Z({ projekt: 'beta', von: { cwd: '~/projects/alpha' } }), 'beta', 'Ort ohne Repo: das Projekt des Eintrags');
+  assert.equal(Z({ projekt: 'unbekannt', von: { cwd: null } }), null);
+  assert.equal(Z({ projekt: 'hq' }), 'hq');
+  assert.equal(Z({ projekt: 'beta' }), 'beta');
+  const mitKasse = { ...reg, projekte: [...reg.projekte, { slug: 'kasse', repo: '~/finanzen/kasse' }, { slug: 'finanzen', repo: '~/projects/fin' }] };
+  assert.equal(Z({ projekt: 'kasse', von: {} }, mitKasse), null, 'Repo im gesperrten Ordner');
+  assert.equal(Z({ projekt: 'finanzen', von: {} }, mitKasse), null, 'Slug der festen Sperrliste');
+  assert.equal(werkzeug.zielSlug({ projekt: 'beta' }, reg, hq.hq, 'relativ'), null, 'Heimatordner muss absolut sein');
+  assert.equal(werkzeug.zielSlug(null, reg, hq.hq, heim), null);
+  assert.equal(werkzeug.zielSlug({ projekt: 'beta' }, null, hq.hq, heim), null);
+  assert.deepEqual([werkzeug.SPERRE_FEST.tmux, werkzeug.SPERRE_FEST.namen.map((m) => m.test('trading-abend'))], [['rc-finanzen'], [true, false]]);
+  assert.ok(Object.isFrozen(werkzeug.SPERRE_FEST) && Object.isFrozen(werkzeug.SPERRE_FEST.slugs));
+});
+
+test('echtHash: sha256 über ein kanonisches Feld-Array, getrennt für Auftrag und Antwort', () => {
+  const crypto = require('node:crypto');
+  const e = { id: '20261115-100000_alpha_x', projekt: 'alpha', art: 'auftrag', frage: 'Prüf die Vorschau', erstellt: '2026-11-15T10:00:00Z', status: 'offen', antwort: null };
+  const h = werkzeug.echtHash(e, 'auftrag');
+  assert.match(h, /^[0-9a-f]{64}$/);
+  assert.equal(h, crypto.createHash('sha256').update(JSON.stringify([e.id, e.projekt, e.frage, e.erstellt])).digest('hex'));
+  assert.equal(werkzeug.echtHash({ ...e, status: 'erledigt', version: 5 }, 'auftrag'), h, 'Status und Version zählen nicht');
+  for (const k of ['id', 'projekt', 'frage', 'erstellt']) assert.notEqual(werkzeug.echtHash({ ...e, [k]: e[k] + 'x' }, 'auftrag'), h, k);
+  assert.equal(werkzeug.echtHash(e, 'antwort'), null, 'ohne Antwort kein Prüfwert');
+  const b = { ...e, art: 'frage', antwort: { option: 'a', text: 'Ja', zeit: '2026-11-15T10:05:00Z', kanal: 'cockpit', von: 'inhaber' } };
+  const g = werkzeug.echtHash(b, 'antwort');
+  assert.equal(g, crypto.createHash('sha256').update(JSON.stringify([b.id, 'a', 'Ja', '2026-11-15T10:05:00Z'])).digest('hex'));
+  assert.equal(werkzeug.echtHash({ ...b, antwort: { ...b.antwort, option: undefined } }, 'antwort'), crypto.createHash('sha256').update(JSON.stringify([b.id, null, 'Ja', '2026-11-15T10:05:00Z'])).digest('hex'));
+  for (const k of ['option', 'text', 'zeit']) assert.notEqual(werkzeug.echtHash({ ...b, antwort: { ...b.antwort, [k]: 'anders' } }, 'antwort'), g, k);
+  assert.equal(werkzeug.echtHash({ ...b, antwort: { ...b.antwort, kanal: 'app' } }, 'antwort'), g, 'Kanal ist frei wählbar und zählt nicht');
+  assert.equal(werkzeug.echtHash(e), null, 'ohne Modus kein Prüfwert');
+  assert.equal(werkzeug.echtHash(e, 'irgendwas'), null);
+  assert.equal(werkzeug.echtHash(null, 'auftrag'), null);
+  assert.equal(werkzeug.echtHash({ ...e, frage: undefined }, 'auftrag'), null);
+});
+
 test('Versionsprüfung: veraltete Version → Rückgabewert 4, gleichzeitige Schreiber verlieren keine Änderung', async () => {
   const id = inboxKommando(heim, ['frage', '--agent', 'coder', '--projekt', 'alpha', '--titel', 'Konflikt-Test', '--text', 'ok']).aus;
   const alt = inboxKommando(heim, ['antwort', id, '--text', 'spät', '--erwartet-version', '7']);

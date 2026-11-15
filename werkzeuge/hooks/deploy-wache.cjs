@@ -11,7 +11,8 @@
  *   - nicht bewacht (auch ein einfacher Aufruf des installierten cockpit-inbox) → keine Ausgabe;
  *   - bewacht und gültiges Einmal-Ticket des Projekts → Marke anlegen, Ticket als verbraucht eintragen, dann `allow`;
  *   - sonst, bei jedem Fehler und bei nicht lesbarer Eingabe → aktiv `ask` (nie Schweigen, nie `allow` im Fehlerfall).
- *   Ort ohne Projekt (gesperrter Ordner wie die Finanz-Sitzung, unbekannt) → `ask`, ohne die Inbox zu lesen (F14).
+ *   Ort ohne Projekt (gesperrter Ordner wie die Finanz-Sitzung, unbekannt, Slug der festen Sperrliste) → `ask`,
+ *   ohne die Inbox zu lesen (F14).
  *
  * Die Regeln für bewachte Befehle und Tickets stehen nur in ../ticket.cjs, Register und Inbox in ../cockpit-inbox.cjs.
  * Beide werden erst bei Bedarf geladen: Fehlen sie, antwortet die Wache trotzdem mit `ask`.
@@ -133,7 +134,9 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
 
     const register = I.leseRegister(orte.register);
     const projekt = I.projektVonOrt(eingabe.cwd, register, orte.hq, orte.heim);
-    if (projekt === null) return frage('kein_projekt');
+    // Feste Sperrliste (SPERRE_FEST in cockpit-inbox.cjs): ein solcher Slug gilt nie als Projekt, auch wenn sein Repo nicht gesperrt ist.
+    const fest = I.SPERRE_FEST && Array.isArray(I.SPERRE_FEST.slugs) ? I.SPERRE_FEST.slugs : [];
+    if (projekt === null || fest.includes(projekt)) return frage('kein_projekt');
     const schluessel = leseSchluessel(orte.schluesselDatei);
     if (!schluessel) return frage('schluessel_fehlt');
 

@@ -2,18 +2,20 @@
 // ungültige erscheinen als „fehlerhafter Eintrag“ und werden nie stillschweigend weggelassen.
 import fs from 'node:fs';
 import path from 'node:path';
-import { pruefeEintrag, normalisiere } from '../gemeinsam.mjs';
+import { pruefeEintrag, normalisiere, echtHash } from '../gemeinsam.mjs';
 
 const MAX = 256 * 1024;
 
 export async function scan(ctx) {
   const { config, text, register, pfade } = ctx;
   const ordner = pfade.pruefeWurzel(config.inbox, { versteckt: true });
-  if (!ordner) return { ok: false, detail: 'Inbox-Ordner fehlt', daten: { eintraege: [], fehler: [] } };
+  if (!ordner) return { ok: false, detail: 'Inbox-Ordner fehlt', daten: { eintraege: [], fehler: [], pruefwerte: new Map() } };
   const slugs = register.projekte.map((p) => p.slug);
   const eintraege = []; const fehler = [];
+  // Prüfwerte (echtHash) aus dem rohen, ungefilterten Eintrag: Grundlage für „echt“ und „antwort_echt“ im Kern (intern, nie ausgeliefert)
+  const pruefwerte = new Map();
   let namen = [];
-  try { namen = (await fs.promises.readdir(ordner, { withFileTypes: true })); } catch { return { ok: false, detail: 'Inbox nicht lesbar', daten: { eintraege: [], fehler: [] } }; }
+  try { namen = (await fs.promises.readdir(ordner, { withFileTypes: true })); } catch { return { ok: false, detail: 'Inbox nicht lesbar', daten: { eintraege: [], fehler: [], pruefwerte } }; }
   for (const d of namen.sort((a, b) => a.name.localeCompare(b.name))) {
     const name = d.name;
     if (!name.endsWith('.json') || name === 'SCHEMA.json' || name.startsWith('.')) continue;
@@ -29,6 +31,7 @@ export async function scan(ctx) {
     try { e = JSON.parse(roh); } catch { fehler.push({ datei: anzeige, grund: `Datei ist kein gültiges JSON (bricht in Zeile ${roh.split('\n').length} ab).` }); continue; }
     const f = pruefeEintrag(e, { slugs, dateiname: name, sperrworte: config.sperrworte });
     if (f.length) { fehler.push({ datei: anzeige, grund: text.rein(f.slice(0, 3).join('. ') + '.') }); continue; }
+    pruefwerte.set(e.id, { auftrag: e.art === 'auftrag' ? echtHash(e, 'auftrag') : null, antwort: echtHash(e, 'antwort') });
     const n = normalisiere(e);
     eintraege.push({
       ...n,
@@ -42,5 +45,5 @@ export async function scan(ctx) {
     });
   }
   const offen = eintraege.filter((e) => e.status === 'offen').length;
-  return { ok: true, detail: `${eintraege.length} Einträge, ${offen} offen`, hinweis: fehler.length ? `${fehler.length} fehlerhaft` : undefined, daten: { eintraege, fehler } };
+  return { ok: true, detail: `${eintraege.length} Einträge, ${offen} offen`, hinweis: fehler.length ? `${fehler.length} fehlerhaft` : undefined, daten: { eintraege, fehler, pruefwerte } };
 }

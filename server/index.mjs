@@ -19,7 +19,7 @@ const QUELLEN = [
   { id: 'dateien', label: 'Dateien', modul: dateienQuelle, ms: 20000, leer: { artefakte: [], dateien: new Map(), proPfad: new Map(), erkanntResearch: [] } },
   { id: 'hindsight', label: 'Hindsight', modul: hindsightQuelle, ms: 6000, leer: null },
   { id: 'skills', label: 'Skills', modul: skillsQuelle, ms: 10000, leer: { skills: [], intern: new Map() } },
-  { id: 'inbox', label: 'Inbox', modul: inboxQuelle, ms: 5000, leer: { eintraege: [], fehler: [] } },
+  { id: 'inbox', label: 'Inbox', modul: inboxQuelle, ms: 5000, leer: { eintraege: [], fehler: [], pruefwerte: new Map() } },
 ];
 
 export function erstelleIndex({ config, pfade, text, zustand, log, abruf, uhr = () => Date.now() }) {
@@ -88,7 +88,7 @@ export function erstelleIndex({ config, pfade, text, zustand, log, abruf, uhr = 
     ];
 
     const oeffentlich = {
-      register: { projekte: register.projekte.map(projektOeffentlich) },
+      register: { projekte: register.projekte.map(projektOeffentlich), nutzer: register.nutzer ?? null },
       inbox, fehler: ib.fehler, stand: hs.stand, commits: git.commits, artefakte: dat.artefakte, skills: sk.skills, erkannt: erkanntNeu,
     };
     const agenten = agentenLage({ agenten: config.agenten, inbox, commits: git.commits, artefakte: dat.artefakte, skills: sk.skills });
@@ -102,14 +102,19 @@ export function erstelleIndex({ config, pfade, text, zustand, log, abruf, uhr = 
       generation, zeit: t0, dauer_ms: Date.now() - t0, quellen, ...oeffentlich, agenten,
       orbit: { tage: ORBIT_TAGE, projekte: projektLage({ projekte: register.projekte, inbox, objekte: orbit, jetzt: t0 }), objekte: orbit },
       suchIndex: baueSuchIndex(oeffentlich, namen),
-      dateien: dat.dateien, skillsIntern: sk.intern, registerIntern: register,
+      dateien: dat.dateien, skillsIntern: sk.intern, registerIntern: register, inboxPruefwerte: ib.pruefwerte || new Map(),
     };
     log.info('scan', { generation, ms: stand.dauer_ms, quellen_ok: quellen.filter((q) => q.ok).length, quellen: quellen.length, inbox: inbox.length, fehlerhaft: ib.fehler.length, artefakte: dat.artefakte.length, dateien: dat.dateien.size, skills: sk.skills.length, ausgeblendet: text.zaehler.geheimnis + text.zaehler.sperrwort });
     return stand;
   }
 
-  /** Liefert den Stand. Ist er älter als das Scan-Intervall, wird neu gelesen (höchstens ein Scan gleichzeitig). */
+  /**
+   * Liefert den Stand. Ist er älter als das Scan-Intervall, wird neu gelesen (höchstens ein Scan gleichzeitig).
+   * `frisch`: ein Scan, der schon vor dem Aufruf lief, sieht eine eben geschriebene Änderung vielleicht nicht – dann erst
+   * auf ihn warten und danach neu lesen (nach dem Schreiben zeigt /api/kern die Änderung sofort).
+   */
   async function hole({ frisch = false } = {}) {
+    if (frisch && laeuft) await laeuft.catch(() => {});
     const alt = stand ? uhr() - stand.zeit : Infinity;
     if (!stand || frisch || alt > config.scan_sekunden * 1000) {
       if (!laeuft) laeuft = scanne().catch((err) => { log.fehler('scan_fehler', { grund: err.code || err.name }); return stand; }).finally(() => { laeuft = null; });
