@@ -3,7 +3,7 @@
 // (eine oder zwei Bahnen). HQ und Projekte sind echte Schaltflächen: HQ führt zu „Als Nächstes“, ein Projekt öffnet sein Blatt.
 import { useLayoutEffect, useRef, type CSSProperties } from 'react';
 import type { ProjektLage } from '../api/typen';
-import { abzeichenSichtbar, bahn2d, bahnenVon, CY_2D, dichte, kurzName, pos2d, projVariablen, zeile } from '../data/projekte';
+import { abzeichenSichtbar, bahn2d, bahnenVon, CY_2D, dichte2D, kurzName, pos2d, projVariablen, zeile } from '../data/projekte';
 import { Icon } from '../components/Icon';
 import { ProjektMark } from '../components/ProjektMark';
 
@@ -35,7 +35,7 @@ export function Stage({ projekte, wartet, ueber, treffer, aktiv, onProjekt, onKe
   const ruhig = wartet === 0;
   const bahnen = bahnenVon(projekte);
   // 2D richtet sich nur nach der Menge (Regel der schmalen Bühne): Scheibe 58 px mit Zeile bis 6, 46 px ohne Zeile bis 10, darüber 36 px nur Marke
-  const d = dichte(projekte.length, 0);
+  const d = dichte2D(projekte.length);
   return (
     <div className={`stage stage--projekte${ruhig ? ' stage--ruhig' : ''}${ueber ? ' stage--dringend' : ''}`} data-dichte={d} data-bahnen={bahnen} role="group" aria-label="HQ und Projekte, Lage auf einen Blick">
       <div className="stage__sweep" aria-hidden="true" />

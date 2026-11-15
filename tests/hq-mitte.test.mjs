@@ -58,7 +58,10 @@ test('Suche und Fokus: Projekte leuchten, „Im Orbit zeigen“ führt zum Proje
 });
 
 test('Etikett: Dichte nach Menge und Breite, H1 keine doppelte Zahl, Zeile, Kurzname, Uhrzeigersinn', () => {
-  assert.deepEqual([[10, 1440], [11, 1440], [6, 390], [7, 390], [10, 390], [11, 390]].map(([n, b]) => PJ.dichte(n, b)), ['voll', 'kompakt', 'voll', 'kompakt', 'kompakt', 'zeichen']);
+  // J6a: am Handy ab 8 Projekten nur die Marke (SPEC J6: ab 11)
+  assert.deepEqual([[10, 1440], [11, 1440], [6, 390], [7, 390], [8, 390], [10, 390], [11, 390]].map(([n, b]) => PJ.dichte(n, b)), ['voll', 'kompakt', 'voll', 'kompakt', 'zeichen', 'zeichen', 'zeichen']);
+  // 2D-Scheiben behalten ihre Regel (J6a gilt für die Etiketten der 3D-Szene am Handy)
+  assert.deepEqual([6, 7, 10, 11].map(PJ.dichte2D), ['voll', 'kompakt', 'kompakt', 'zeichen']);
   const l = lage('a', { offen: 2, zustand: 'wartet' });
   assert.equal(PJ.abzeichenSichtbar(l, 'voll', false), false, 'H1: die Zeile zeigt die Zahl schon');
   assert.equal(PJ.abzeichenSichtbar(l, 'kompakt', false), true);

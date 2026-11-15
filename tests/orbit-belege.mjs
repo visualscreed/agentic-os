@@ -24,7 +24,7 @@
 //                 danach H3 an Platz 4 (gedämpft + Fokus, Smaragd, Dunkel; --ohne-h3 lässt das aus). --register <datei>: Namen der fünf Projekte
 //                 (liest nur name, status, farbe, zeichen der ersten 5 Einträge). --projekte 20: nur Übersicht mit 20 Projekten und die
 //                 Überdeckungen der Etiketten am Desktop. --stufe (Standard mittel), --breiten und --stimmung wie bei --d1i.
-//   --d1j-zaehlen Unschärfe (Übersicht, HQ, Suche) und Überdeckungen der Etiketten bei 5, 10, 15, 20 Projekten (--mengen), 390/1024/1440,
+//   --d1j-zaehlen Unschärfe (Übersicht, HQ, Suche) und Überdeckungen der Etiketten bei 5, 10, 15, 20 Projekten (--mengen), 390/1024/1440 (375 mit --breiten),
 //                 Dunkel; schreibt zaehlung.json in den Ordner. Braucht --web3d.
 //   --web         anderer Build (z. B. der Stand vor dem Orbit, zum Vergleich)
 // Der Browser läuft ohne Grafikkarte (Software-WebGL). Die Automatik erkennt das und bleibt bei 2D; für die 3D-Bilder schaltet das Skript
@@ -605,7 +605,8 @@ async function zaehlen(ordner) {
   for (const menge of arg('mengen', '5,10,15,20').split(',').map(Number)) {
     const s3 = await starte(WEB3D, { projekte: menge });
     try {
-      for (const [w, h, dpr] of [[390, 844, 2], [1024, 768, 1], [1440, 900, 1]]) {
+      for (const [w, h, dpr] of [[390, 844, 2], [375, 667, 2], [1024, 768, 1], [1440, 900, 1]]) {
+        if (!nur.length && w === 375) continue; // 375 × 667 nur auf Wunsch (--breiten 375)
         if (nur.length && !nur.includes(w)) continue;
         console.log(`Zählung ${menge} Projekte, Breite ${w}`);
         const mobile = w < 900; const v = werte[`${menge}_${w}`] = {};

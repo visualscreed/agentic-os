@@ -4,9 +4,12 @@ import type { ProjektLage } from '../api/typen';
 
 /** Dichte der Etiketten: voll (Marke, Name, Zeile), kompakt (Marke, Name), zeichen (nur Marke mit Zahl) */
 export type Dichte = 'voll' | 'kompakt' | 'zeichen';
-/** Nach Menge und Breite: breit (ab 900 px) bis 10 Projekte voll, darüber kompakt; schmal bis 6 voll, bis 10 kompakt, darüber nur Zeichen */
+/** Nach Menge und Breite: breit (ab 900 px) bis 10 Projekte voll, darüber kompakt; schmal bis 6 voll, 7 kompakt, ab 8 nur Zeichen
+ *  (J6a, Abweichung von SPEC J6 „ab 11“: „kompakt“ überdeckte sich bei 390 px ab 8 Projekten, gemessen 28 Paare bei 10) */
 export const dichte = (n: number, breite: number): Dichte =>
-  breite >= 900 ? (n <= 10 ? 'voll' : 'kompakt') : n <= 6 ? 'voll' : n <= 10 ? 'kompakt' : 'zeichen';
+  breite >= 900 ? (n <= 10 ? 'voll' : 'kompakt') : n <= 6 ? 'voll' : n <= 7 ? 'kompakt' : 'zeichen';
+/** 2D-Scheiben (Stage): bis 6 voll, bis 10 kompakt, darüber nur Zeichen; J6a gilt nur für die Etiketten der 3D-Szene am Handy */
+export const dichte2D = (n: number): Dichte => (n <= 6 ? 'voll' : n <= 10 ? 'kompakt' : 'zeichen');
 
 /** Etikett zeigt nur die Marke: Dichte „zeichen“, äußere Bahn bei mehr als 10 Projekten oder ein anderes Projekt im Fokus */
 export const nurMarke = (l: ProjektLage, n: number, d: Dichte, fokus: string | null): boolean =>
