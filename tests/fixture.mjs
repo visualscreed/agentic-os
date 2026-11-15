@@ -189,7 +189,7 @@ const eintrag = (slug, name, status = 'aktiv') => ({ slug, name, status, repo: `
 const tNamen = { t05: 'Testprojekt 05 (Kunde)', t06: 'Testprojekt 06 mit einem sehr langen Namen' };
 
 /** Legt die zusätzlichen Projekte der Testdaten an und liefert ihre Register-Einträge und offenen Fragen ([projekt, titel, frist]).
- *  5: delta (2 Commits, ein Entwurf) und epsilon (1 Commit, Frage mit Frist in der Zukunft).
+ *  10 und 15: die ersten Testprojekte von 20 (10 bzw. 15 sichtbar). 5: delta (2 Commits, ein Entwurf) und epsilon (1 Commit, Frage mit Frist in der Zukunft).
  *  20: t04 … t21 neben alpha, beta, gamma; t07 pausiert ohne Offenes und t21 abgeschlossen: je ein Commit von vor 30 Tagen und keine Artefakte,
  *  damit nichts aus den letzten 7 Tagen sie anregt (t07 = leerer Platz, t21 = kein Teilnehmer). t08 pausiert mit offener Frage,
  *  t09 abgeschlossen mit Artefakt von gestern. Fünf offene Fragen verteilt, eine überfällig. */
@@ -203,8 +203,9 @@ function weitereProjekte(p, menge) {
     repo('epsilon', [['Start Epsilon', isoHer(2, 4), 'coder']]);
     register.push(eintrag('delta', 'Delta'), eintrag('epsilon', 'Epsilon'));
     fragen.push(['epsilon', 'Epsilon: Termin bestätigen?', new Date(Date.now() + 2 * 86400000).toISOString()]);
-  } else if (menge === 20) {
-    for (let n = 4; n <= 21; n++) {
+  } else if (menge === 10 || menge === 15 || menge === 20) {
+    // 10 und 15: dieselben Testprojekte, gekürzt (t04 … t11 bzw. t16; t07 leerer Platz, also 10 bzw. 15 sichtbar)
+    for (let n = 4; n <= menge + 1; n++) {
       const slug = 't' + String(n).padStart(2, '0'); const ruhig = slug === 't07' || slug === 't21';
       const status = slug === 't07' || slug === 't08' ? 'pausiert' : slug === 't09' || slug === 't21' ? 'abgeschlossen' : 'aktiv';
       if (ruhig) repo(slug, [['Start', isoHer(30), 'coder']]);
@@ -213,8 +214,9 @@ function weitereProjekte(p, menge) {
       if (slug === 't09') schreibe(p(`projects/${slug}/design/abschluss.png`), PNG, tagHer(1));
       register.push(eintrag(slug, tNamen[slug] ?? `Testprojekt ${String(n).padStart(2, '0')}`, status));
     }
-    fragen.push(['t08', 'Pausiert: trotzdem weitermachen?', null], ['t04', 'Farbe für t04?', null], ['t11', 'Text für t11 freigeben?', isoHer(0, 2)],
-      ['t15', 'Bild für t15 wählen?', new Date(Date.now() + 86400000).toISOString()], ['t18', 'Termin für t18?', null]);
+    const slugs = new Set(register.map((e) => e.slug));
+    fragen.push(...[['t08', 'Pausiert: trotzdem weitermachen?', null], ['t04', 'Farbe für t04?', null], ['t11', 'Text für t11 freigeben?', isoHer(0, 2)],
+      ['t15', 'Bild für t15 wählen?', new Date(Date.now() + 86400000).toISOString()], ['t18', 'Termin für t18?', null]].filter(([slug]) => slugs.has(slug)));
   }
   return { register, fragen };
 }

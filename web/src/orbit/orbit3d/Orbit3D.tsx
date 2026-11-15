@@ -15,7 +15,7 @@ import { Zaehler } from '../Stage';
 import type { OrbitProps } from '../schnittstelle';
 import { OrbitScene, type LabelPos, type SceneProjekt, type Tier, type Tokens } from './scene';
 import { OrbitMini } from './OrbitMini';
-import { kapselKasten, kastenMitLage, loeseUeberdeckungen, platziere, wunschOben, type Hindernis, type Kasten, type Mass, type Rechteck } from '../etiketten';
+import { kapselKasten, kastenMitLage, ordneEtiketten, platziere, wunschOben, type Hindernis, type Kasten, type Lage, type Mass, type Rechteck } from '../etiketten';
 
 /** Freier Bereich der Bühne am Handy (Koordinaten der Bühne): unter der Kopfzeile, über dem Griff; darunter liegen Suche und Navigation.
  *  Gelesen werden Lage-Werte des Layouts (nicht getBoundingClientRect): sie stimmen auch, während Leisten ein- und ausfahren. */
@@ -52,6 +52,13 @@ const UEBERDECKUNG_MS = 240;
 const VORLADEN_MS = 1500;
 /** Bildrand eines Rechtecks, bezogen auf die Bühne */
 const relativ = (b: DOMRect, h: DOMRect): Rechteck => ({ l: b.left - h.left, t: b.top - h.top, r: b.right - h.left, b: b.bottom - h.top });
+/** Desktop: Flächen der Hülle über der Bühne, unter die kein Etikett geraten soll (Navigation, Suche, Kopf, Kapseln, offene Ebenen, Mini-Karte) */
+const HUELLE = '.nav, .topbar__search, .kopf__titel, .mood, .topbar .sysbtn, .kopf .sysbtn, .hdl, .panel-projekte, .panel-next, .fokus, .omini, .zurueck';
+/** So weit darf eine Kapsel seitlich ausrücken, wenn beide Seiten ihres Körpers belegt sind (Pixel; am Handy nur im freien Bereich) */
+const AUSRUECKEN_MAX = { desktop: 120, handy: 70 } as const;
+/** Desktop: bis zu so vielen Projekten tragen die Etiketten Unschärfe (Budget 13 Flächen mit backdrop-filter, gezählt in docs/belege/hq-mitte) */
+const KAPSELN_GLAS_MAX = 5;
+const huelle = (hb: DOMRect): Rechteck[] => [...document.querySelectorAll<HTMLElement>(HUELLE)].filter((e) => { if (!e.getClientRects().length) return false; const c = getComputedStyle(e); return c.visibility !== 'hidden' && c.display !== 'none' && Number(c.opacity) > .05; }).map((e) => relativ(e.getBoundingClientRect(), hb));
 
 interface Props extends OrbitProps {
   /** Szene-Objekte (aus daten.objekte, mit „neu seit dem letzten Besuch“) */
@@ -74,7 +81,8 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
   const tags = useRef(new Map<string, HTMLElement>());
   const mass = useRef(new Map<string, Mass>());   // Größe der Etikett-Kapseln (gemessen, nicht je Bild)
   const frei = useRef<Rechteck | null>(null);     // freier Bereich der Bühne am Handy
-  const wechsel = useRef(new Set<string>()); const kollT = useRef(0); // Etiketten, die wegen Überdeckung auf die andere Seite wechseln
+  const kollT = useRef(0);
+  const lageD = useRef(new Map<string, Lage>()); // Seite und seitlicher Versatz je Etikett nach der Auflösung der Überdeckungen (ordneEtiketten)
   const [tierNow, setTierNow] = useState<Tier>(tier);
   const [hint, setHint] = useState(false);
   const ruhig = wartet === 0;
@@ -140,39 +148,48 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
         const m = mass.current.get(p.id); const f = frei.current;
         if (mobil && !fok && f && m) {
           // Handy, Übersicht: Etikett im freien Bereich halten (nie unter Kopfzeile, Griff, Suche, Navigation), notfalls auf der anderen Seite des Körpers.
-          // Überdeckt es ein anderes Etikett, wechselt es nur auf eine Gegenseite, die platziere ebenfalls im freien Bereich hält.
+          // Überdeckt es ein anderes Etikett, wechselt es auf eine Gegenseite, die platziere ebenfalls im freien Bereich hält, oder rückt seitlich aus (ordneEtiketten, Rahmen = freier Bereich).
           const q = { x: p.x, y: ty, r };
           const lage = platziere(q, m, f, up, el.dataset.pl ? el.dataset.pl === '1' : undefined); el.dataset.pl = lage.oben ? '1' : '0';
           const andere = platziere(q, m, f, !lage.oben);
           basis.push({ id: p.id, ...kastenMitLage(q, m, lage), z: p.z });
           if (andere.oben !== lage.oben) gegen.set(p.id, { id: p.id, ...kastenMitLage(q, m, andere), z: p.z });
-          const wahl = andere.oben !== lage.oben && wechsel.current.has(p.id) ? andere : lage;
+          const v = lageD.current.get(p.id);
+          const wahl = andere.oben !== lage.oben && v?.seite ? andere : lage;
           up = wahl.oben;
-          const sx = wahl.sx.toFixed(1) + 'px', sy = wahl.sy.toFixed(1) + 'px';
+          const sx = (wahl.sx + (v?.dx ?? 0)).toFixed(1) + 'px', sy = wahl.sy.toFixed(1) + 'px';
           if (el.dataset.sxv !== sx) { el.dataset.sxv = sx; el.style.setProperty('--sx', sx); el.dataset.sx = wahl.sx ? '1' : ''; }
           if (el.dataset.syv !== sy) { el.dataset.syv = sy; el.style.setProperty('--sy', sy); }
         } else {
           if (el.dataset.syv) { delete el.dataset.syv; delete el.dataset.sxv; delete el.dataset.pl; el.style.removeProperty('--sy'); }
           // seitlich ganz im Bild, Rand nach der echten Breite des Etiketts
           const halb = Math.max(30, (m?.w ?? 132) / 2 + 6); const sh = Math.min(Math.max(p.x, halb), W - halb) - p.x;
-          if (Math.abs(sh) > .5 || el.dataset.sx) { el.style.setProperty('--sx', sh.toFixed(1) + 'px'); el.dataset.sx = sh ? '1' : ''; }
+          let dx = 0;
           if (!mobil && m && p.id !== fok) { // das Etikett im Fokus zeigt keine Kapsel
+            // Kästen aus den gemessenen Maßen der Kapsel (ResizeObserver) und der Lage-Regel aus orbit3d.css (kapselKasten; im Browser nachgemessen: 0 px Abweichung)
             const q = { x: p.x + sh, y: p.y, r };
             basis.push({ id: p.id, ...kapselKasten(q, m, up), z: p.z }); gegen.set(p.id, { id: p.id, ...kapselKasten(q, m, !up), z: p.z });
-            if (wechsel.current.has(p.id)) up = !up;
+            const v = lageD.current.get(p.id); if (v) { if (v.seite) up = !up; dx = v.dx; }
           }
+          const sx = sh + dx;
+          if (Math.abs(sx) > .5 || el.dataset.sx) { el.style.setProperty('--sx', sx.toFixed(1) + 'px'); el.dataset.sx = sx ? '1' : ''; }
         }
         if (el.dataset.up !== (up ? '1' : '0')) { el.dataset.up = up ? '1' : '0'; el.classList.toggle('o3tag--up', up); }
       }
       // Überdeckungen auflösen (in der Übersicht, am Desktop auch im Fokus). Hindernisse: die HQ-Zeile (nur in der Übersicht sichtbar) und die
       // sichtbaren Zahl-Abzeichen. Am Handy im Fokus bleibt es bei der festen Regel oben (keine Kästen).
       const jetzt = performance.now();
-      if (!core || !basis.length) { if (wechsel.current.size) wechsel.current = new Set(); }
+      if (!core || !basis.length) { if (lageD.current.size) lageD.current = new Map(); }
       else if (jetzt - kollT.current > UEBERDECKUNG_MS) {
         kollT.current = jetzt; const hb = h.getBoundingClientRect(); const fest: Hindernis[] = [];
         const hq = tags.current.get('core')?.querySelector('.o3core__label'); if (hq && !fok) fest.push(relativ(hq.getBoundingClientRect(), hb));
         h.querySelectorAll<HTMLElement>('.o3tag--projekt .o3tag__badge').forEach((b) => { fest.push({ ...relativ(b.getBoundingClientRect(), hb), id: b.closest<HTMLElement>('.o3tag')?.dataset.id }); });
-        wechsel.current = loeseUeberdeckungen(basis, gegen, fest);
+        // Handy: Rahmen = freier Bereich (Kopfzeile, Griff, Suche und Navigation liegen außerhalb); Desktop: ganze Bühne, die Hülle als Hindernis
+        if (mobil) lageD.current = ordneEtiketten(basis, gegen, fest, frei.current ?? { l: 0, t: 0, r: W, b: H }, AUSRUECKEN_MAX.handy);
+        else { // Desktop mit 2 px Luft je Seite (Rundung zwischen Regel und Layout; sonst berühren sich Kapseln um einen Pixel)
+          const luft = (k: Kasten): Kasten => ({ ...k, l: k.l - 2, t: k.t - 2, r: k.r + 2, b: k.b + 2 });
+          lageD.current = ordneEtiketten(basis.map(luft), new Map([...gegen].map(([id, k]) => [id, luft(k)])), [...fest, ...huelle(hb)], { l: -2, t: -2, r: W + 2, b: H + 2 }, AUSRUECKEN_MAX.desktop);
+        }
       }
     };
     (async () => {
@@ -281,7 +298,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
   };
   const nMax = uebersichtMax(lage.length);
   return (
-    <div className={`o3${lage.length > 10 ? ' o3--viele' : ''}${ueber ? ' o3--dringend' : ''}${ruhig ? ' o3--ruhig' : ''}${fokusProjekt ? ' is-focus' : ''}`} data-dichte={d} data-menge={lage.length} ref={host} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { st.current = null; host.current?.classList.remove('is-drag'); }} onPointerLeave={onLeave} onWheel={onWheel} data-tier={tierNow}>
+    <div className={`o3${lage.length > 10 ? ' o3--viele' : ''}${lage.length > KAPSELN_GLAS_MAX ? ' o3--kapseln-dicht' : ''}${ueber ? ' o3--dringend' : ''}${ruhig ? ' o3--ruhig' : ''}${fokusProjekt ? ' is-focus' : ''}`} data-dichte={d} data-menge={lage.length} ref={host} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { st.current = null; host.current?.classList.remove('is-drag'); }} onPointerLeave={onLeave} onWheel={onWheel} data-tier={tierNow}>
       <canvas ref={canvas} className="o3__canvas" aria-hidden="true" />
       <div className="o3__layer" role="group" aria-label="HQ und Projekte, Lage auf einen Blick">
         <button type="button" ref={setTag('core')} className={`o3core o3core--hq${ruhig ? ' o3core--ruhig' : ''}`} onClick={aktionen.oeffneInbox} tabIndex={fokusProjekt ? -1 : 0}>

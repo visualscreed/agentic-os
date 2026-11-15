@@ -20,7 +20,7 @@ const frei = () => new Promise((ok) => { const s = net.createServer(); s.listen(
 const PW_DIR = path.resolve(process.env.PW_DIR || path.join(REPO, '.tmp/pw'));
 
 /** Instanz mit Testdaten, angemeldet mit dem Software-Passkey der Tests. `kopf` muss der Browser mitschicken.
- *  `registerProjekte` ersetzt die Projektliste des Registers, `projekte` (3 | 5 | 20) und `namen` wählen die Testdaten (siehe baueHeim), `extra` ergänzt die Konfiguration (z. B. scan_sekunden).
+ *  `registerProjekte` ersetzt die Projektliste des Registers, `projekte` (3 | 5 | 10 | 15 | 20) und `namen` wählen die Testdaten (siehe baueHeim), `extra` ergänzt die Konfiguration (z. B. scan_sekunden).
  *  `register()` liest das Register im Wegwerf-Home, `schreibeRegister(projekte)` schreibt es neu, `scanne()` liest den Index sofort neu ein. */
 export async function starteInstanz(web, name = 'pw', { registerProjekte, projekte, namen, extra = {} } = {}) {
   if (!fs.existsSync(path.join(web, 'index.html'))) throw new Error('Build fehlt: ' + web);

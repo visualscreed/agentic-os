@@ -541,6 +541,12 @@ test('Glas D1i: Unschärfe nur auf wenigen Flächen; am Handy kleine Kapseln ohn
   // Am Handy bleiben damit höchstens diese großen Flächen mit Unschärfe (gleichzeitig sichtbar: höchstens vier, im Browser gezählt: docs/belege/orbit-d1i)
   const handyGross = [...gross, ...klein].filter((z) => !ohne.includes(z) && !['.panel', '.lay-next .hinweise .banner'].includes(z));
   assert.deepEqual(handyGross.sort(), ['.actionbar', '.auth__card', '.blatt', '.dock__next', '.dock__search', '.fokus', '.fokus__zu', '.hdl', '.nav', '.o3__btn', '.o3card', '.omini', '.pal__box', '.sheet__panel', '.toaster [data-sonner-toast]', '.topbar__search']);
+  // D1j, Desktop: ab 6 Projekten tragen die Etiketten keine Unschärfe mehr (Budget 13: bei 20 Projekten waren es 23 Flächen), dichte Füllung wie am Handy
+  const viele = GLAS.filter((r) => /\.o3--kapseln-dicht/.test(r.selektor));
+  assert.equal(viele.length, 1); assert.deepEqual(viele[0].bedingungen, []);
+  assert.deepEqual([viele[0].werte['backdrop-filter'], viele[0].werte['-webkit-backdrop-filter'], viele[0].werte.background], ['none', 'none', 'var(--lg-fill-m)']);
+  assert.ok(wurzeln(viele[0].selektor) >= wurzeln(gruppe.selektor) && GLAS.indexOf(viele[0]) > GLAS.indexOf(gruppe), 'schlägt die Gruppenregel');
+  assert.match(fs.readFileSync(path.join(REPO, 'web/src/orbit/orbit3d/Orbit3D.tsx'), 'utf8'), /lage\.length > KAPSELN_GLAS_MAX \? ' o3--kapseln-dicht'/);
   // Kein backdrop-filter auf Pseudoelementen (sähen nur den Inhalt des Glaskörpers)
   for (const r of mit) assert.ok(!/::(before|after)/.test(r.selektor), r.selektor);
 });

@@ -24,6 +24,8 @@
 //                 danach H3 an Platz 4 (gedämpft + Fokus, Smaragd, Dunkel; --ohne-h3 lässt das aus). --register <datei>: Namen der fünf Projekte
 //                 (liest nur name, status, farbe, zeichen der ersten 5 Einträge). --projekte 20: nur Übersicht mit 20 Projekten und die
 //                 Überdeckungen der Etiketten am Desktop. --stufe (Standard mittel), --breiten und --stimmung wie bei --d1i.
+//   --d1j-zaehlen Unschärfe (Übersicht, HQ, Suche) und Überdeckungen der Etiketten bei 5, 10, 15, 20 Projekten (--mengen), 390/1024/1440,
+//                 Dunkel; schreibt zaehlung.json in den Ordner. Braucht --web3d.
 //   --web         anderer Build (z. B. der Stand vor dem Orbit, zum Vergleich)
 // Der Browser läuft ohne Grafikkarte (Software-WebGL). Die Automatik erkennt das und bleibt bei 2D; für die 3D-Bilder schaltet das Skript
 // „3D trotzdem einschalten“ in der Oberfläche. Bildraten aus diesem Lauf sagen nichts über echte Geräte.
@@ -464,13 +466,25 @@ async function zeichenKontrast(b, lage, stimmung) {
   const minK = werte.length ? Math.min(...werte.map(([, v]) => v.strichkern)) : null;
   return { gemessen: werte.length, nachbarn_unscharf: Object.values(je).filter((v) => v.nachbar_unscharf).length, unter_3: werte.filter(([, v]) => v.kontrast < 3).map(([id, v]) => ({ id, kontrast: v.kontrast, strichkern: v.strichkern })), schlechtester: min ? { id: min[0], kontrast: min[1].kontrast } : null, kleinster_strichkern: minK, je };
 }
-/** Desktop: Überdeckungen der Etiketten (Kapseln .o3tag__pill), der Zahl-Abzeichen und der HQ-Kapsel, paarweise (Rechtecke aus dem Layout) */
+/** Überdeckungen der Etiketten (Kapseln .o3tag__pill) mit anderen Etiketten, fremden Zahl-Abzeichen, der HQ-Kapsel und den Flächen der Hülle
+ *  (Desktop: Navigation, Suche, Kopf, Kapseln, offene Ebenen; Handy: Kopfzeile, Griff, Suche, Navigation), paarweise (Rechtecke aus dem Layout).
+ *  Paare ohne Etikett (Abzeichen × Abzeichen, Hülle × Hülle) zählen nicht. */
 const UEBERDECKUNG = `(() => { const q = (e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }; const k = [];
+  const sicht = (e) => { if (!e.getClientRects().length) return false; const c = getComputedStyle(e); return c.visibility !== 'hidden' && c.display !== 'none' && +c.opacity > .05; };
+  const huelle = innerWidth < 900 ? '.kopf__titel, .kopf__aktion, .griff, .dock__search, .nav' : '.nav, .topbar__search, .kopf__titel, .mood, .topbar .sysbtn, .kopf .sysbtn, .hdl, .panel-projekte, .panel-next, .fokus, .omini, .zurueck';
+  document.querySelectorAll(huelle).forEach((e, i) => { if (sicht(e)) k.push({ id: 'huelle' + i, art: (e.className.toString().split(' ')[0] || e.tagName), r: q(e) }); });
   document.querySelectorAll('.o3tag--projekt').forEach((e) => { const p = e.querySelector('.o3tag__pill'); if (p && getComputedStyle(p).visibility !== 'hidden' && p.getClientRects().length) k.push({ id: e.dataset.id, art: 'etikett', r: q(p) }); const z = e.querySelector('.o3tag__badge'); if (z) k.push({ id: e.dataset.id, art: 'abzeichen', r: q(z) }); });
   const h = document.querySelector('.o3core--hq .o3core__label'); if (h) k.push({ id: 'hq', art: 'hq-kapsel', r: q(h) });
   const s = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
-  const paare = []; for (let i = 0; i < k.length; i++) for (let j = i + 1; j < k.length; j++) { if (k[i].id === k[j].id) continue; const f = s(k[i].r, k[j].r); if (f > 1) paare.push({ a: k[i].id + '/' + k[i].art, b: k[j].id + '/' + k[j].art, px2: Math.round(f) }); }
+  const paare = []; for (let i = 0; i < k.length; i++) for (let j = i + 1; j < k.length; j++) { if (k[i].id === k[j].id || (k[i].art !== 'etikett' && k[j].art !== 'etikett')) continue; const f = s(k[i].r, k[j].r); if (f > 1) paare.push({ a: k[i].id + '/' + k[i].art, b: k[j].id + '/' + k[j].art, px2: Math.round(f) }); }
   return { kaesten: k.length, etiketten: k.filter((x) => x.art === 'etikett').length, ueberdeckungen: paare }; })()`;
+/** Kamera auf `yaw` drehen, rechnen, der Auflösung der Überdeckungen Zeit lassen (sie läuft höchstens alle 240 ms und wirkt im nächsten Bild), messen */
+const lagenMessen = async (b, n = 10) => { const lagen = [];
+  for (let i = 0; i <= n; i++) { const yaw = -1.1 + 2.2 * i / n;
+    await b.js(`(() => { const o = window.__orbit; o.yaw = ${yaw.toFixed(3)}; o.yawV = 0; o.lastInput = o.t; o.advance(100); o.advance(100); o.advance(100); })()`);
+    await schlaf(300); await b.js('window.__orbit.advance(16)'); await schlaf(60); await b.js('window.__orbit.advance(16)'); await schlaf(60);
+    lagen.push({ yaw: Number(yaw.toFixed(2)), ...(await b.js(UEBERDECKUNG)) }); }
+  return { lagen: lagen.length, etiketten: lagen[0].etiketten, mit_ueberdeckung: lagen.filter((x) => x.ueberdeckungen.length).length, paare_gesamt: lagen.reduce((s2, x) => s2 + x.ueberdeckungen.length, 0), mit_huelle: lagen.reduce((s2, x) => s2 + x.ueberdeckungen.filter((u) => /huelle/.test(u.a + u.b)).length, 0), beispiele: lagen.flatMap((x) => x.ueberdeckungen.map((u) => ({ yaw: x.yaw, ...u }))).slice(0, 12) }; };
 
 async function d1j(ordner, { menge, namen }) {
   const out = path.resolve(ordner); const werte = { menge, ...(namen ? { namen: namen.map((n) => n.name) } : {}) };
@@ -502,12 +516,7 @@ async function d1j(ordner, { menge, namen }) {
           await fest(b, 2500);
           await ansicht(b, `uebersicht-${menge}`);
           if (menge === 20) {
-            if (!mobile) {
-              const lagen = [];
-              for (let i = 0; i <= 10; i++) { const yaw = -1.1 + 2.2 * i / 10; lagen.push({ yaw: Number(yaw.toFixed(2)), ...(await b.js(`(() => { const o = window.__orbit; o.yaw = ${yaw.toFixed(3)}; o.yawV = 0; o.lastInput = o.t; o.advance(100); o.advance(100); o.advance(100); return new Promise((ok) => setTimeout(() => ok(${UEBERDECKUNG}), 400)); })()`)) }); }
-              v.ueberdeckung = { lagen: lagen.length, etiketten: lagen[0].etiketten, mit_ueberdeckung: lagen.filter((x) => x.ueberdeckungen.length).length, paare_gesamt: lagen.reduce((n, x) => n + x.ueberdeckungen.length, 0), beispiele: lagen.flatMap((x) => x.ueberdeckungen.map((u) => ({ yaw: x.yaw, ...u }))).slice(0, 12) };
-              speichere();
-            }
+            if (!mobile) { v.ueberdeckung = await lagenMessen(b); speichere(); }
             continue;
           }
           // Fokus (Desktop: Ebene rechts, Handy: Blatt)
@@ -588,6 +597,39 @@ async function h3Platz4(namen) {
   return werte;
 }
 
+/** --d1j-zaehlen <ordner>: je Menge (5, 10, 15, 20) und Breite (390, 1024, 1440), Dunkel: Flächen mit backdrop-filter in Übersicht, HQ
+ *  (Ebene „Als Nächstes“ bzw. Blatt) und offener Suche, dazu die Überdeckungen der Etiketten in 11 Kameralagen. Schreibt zaehlung.json. */
+async function zaehlen(ordner) {
+  const werte = {}; const nur = arg('breiten', '').split(',').filter(Boolean).map(Number);
+  const speichere = () => { fs.mkdirSync(path.resolve(ordner), { recursive: true }); fs.writeFileSync(path.join(path.resolve(ordner), 'zaehlung.json'), JSON.stringify(werte, null, 1)); };
+  for (const menge of arg('mengen', '5,10,15,20').split(',').map(Number)) {
+    const s3 = await starte(WEB3D, { projekte: menge });
+    try {
+      for (const [w, h, dpr] of [[390, 844, 2], [1024, 768, 1], [1440, 900, 1]]) {
+        if (nur.length && !nur.includes(w)) continue;
+        console.log(`Zählung ${menge} Projekte, Breite ${w}`);
+        const mobile = w < 900; const v = werte[`${menge}_${w}`] = {};
+        const b = await browser({ width: w, height: h, dpr, mobile, scheme: 'dark', kopf: s3.kopf });
+        try {
+          await b.gehe(s3.origin + `/?tier=${arg('stufe', 'mittel')}&adapt=0`, 800); await dreiD(b); await fest(b, 2500);
+          v.projekte = await b.js(`document.querySelectorAll('.o3tag--projekt').length`); v.klasse_dicht = await b.js(`document.querySelector('.o3').classList.contains('o3--kapseln-dicht')`);
+          v.unschaerfe = { uebersicht: await b.js(BLUR) };
+          v.ueberdeckung = await lagenMessen(b);
+          await b.js(`(() => { const o = window.__orbit; o.yaw = 0; o.advance(100); })()`); await fest(b, 1000);
+          await klick(b, '.o3core--hq'); await schlaf(1500); await fest(b, 300); v.unschaerfe.hq = await b.js(BLUR);
+          if (mobile) { await b.js('window.scrollTo(0, 0)'); await schlaf(1000); } else { await b.taste('Escape'); await schlaf(600); }
+          await klick(b, mobile ? '.dock__search' : '.topbar__search'); await b.bis(`!!document.querySelector('.pal__in input')`, 20000, 'Suche offen'); await schlaf(800); await fest(b, 200);
+          v.unschaerfe.suche = await b.js(BLUR);
+          v.groesster_wert = Math.max(...Object.values(v.unschaerfe).map((x) => x.anzahl)); v.budget = mobile ? 4 : 13;
+        } catch (err) { v.fehler = String(err.message || err); console.error('  Fehler:', err.message || err); }
+        if (b.konsole.length) v.konsole = [...new Set(b.konsole)].slice(0, 3);
+        await b.ende(); speichere();
+      }
+    } finally { await s3.stopp(); }
+  }
+  return werte;
+}
+
 // ---------- Pausieren ----------
 /** Zählt, wie viele Bilder die Szene in einem Zeitfenster rechnet (nur im Belege-Build: Zugang über window.__orbit). */
 async function pause(s3) {
@@ -653,13 +695,14 @@ const median = (l) => [...l].sort((x, y) => x - y)[Math.floor(l.length / 2)];
 // ---------- Ablauf ----------
 const s = await starte();
 const s3 = (BILDER || PAUSE || D1I) && WEB3D ? await starte(WEB3D) : s;
-if ((D1I || D1J) && !WEB3D) { await s.stopp(); console.error('--d1i und --d1j brauchen --web3d (Belege-Build mit Prüfschalter).'); process.exit(2); }
+if ((D1I || D1J || arg('d1j-zaehlen', null)) && !WEB3D) { await s.stopp(); console.error('--d1i und --d1j brauchen --web3d (Belege-Build mit Prüfschalter).'); process.exit(2); }
 const sOhneBf = D1I && OHNE_BF ? await starte(OHNE_BF) : null;
 const bericht = { zeit: new Date().toISOString(), last_beim_start: last(), build: path.relative(REPO, WEB), ...(WEB3D ? { build_3d_bilder: path.relative(REPO, WEB3D) } : {}), chrom: path.basename(path.dirname(path.dirname(CHROME))) };
 try {
   if (BILDER) bericht.bilder = await bilder(s, s3, BILDER);
   if (PAUSE) bericht.pause = await pause(s3);
   if (D1I) bericht.d1i = await d1i(s, s3, sOhneBf, D1I);
+  if (arg('d1j-zaehlen', null)) bericht.zaehlung = await zaehlen(arg('d1j-zaehlen', ''));
   if (D1J) {
     bericht.d1j = await d1j(D1J, { menge: MENGE, namen: MENGE === 20 ? null : NAMEN });
     if (MENGE !== 20 && !process.argv.includes('--ohne-h3')) bericht.d1j.h3_platz4 = await h3Platz4(NAMEN);

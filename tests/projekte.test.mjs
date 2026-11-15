@@ -113,3 +113,12 @@ test('Testdaten 5 Projekte und Namen: delta, epsilon dazu; Namen, Status, Farbe,
     assert.ok(s.orbit.objekte.some((x) => x.projekt === 'delta' && x.art === 'entwurf'), 'delta hat einen Entwurf');
   } finally { aufraeumen(f.heim); }
 });
+
+test('Testdaten 10 und 15 Projekte: die ersten Testprojekte von 20, 10 bzw. 15 sichtbar', async () => {
+  // 10 sichtbar, 11 Teilnehmer (t07 hält seinen Platz): schon zwei Bahnen
+  for (const [menge, bahn1] of [[10, true], [15, true]]) {
+    const f = baueHeim('p' + menge, { projekte: menge });
+    try { const o = (await scanneHeim(f)).orbit.projekte; assert.equal(o.length, menge, o.map((p) => p.slug).join()); assert.equal(o.some((p) => p.platz.bahn === 1), bahn1); }
+    finally { aufraeumen(f.heim); }
+  }
+});

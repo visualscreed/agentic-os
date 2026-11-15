@@ -189,6 +189,25 @@ test('Etiketten D1j: das eigene Abzeichen ist für das eigene Etikett kein Hinde
   assert.deepEqual([...E.loeseUeberdeckungen([k('b', 0, 0)], new Map([['b', k('b', 0, 100)]]), [eigenes])], ['b'], 'fremdes Abzeichen bleibt Hindernis');
 });
 
+test('Etiketten D1j Desktop: sind beide Seiten belegt, rückt das Etikett seitlich aus (höchstens maxDx, im Rahmen); Hindernisse der Hülle zählen', () => {
+  const k = (id, l, t, z) => ({ id, l, t, r: l + 100, b: t + 30, z });
+  const rahmen = { l: 0, t: 0, r: 1000, b: 800 };
+  // a vorn bei 200; b dahinter überlappt a auf beiden Seiten → rückt nach rechts neben a (a.r = 300 → b.l = 302)
+  const basis = [k('a', 200, 100, 0.1), k('b', 250, 105, 0.5)];
+  const gegen = new Map([['a', k('a', 200, 200, 0.1)], ['b', k('b', 250, 200, 0.5)]]);
+  const g = E.ordneEtiketten(basis, gegen, [{ l: 200, t: 190, r: 360, b: 240 }], rahmen, 80);
+  assert.deepEqual(g.get('a'), { seite: false, dx: 0 });
+  assert.deepEqual(g.get('b'), { seite: false, dx: 52 }, 'kleinster freier Versatz');
+  // Hindernis der Hülle (Navigation) unter dem Wunschplatz: Wechsel auf die Gegenseite
+  const n = E.ordneEtiketten([k('c', 400, 700, 0.2)], new Map([['c', k('c', 400, 600, 0.2)]]), [{ l: 300, t: 690, r: 700, b: 800 }], rahmen, 80);
+  assert.deepEqual(n.get('c'), { seite: true, dx: 0 });
+  // nichts frei innerhalb maxDx bzw. im Rahmen: bleibt, wo es ist
+  const voll = E.ordneEtiketten([k('d', 0, 0, 0.1), k('e', 0, 0, 0.2)], new Map(), [], { l: 0, t: 0, r: 120, b: 800 }, 80);
+  assert.deepEqual(voll.get('e'), { seite: false, dx: 0 });
+  // loeseUeberdeckungen bleibt dieselbe Regel ohne Versatz (Handy)
+  assert.deepEqual([...E.loeseUeberdeckungen(basis, gegen, [])], ['b']);
+});
+
 // ───────────────────────── Schutz gegen Ausreißer ─────────────────────────
 
 test('Schutz: die Ansatzstellen in den Shadern des installierten three-Pakets sind noch da', async () => {

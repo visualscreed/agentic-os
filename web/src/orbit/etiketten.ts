@@ -79,3 +79,33 @@ export function loeseUeberdeckungen(basis: Kasten[], gegenseite: Map<string, Kas
   }
   return wechsel;
 }
+
+/** Lage eines Etiketts am Desktop nach der Auflösung: `seite` = auf die Gegenseite gewechselt, `dx` = seitlicher Versatz der Kapsel (Pixel) */
+export interface Lage { seite: boolean; dx: number }
+
+/**
+ * Desktop: wie `loeseUeberdeckungen`, mit einem dritten Ausweg. Sind Wunschseite und Gegenseite belegt, rückt die Kapsel seitlich aus,
+ * so wenig wie nötig (höchstens `maxDx`, ganz im `rahmen`): zuerst auf der Wunschseite, dann auf der Gegenseite. Findet sich nichts,
+ * bleibt sie auf der Wunschseite (das vordere Etikett liegt dann oben). Hindernisse: HQ-Zeile, fremde Zahl-Abzeichen und die Flächen der
+ * Hülle (Navigation, Suche, Kapseln, offene Ebenen). Liefert die Lage je Kennung.
+ */
+export function ordneEtiketten(basis: Kasten[], gegenseite: Map<string, Kasten>, fest: Hindernis[], rahmen: Rechteck, maxDx: number): Map<string, Lage> {
+  const gesetzt: Rechteck[] = []; const lage = new Map<string, Lage>();
+  const im = (k: Rechteck) => k.l >= rahmen.l && k.r <= rahmen.r && k.t >= rahmen.t && k.b <= rahmen.b;
+  const blocker = (k: Kasten): Rechteck[] => [...gesetzt.filter((g) => schneidet(k, g)), ...fest.filter((f) => f.id !== k.id && schneidet(k, f))];
+  const schiebe = (k: Kasten, dx: number): Kasten => ({ ...k, l: k.l + dx, r: k.r + dx });
+  for (const k of [...basis].sort((a, b) => a.z - b.z)) {
+    const g = gegenseite.get(k.id);
+    if (!blocker(k).length) { gesetzt.push(k); lage.set(k.id, { seite: false, dx: 0 }); continue; }
+    if (g && !blocker(g).length) { gesetzt.push(g); lage.set(k.id, { seite: true, dx: 0 }); continue; }
+    let best: { k: Kasten; seite: boolean; dx: number } | null = null;
+    for (const [q, seite] of [[k, false], [g, true]] as const) {
+      if (!q) continue;
+      // Kandidaten: links bzw. rechts neben jedes Hindernis, das die Kapsel trifft; kleinster freier Versatz gewinnt
+      const dxe = blocker(q).flatMap((b) => [b.l - 2 - q.r, b.r + 2 - q.l]).filter((d) => Math.abs(d) <= maxDx).sort((a, b) => Math.abs(a) - Math.abs(b));
+      for (const dx of dxe) { const v = schiebe(q, dx); if (im(v) && !blocker(v).length) { if (!best || Math.abs(dx) < Math.abs(best.dx)) best = { k: v, seite, dx }; break; } }
+    }
+    if (best) { gesetzt.push(best.k); lage.set(k.id, { seite: best.seite, dx: best.dx }); } else { gesetzt.push(k); lage.set(k.id, { seite: false, dx: 0 }); }
+  }
+  return lage;
+}

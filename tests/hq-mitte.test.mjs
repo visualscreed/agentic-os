@@ -232,7 +232,7 @@ test('3D-Hülle: HQ-Zeile, Lichtpunkte und „neu“ aus ProjektLage.neu, Vorlad
   assert.doesNotMatch(o3, /o3tag__more/, '„+N“ zählt Neues, nicht den Rest');
   assert.match(o3, /void import\('\.\.\/\.\.\/views\/Projekte'\); \}, VORLADEN_MS\)/); assert.match(o3, /const VORLADEN_MS = 1500;/);
   assert.match(o3, /fokusObjekteProjekt\(punkte, fokusProjekt, artFilter\)\.length - fan\.length/, '„Weitere N Objekte“: nur echte Punkte der Gerätestufe');
-  assert.match(o3, /wunschOben\(/); assert.match(o3, /loeseUeberdeckungen\(/); assert.match(o3, /const UEBERDECKUNG_MS = 240;/);
+  assert.match(o3, /wunschOben\(/); assert.match(o3, /ordneEtiketten\(/); assert.match(o3, /const UEBERDECKUNG_MS = 240;/);
   for (const f of ['src/components/FokusKarte.tsx', 'src/components/ProjektSheet.tsx']) {
     const t = lies(path.join(WEB, f));
     assert.doesNotMatch(t, /o\.neu\)\.length/, f + ': „neu“ wird nicht selbst gezählt');

@@ -161,8 +161,9 @@ export const zeichenGedaempft = (gedaempft: boolean, dim: number): boolean => ge
 /** Farbe des Zeichens auf der Kugel je Stimmung (farbe = [dunkel, hell, Körper] des Projekts; gedaempft = pausiert/abgeschlossen mit Offenem).
  *  Dunkel: immer Weiß. Abweichung von SPEC 3.1 (Akzentton farbe[0]), weil H3 (≥ 3 : 1 im Bild) vorgeht: Im Fokus liegt je nach Platz ein
  *  Glanzlicht des Nachtglases unter dem Zeichen (Kugel L ≈ 0,2); der Akzentton fiel dort auf 2,45 : 1. Weiß gemessen (Belege D1j, Smaragd im
- *  Fokus an Platz 4, gedämpft und ungedämpft gleich): Strichkern 3,6 : 1, Median aller Glyphen-Pixel 3,3 : 1 (1440) bzw. 2,8 : 1 (390); in der
- *  Übersicht liegt Smaragd darunter (docs/belege/hq-mitte/README.md, H3).
+ *  Fokus an Platz 4, gedämpft und ungedämpft gleich): Strichkern 3,6 : 1, Median aller Glyphen-Pixel 3,3 : 1 (1440) bzw. 2,8 : 1 (390).
+ *  H3b: H3 gilt im Fokus und in der Nahsicht (gemessen Strichkern 3,2 bis 5,9 : 1 in Dunkel, 3,75 bis 5,4 : 1 in Hell); in der Übersicht ist das
+ *  Zeichen wenige Pixel groß und Dekor (Canvas aria-hidden, dort je nach Farbe und Größe 1,0 bis 6 : 1), die Identität tragen die Marken im DOM (AA).
  *  Hell: Weiß oder Tinte, je nachdem, was gegen den Kugelton mehr Kontrast hat (Gravur im Farbglas).
  *  kontur = die andere der beiden neutralen Farben (die mit mehr Kontrast zur Füllung). In Dunkel also Tinte um Weiß: Sie trennt das Zeichen
  *  gerade dort vom Glanzlicht, wo Weiß auf Weiß träfe; die Identität trägt weiter die Kugel und die Marke im DOM. */
