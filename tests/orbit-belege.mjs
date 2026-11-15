@@ -57,8 +57,16 @@ const HELL_LH = process.argv.includes('--hell'); // Lighthouse misst sonst die d
 const D1I = arg('d1i', null);
 const D1J = arg('d1j', null);
 const MENGE = Number(arg('projekte', 5)); // --d1j: 5 (Übersicht, Fokus, HQ, Leiste, Pausiert, 2D) oder 20 (Übersicht, Überdeckungen am Desktop)
-/** --register <datei>: nur name, status, farbe, zeichen der ersten 5 Einträge (read-only), als Namen der Testdaten */
-const NAMEN = arg('register', null) ? JSON.parse(fs.readFileSync(arg('register', ''), 'utf8')).projekte.slice(0, 5).map(({ name, status, farbe, zeichen }) => ({ name, status, farbe, zeichen })) : null;
+/** --register <datei>: nur name, status, farbe, zeichen der ersten 5 Einträge (read-only), als Namen der Testdaten. Belege im Repo nur mit Testnamen
+ *  (Entscheidung Tristan 14.11.2026): Dateien unter ~/hq/ und das echte Register (projekte.json außerhalb von tests/) werden abgelehnt. */
+const REGISTER = arg('register', null);
+if (REGISTER) {
+  const echt = fs.realpathSync(path.resolve(REGISTER)); const hq = path.join(process.env.HOME || '/nonexistent', 'hq') + path.sep;
+  if (echt.startsWith(hq) || (path.basename(echt) === 'projekte.json' && !echt.startsWith(path.join(REPO, 'tests') + path.sep))) {
+    console.error(`--register ${REGISTER}: abgelehnt. Belege im Repo zeigen nur Testnamen; das echte Register (~/hq/…) darf hier nicht gelesen werden. Nimm tests/belege-namen.json.`); process.exit(2);
+  }
+}
+const NAMEN = REGISTER ? JSON.parse(fs.readFileSync(arg('register', ''), 'utf8')).projekte.slice(0, 5).map(({ name, status, farbe, zeichen }) => ({ name, status, farbe, zeichen })) : null;
 const OHNE_BF = arg('ohne-bf', null) ? path.resolve(arg('ohne-bf', '')) : null;
 const LAST_MAX = Number(arg('last-max', 0)); // 0 = Last nicht prüfen
 const LAST_WARTEN = Number(arg('last-warten', 20)) * 60000;
@@ -308,12 +316,14 @@ const TEXTE = `(() => { const res = []; const w = document.createTreeWalker(docu
 /** Kontrast (WCAG 2.x) aller sichtbaren Texte der Ansicht gegen den fotografierten Hintergrund: Text per CSSOM durchsichtig, Bild, Text zurück.
  *  Wert je Text = 5. Perzentil der Pixel unter der Glyphenbox (Rechteck um 1 px verkleinert). Soll: 4,5 : 1, große Schrift (ab 24 px bzw. 18,66 px fett) 3 : 1. */
 async function kontrast(b) {
-  await b.js(`document.getAnimations().forEach((a) => { try { a.pause(); } catch { /* egal */ } })`);
+  // Nur laufende Animationen anhalten und genau diese danach fortsetzen: play() auf einer beendeten Animation startet sie neu (Fund D1j: die
+  // Kapseln .hdl liefen mit ihrer Einblendung von vorn an und fehlten in der folgenden Zählung der Unschärfe)
+  await b.js(`window.__angehalten = document.getAnimations().filter((a) => a.playState === 'running'); window.__angehalten.forEach((a) => { try { a.pause(); } catch { /* egal */ } })`);
   const els = await b.js(TEXTE);
   await b.js(`(() => { const s = new CSSStyleSheet(); s.replaceSync('*, *::before, *::after { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; caret-color: transparent !important; }'); window.__ohneText = s; document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; })()`);
   await schlaf(350);
   const bild = pngLesen(await b.bildDaten());
-  await b.js(`(() => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== window.__ohneText); document.getAnimations().forEach((a) => { try { a.play(); } catch { /* egal */ } }); })()`);
+  await b.js(`(() => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== window.__ohneText); (window.__angehalten || []).forEach((a) => { try { a.play(); } catch { /* egal */ } }); })()`);
   await schlaf(150);
   const S = b.dpr; const zeilen = [];
   for (const e of els) {
