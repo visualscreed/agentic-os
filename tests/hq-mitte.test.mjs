@@ -182,6 +182,13 @@ test('H3: Zeichen auf der Kugel mindestens 3 : 1 in beiden Stimmungen, für den 
   const sz = lies(path.join(WEB, 'src/orbit/orbit3d/scene.ts'));
   assert.match(sz, /ao\.form\.gedaempft\(zeichenGedaempft\(ao\.a\.gedaempft, ao\.dim\)\);/, 'Szene: Zeichenfarbe je Bild nach der gezeichneten Dämpfung');
   assert.equal(PROJEKT.ringBereit, 0.1); assert.equal(PROJEKT.innerK, 0.5);
+  // Fix-Runde 3 (Variante b): In Dunkel steht farbe[0] nur mit mindestens 4 : 1 gegen das Modell (Reserve für Glanzlichter im Fokus), sonst Weiß
+  assert.equal(ZEICHEN.minAkzentDunkel, 4);
+  for (const f of faelle) for (const ged of [false, true]) {
+    const modell = misch(ZEICHEN.dunkel.grund, f[2], ZEICHEN.dunkel.anteil); const z = zeichenFarbe(f, 'dunkel', ged).fill;
+    assert.ok(kontrast(z, modell) >= 4, 'dunkel 4 : 1 ' + f);
+    assert.equal(z, kontrast(f[0], modell) >= 4 ? f[0] : '#ffffff', 'dunkel: Akzentton nur mit Reserve ' + f);
+  }
 });
 
 test('Szene D1j im Code: HQ-Kreisel in der Mitte, Abgleich über die Kennung, Schutz bleibt verdrahtet', () => {

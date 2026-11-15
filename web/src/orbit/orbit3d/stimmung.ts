@@ -142,6 +142,9 @@ export const PROJEKT = { innerK: 0.5, ringBereit: 0.10, ringWartet: 0.95, gedaem
 export const ZEICHEN = {
   dunkel: { grund: '#060a12', anteil: 0.42 }, hell: { weiss: 0, weissGedaempft: 0.5 },
   weiss: '#ffffff', tinte: '#0b0f18', min: 3, konturPx: 5, konturDeckkraft: 0.45,
+  /** Dunkel: Akzentton farbe[0] nur mit dieser Reserve gegen das Modell, sonst Weiß. Im Fokus liegt je nach Platz ein Glanzlicht des Nachtglases
+   *  unter dem Zeichen (gemessen Kugel L 0,18 bis 0,20 statt 0,11 bis 0,14); knappe Akzenttöne fielen dort unter 3 : 1 (Smaragd 2,47, Tanne 2,91). */
+  minAkzentDunkel: 4,
 } as const;
 
 const kanal = (hex: string, i: number) => parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16);
@@ -159,13 +162,13 @@ export function kugelTon(farbe: readonly [string, string, string], stimmung: 'du
  *  im Fokus hebt die Szene die Dämpfung auf (dim → 1), dann gilt der ungedämpfte Ton. Schwelle = Mitte zwischen voll und gedämpft. */
 export const zeichenGedaempft = (gedaempft: boolean, dim: number): boolean => gedaempft && dim < (1 + PROJEKT.gedaempftKoerper) / 2;
 /** Farbe des Zeichens auf der Kugel je Stimmung (farbe = [dunkel, hell, Körper] des Projekts; gedaempft = pausiert/abgeschlossen mit Offenem).
- *  Dunkel: Akzentton farbe[0], wenn er gegen den Kugelton 3 : 1 erreicht, sonst Weiß.
+ *  Dunkel: Akzentton farbe[0], wenn er gegen den Kugelton 4 : 1 erreicht (Reserve für Glanzlichter, minAkzentDunkel), sonst Weiß.
  *  Hell: Weiß oder Tinte, je nachdem, was gegen den Kugelton mehr Kontrast hat (Gravur im Farbglas).
  *  kontur = die andere der beiden neutralen Farben (die mit mehr Kontrast zur Füllung): trennt das Zeichen von Glanzlichtern. */
 export function zeichenFarbe(farbe: readonly [string, string, string], stimmung: 'dunkel' | 'hell', gedaempft = false): { fill: string; kontur: string } {
   const Z = ZEICHEN; const kugel = kugelTon(farbe, stimmung, gedaempft);
   const fill = stimmung === 'dunkel'
-    ? (kontrast(farbe[0], kugel) >= Z.min ? farbe[0] : Z.weiss)
+    ? (kontrast(farbe[0], kugel) >= Z.minAkzentDunkel ? farbe[0] : Z.weiss)
     : (kontrast(Z.weiss, kugel) >= kontrast(Z.tinte, kugel) ? Z.weiss : Z.tinte);
   return { fill, kontur: kontrast(Z.weiss, fill) >= kontrast(Z.tinte, fill) ? Z.weiss : Z.tinte };
 }
