@@ -517,8 +517,7 @@ async function d1j(ordner, { menge, namen }) {
           await ansicht(b, `uebersicht-${menge}`);
           if (menge === 20) {
             if (!mobile) { v.ueberdeckung = await lagenMessen(b); speichere(); }
-            continue;
-          }
+          } else {
           // Fokus (Desktop: Ebene rechts, Handy: Blatt)
           await klick(b, `.o3tag--projekt[data-id="${fokusId}"]`); await b.bis(`!!document.querySelector('.fokus') || !!document.querySelector('.o3tag--projekt.is-on')`, 10000, 'Fokus'); await schlaf(700); await fest(b, 4500);
           for (let i = 0; i < 3 && Math.abs((await b.js('window.__orbit.focusAmt()')) - 1) > 0.01; i++) await fest(b, 2000);
@@ -548,6 +547,7 @@ async function d1j(ordner, { menge, namen }) {
           }
           v.pausiert = await b.js(`(() => { const e = document.querySelector('.o3tag--projekt[data-id="beta"]'); const z = document.querySelector('#lay-projekte .pz--ged'); return { etikett: e ? { gedaempft: e.classList.contains('o3tag--ged'), zeile: e.querySelector('.o3tag__state')?.textContent || '' } : null, liste: z?.textContent?.trim().slice(0, 60) || null }; })()`);
           await ansicht(b, 'pausiert', { zeichen: !mobile });
+          } // 20 Projekte: nur Übersicht und Überdeckungen; der Browser endet in jedem Fall unten (sonst blieb der Lauf am Ende hängen)
         } catch (err) { v.fehler_3d = String(err.message || err); console.error('  Fehler 3D:', err.message || err); }
         if (b.konsole.length) v.konsole_3d = [...new Set(b.konsole)].slice(0, 3);
         await b.ende(); speichere();
