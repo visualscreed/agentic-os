@@ -174,7 +174,5 @@
 .omini__a .pmark--ged { outline-width: 1px; }
 .omini--dicht .omini__a { width: 28px; height: 28px; margin: -14px 0 0 -14px; }
 
-/* Handy: Blatt deckt die Bühne ganz ab → Bühne ausblenden. Grund: lange Glasblätter (> ~4096 Gerätepixel) verlieren im Software-Renderer die Unschärfe, die Szene schien scharf durch. */
-@media (max-width: 899.98px) { .heute[data-tief='1'] .o3wrap { visibility: hidden; } }
 /* Ab 11 Projekten sind die Körper klein: das Abzeichen eines Etiketts, das ÜBER dem Körper steht, rückt nach unten rechts (sonst deckt es die eigene Marke ab) */
 .o3--viele .o3tag--up .o3tag__badge { top: auto; bottom: -2px; }

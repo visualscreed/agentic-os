@@ -76,3 +76,40 @@ test('Register: farbe und zeichen geprüft, Slug „hq“ reserviert, Stand lief
     assert.deepEqual(s.orbit.projekte.map((p) => [p.slug, p.zeichen]), [['x', 'X'], ['y', 'Q']]);
   } finally { aufraeumen(f.heim); }
 });
+
+/** Testdaten (Aufgabe 8): Fixture mit 5 bzw. 20 Projekten, gescannt wie im Betrieb */
+async function scanneHeim(f) {
+  const cfg = testConfig(f.heim, null);
+  const index = erstelleIndex({ config: cfg, pfade: erstellePfadWaechter(cfg), text: erstelleTextFilter(cfg), zustand: erstelleZustand(cfg.zustand), log: { info() {}, warn() {}, fehler() {} } });
+  return index.scanne();
+}
+
+test('Testdaten 20 Projekte: 20 Teilnehmer, 19 sichtbar, äußere Bahn, Gedämpfte mit Offenem bzw. Artefakt', async () => {
+  const f = baueHeim('p20', { projekte: 20 });
+  try {
+    const s = await scanneHeim(f); const o = s.orbit.projekte; const by = Object.fromEntries(o.map((p) => [p.slug, p]));
+    assert.equal(o.length, 19, o.map((p) => p.slug).join());
+    assert.equal(Math.max(...o.map((p) => p.platz.index)), 19);
+    assert.ok(o.some((p) => p.platz.bahn === 1), 'ein Projekt auf der äußeren Bahn');
+    assert.ok(by.t08?.gedaempft && by.t08.offen === 1, 't08 pausiert mit offener Frage');
+    assert.ok(by.t09?.gedaempft, 't09 abgeschlossen mit Artefakt von gestern');
+    assert.ok(!by.t21 && !by.t07, 't21 kein Teilnehmer, t07 leerer Platz');
+    assert.equal(s.registerIntern.projekte.length, 21);
+    assert.ok(o.some((p) => /\(/.test(p.name)) && o.some((p) => p.name.length > 24), 'ein Name mit Klammerzusatz, ein langer Name');
+    assert.equal(o.filter((p) => p.ueberfaellig > 0 && /^t\d/.test(p.slug)).length, 1, 'eine überfällige Frage unter den erzeugten Projekten');
+    assert.equal(o.filter((p) => /^t\d/.test(p.slug)).reduce((n, p) => n + p.offen, 0), 5, 'fünf offene Fragen verteilt');
+  } finally { aufraeumen(f.heim); }
+});
+
+test('Testdaten 5 Projekte und Namen: delta, epsilon dazu; Namen, Status, Farbe, Zeichen der ersten Einträge gesetzt', async () => {
+  const f = baueHeim('p5', { projekte: 5, namen: [{ name: 'Nordlicht Studio', farbe: ['#4fe0b8', '#0a6650', '#0aa57f'] }, { name: 'Bergpfad Reisen', status: 'pausiert' }, { name: 'Kiesel', zeichen: 'KI' }] });
+  try {
+    const s = await scanneHeim(f); const o = s.orbit.projekte; const by = Object.fromEntries(o.map((p) => [p.slug, p]));
+    assert.deepEqual(o.map((p) => p.slug), ['alpha', 'beta', 'gamma', 'delta', 'epsilon']);
+    assert.deepEqual([by.alpha.name, by.alpha.zeichen, by.alpha.farbe[0]], ['Nordlicht Studio', 'NS', '#4fe0b8']);
+    assert.deepEqual([by.beta.name, by.beta.status, by.beta.gedaempft], ['Bergpfad Reisen', 'pausiert', true]);
+    assert.equal(by.gamma.zeichen, 'KI');
+    assert.equal(by.epsilon.offen, 1); assert.equal(by.epsilon.ueberfaellig, 0);
+    assert.ok(s.orbit.objekte.some((x) => x.projekt === 'delta' && x.art === 'entwurf'), 'delta hat einen Entwurf');
+  } finally { aufraeumen(f.heim); }
+});

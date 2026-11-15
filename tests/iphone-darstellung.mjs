@@ -12,7 +12,7 @@
 // Teile:
 //   leinwand    Nach einer Größenänderung (auch einer ohne Änderung) und in jedem Bild einer Fokusfahrt ist die Leinwand gezeichnet, nie schwarz.
 //   helligkeit  Die Szene bleibt im erlaubten Helligkeitsbereich (Gleitkomma-Ziel ausgelesen, beide Stimmungen). Ein künstlich eingespeister
-//               Ausreißer an einem Agenten (sehr groß, unendlich, ungültig) macht das Bild weder schwarz noch weiß.
+//               Ausreißer an einem Projekt (sehr groß, unendlich, ungültig) macht das Bild weder schwarz noch weiß.
 //   qualitaet   Künstliche Absenkung über eingespeiste Messwerte: Effekte fallen weg, die Auflösung der Leinwand bleibt (nie unter 1,5 auf
 //               Retina); mit gutem Takt erholt sich die Stufe wieder bis ganz oben. Dazu Geräteklasse „hoch“ (Dichte 2 → 1,5 → 2) und „niedrig“.
 //   kontext     Verlorener Grafikkontext: Die Szene wird neu aufgebaut, in richtiger Auflösung; nach dem dritten Verlust bleibt es bei 2D.
@@ -75,7 +75,7 @@ async function leinwand(browser, s) {
   await js(page, `(() => { const b = document.querySelector('.buehne'); b.style.height = ''; b.style.minHeight = ''; })()`); await schlaf(600);
   r.zurueck = await js(page, `(() => { const o = window.__orbit; const c = document.querySelector('.o3__canvas'); return { breite: c.width, hoehe: c.height, soll: [Math.round(o.w * o.dpr), Math.round(o.h * o.dpr)] }; })()`);
   // 4) Fokusfahrt: jedes Bild der Fahrt lesen
-  await page.evaluate(() => document.querySelector('.o3tag[data-id="researcher"]').click()); await page.waitForSelector('.fokus', { timeout: 15000 }); await schlaf(300);
+  await page.evaluate(() => document.querySelector('.o3tag[data-id="alpha"]').click()); await page.waitForSelector('.fokus', { timeout: 15000 }); await schlaf(300);
   const fahrt = []; for (let i = 0; i < 24; i++) fahrt.push(await js(page, `(() => { window.__orbit.takt(true); window.__orbit.advance(50); return ${LESE}; })()`));
   r.fahrt = { bilder: fahrt.length, dunkelstes: Math.min(...fahrt.map((f) => f.mittel)), schwarz_max: Math.max(...fahrt.map((f) => f.schwarz)) };
   await fest(page, 3000);
@@ -102,10 +102,10 @@ async function helligkeit(browser, s) {
     const werte = [];
     for (let i = 0; i < 16; i++) werte.push(await js(page, `(() => { const o = window.__orbit; o.takt(true); o.yaw = ${(-1.1 + 2.2 * i / 15).toFixed(3)}; o.yawV = 0; o.lastInput = o.t; o.advance(100); return ${HDR}; })()`));
     await js(page, `(() => { const o = window.__orbit; o.yaw = 0; o.advance(100); })()`);
-    for (const id of ['librarian', 'researcher']) { await fokus(page, id, 3000); for (let i = 0; i < 6; i++) werte.push(await js(page, `(() => { window.__orbit.advance(100); return ${HDR}; })()`)); await page.evaluate(() => document.querySelector('.zurueck').click()); await schlaf(300); await fest(page, 2500); }
+    for (const id of ['gamma', 'alpha']) { await fokus(page, id, 3000); for (let i = 0; i < 6; i++) werte.push(await js(page, `(() => { window.__orbit.advance(100); return ${HDR}; })()`)); await page.evaluate(() => document.querySelector('.zurueck').click()); await schlaf(300); await fest(page, 2500); }
     r[name] = { bilder: werte.length, max: Math.max(...werte.map((w) => w.max)), nan: werte.reduce((a, w) => a + w.nan, 0), inf: werte.reduce((a, w) => a + w.inf, 0) };
     if (!hell) {
-      // Ausreißer einspeisen: Der GANZE Körper eines Agenten strahlt für ein Bild mit einem riesigen, unendlichen bzw. ungültigen Wert (schlimmster
+      // Ausreißer einspeisen: Der GANZE Körper eines Projekts strahlt für ein Bild mit einem riesigen, unendlichen bzw. ungültigen Wert (schlimmster
       // Fall; am iPhone waren es vermutlich wenige Pixel). Über onBeforeRender, also nach allem, was die Szene je Bild an den Materialien setzt.
       await js(page, `window.__speiseAus = (a, wert) => { const alt = []; a.g.traverse((q) => { if (q.material && q.material.isMeshPhysicalMaterial) { const m = q.material; alt.push([q, q.onBeforeRender, m, m.emissive.clone(), m.emissiveIntensity]); q.onBeforeRender = () => { m.emissive.setRGB(1, 1, 1); m.emissiveIntensity = wert; }; } });
         return () => { for (const [q, f, m, e, i] of alt) { q.onBeforeRender = f; m.emissive.copy(e); m.emissiveIntensity = i; } }; }`);
@@ -119,9 +119,9 @@ async function helligkeit(browser, s) {
           return out; })()`);
       }
       r.ausreisser = ausreisser;
-      // Glanzspitze nachstellen (vermutete Ursache am iPhone): wenige Pixel vor dem Körper des Librarian mit einem Wert weit über dem Bereich,
+      // Glanzspitze nachstellen (vermutete Ursache am iPhone): wenige Pixel vor dem Körper des Projekts gamma mit einem Wert weit über dem Bereich,
       // als eigenes kleines Flächenstück ohne den Schutz der Körper-Materialien. Hier greift nur die Nachbearbeitung (Klemme vor dem Bloom, Abschluss).
-      await js(page, `window.__funke = (wert, px) => { const o = window.__orbit; const a = o.agents.find((x) => x.a.id === 'librarian'); const Mesh = o.groundMesh.constructor, Flaeche = o.groundMesh.geometry.constructor, Mat = a.rimMat.constructor;
+      await js(page, `window.__funke = (wert, px) => { const o = window.__orbit; const a = o.agents.find((x) => x.a.id === 'gamma'); const Mesh = o.groundMesh.constructor, Flaeche = o.groundMesh.geometry.constructor, Mat = a.rimMat.constructor;
         const ort = a.g.position.clone(); const zurKamera = o.cam.position.clone().sub(ort).normalize(); ort.add(zurKamera);
         const d = o.cam.position.distanceTo(ort); const seite = 2 * d * Math.tan(o.cam.fov * Math.PI / 360) / o.h * (px / o.dpr);
         const m = new Mesh(new Flaeche(seite, seite), new Mat({ depthTest: false, vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'void main(){ gl_FragColor = vec4(vec3(' + wert.toFixed(1) + '), 1.0); }' }));
@@ -135,7 +135,7 @@ async function helligkeit(browser, s) {
       await js(page, `(() => { window.__weg = window.__funke(60000, 2); window.__orbit.advance(0); })()`);
       await bild(page, `390_glanzspitze-${NAME}.png`);
       await js(page, `(() => { window.__weg(); window.__orbit.advance(0); })()`);
-      await js(page, `(() => { const o = window.__orbit; window.__zurueck = window.__speiseAus(o.agents.find((x) => x.a.id === 'librarian'), 1e30); o.advance(0); })()`);
+      await js(page, `(() => { const o = window.__orbit; window.__zurueck = window.__speiseAus(o.agents.find((x) => x.a.id === 'gamma'), 1e30); o.advance(0); })()`);
       await bild(page, `390_ausreisser-${NAME}.png`);
       await js(page, `(() => { window.__zurueck(); window.__orbit.advance(0); })()`);
     }
@@ -145,7 +145,7 @@ async function helligkeit(browser, s) {
   for (const n of ['dunkel', 'hell']) pruefe(r[n].max <= 10 && r[n].nan === 0 && r[n].inf === 0, `${n}: größte Helligkeit der Szene ${r[n].max} (Grenze der Körper 8), kein NaN, kein Inf in ${r[n].bilder} Bildern`);
   for (const [art, je] of Object.entries(r.ausreisser)) {
     const w = Object.values(je); const heller = Math.max(...w.map((x) => x.mittel - x.normal)), weiss = Math.max(...w.map((x) => x.weiss - x.weiss_normal));
-    pruefe(w.every((x) => x.schwarz < .5 && x.mittel > 8), `Ausreißer „${art}“ am ganzen Körper, an jedem der ${w.length} Agenten: Bild nie schwarz (schwarzer Anteil höchstens ${Math.max(...w.map((x) => x.schwarz))})`);
+    pruefe(w.every((x) => x.schwarz < .5 && x.mittel > 8), `Ausreißer „${art}“ am ganzen Körper, an jedem der ${w.length} Projekte: Bild nie schwarz (schwarzer Anteil höchstens ${Math.max(...w.map((x) => x.schwarz))})`);
     // Grenze des schlimmsten Falls: Der Körper selbst darf für das eine Bild hell sein (er steht am Anschlag), das Bild als Ganzes nicht.
     // Ohne Schutz: ganzes Bild weiß (weißer Anteil 0,74) bzw. schwarz.
     pruefe(heller <= 26 && weiss <= .02, `Ausreißer „${art}“: Schaden begrenzt auf den Körper und einen Schein darum (Helligkeit des Bildes im Mittel um höchstens ${heller.toFixed(1)} von 255 verändert, weißer Anteil höchstens +${weiss.toFixed(3)})`);
@@ -267,7 +267,7 @@ async function haenger(browser, s) {
   const { page, ctx } = await seite(browser, s, { width: 390, height: 844, dpr: 3, pfad: '/?adapt=0' });
   const zahl = () => js(page, `window.__orbit.renderer.info.programs.length`);
   const r = { nach_start: await zahl() };
-  await fokus(page, 'researcher'); r.nach_erstem_fokus = await zahl();
+  await fokus(page, 'alpha'); r.nach_erstem_fokus = await zahl();
   await bild(page, `390_fokus-${NAME}.png`);
   await page.evaluate(() => document.querySelector('.omini__a:not(.is-on)').click()); await schlaf(300); await fest(page, 4500); r.nach_wechsel = await zahl();
   await page.evaluate(() => document.querySelector('.zurueck').click()); await schlaf(300); await fest(page, 3000); r.zurueck = await zahl();
@@ -294,7 +294,7 @@ async function griff(browser, s) {
   {
     const { page, ctx } = await oeffne(browser, s, { width: 1440, height: 900, dpr: 1, mobile: false, pfad: '/?adapt=0' });
     await page.waitForSelector('.buehne', { timeout: 30000 }); await schlaf(1500);
-    r.desktop = await js(page, `(() => { const g = document.querySelector('.griff, .cue'); return { vorhanden: !!g, sichtbar: g ? getComputedStyle(g).display !== 'none' : false, kapseln: document.querySelectorAll('.hdl').length }; })()`);
+    r.desktop = await js(page, `(() => { const g = document.querySelector('.griff, .cue'); return { vorhanden: !!g, sichtbar: g ? getComputedStyle(g).display !== 'none' : false, kapseln: [...document.querySelectorAll('.hdl .hdl__t')].map((t) => t.textContent.trim()) }; })()`);
     await ctx.close();
   }
   bericht.griff = r;
@@ -307,7 +307,7 @@ async function griff(browser, s) {
     pruefe(g.abstand_zur_suche >= 0 && g.abstand_zur_suche <= 6, `Handy: direkt über der Suche (Abstand ${g.abstand_zur_suche} px)`);
     pruefe(g.nach_tippen.scrollY > 200 && g.nach_tippen.blatt_oben < 200 && g.nach_tippen.griff_weg && g.nach_tippen.sichtbar === 'hidden', `Handy: Tippen öffnet das Blatt (gescrollt um ${g.nach_tippen.scrollY} px), der Griff verschwindet`);
   }
-  pruefe(!r.desktop.sichtbar && r.desktop.kapseln === 3, 'Desktop: kein Griff, die drei Ebenen-Kapseln (Team, Als Nächstes, Im Orbit) unverändert');
+  pruefe(!r.desktop.sichtbar && r.desktop.kapseln.join(', ') === 'Projekte, Als Nächstes, Im Orbit', `Desktop: kein Griff, die drei Ebenen-Kapseln (${r.desktop.kapseln.join(', ')})`);
 }
 
 // ---------- Ablauf ----------
