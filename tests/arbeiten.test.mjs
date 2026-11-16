@@ -859,7 +859,8 @@ test('Abschluss 5 (S1–S4): Stile – Restzeit nur direkte span grau, Ticket-Kn
   assert.ok(!/\.tk__uhr-t span \{/.test(css), 'kein Selektor, der auch die span in <b> trifft');
   // S1: Container-Abfrage an .tk__unten, eine Spalte unter 340 px, DOM-Reihenfolge bleibt (kein order)
   assert.match(css, /\.tk__unten \{[^}]*container-type: inline-size/);
-  assert.match(css, /@container \(width < 340px\) \{ \.tk__knoepfe \{ grid-template-columns: 1fr; \}/);
+  assert.match(css, /@container \(width < 309px\) \{ \.tk__knoepfe \{ grid-template-columns: 1fr; \}/); // 340 px Karte = 309 px Inhalt von .tk__unten
+  assert.match(css, /\.antw__senden, \.tk__knoepfe \.btn \{ transition: transform \.1s var\(--ease\), box-shadow \.12s; \}/, 'Fläche ohne Übergang (kein Aufblitzen)');
   assert.ok(!/\border:/.test(css), 'kein order');
   // S4: D1k-Knöpfe gesperrt – nur die Fläche gedämpft, keine Deckkraft, Tipps kommen an; D1j-Regel unverändert
   const regel = css.match(/\.antw__senden\[aria-disabled='true'\], \.tk__knoepfe \.btn\[aria-disabled='true'\] \{([^}]*)\}/);

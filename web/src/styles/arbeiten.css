@@ -24,6 +24,8 @@
 /* S4: gesperrte D1k-Knöpfe – nur die Fläche gedämpft, Beschriftung voll lesbar (≥ 4,5 : 1 in beiden Stimmungen), Tipps kommen an
    (der Handler weist ab und zeigt die Sperr-Zeile). Die D1j-Regel .btn[aria-disabled='true'] in components.css bleibt. */
 .antw__senden[aria-disabled='true'], .tk__knoepfe .btn[aria-disabled='true'] { opacity: 1; pointer-events: auto; cursor: not-allowed; }
+/* Fläche und Beschriftung wechseln im selben Bild (ohne Übergang der Fläche gäbe es kurz helle Schrift auf Bernstein) */
+.antw__senden, .tk__knoepfe .btn { transition: transform .1s var(--ease), box-shadow .12s; }
 .antw__senden.btn-primary[aria-disabled='true'], .tk__knoepfe .btn-primary[aria-disabled='true'] { background: color-mix(in oklab, var(--marke-akzent) 30%, var(--panel-solid)); color: var(--ink); box-shadow: none; filter: none; }
 .tk__knoepfe .btn-glass[aria-disabled='true'] { background: transparent; border-style: dashed; box-shadow: none; }
 .antw__fuss { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 14px; }
@@ -151,8 +153,9 @@
 .tk__knoepfe { display: grid; grid-template-columns: auto 1fr; gap: 10px; }
 .tk__knoepfe .btn { min-height: 48px; padding: 0 16px; white-space: nowrap; }
 .tk--kompakt .tk__knoepfe .btn { min-height: 46px; }
-/* S1: Unter 340 px Kartenbreite stehen beide Knöpfe untereinander, je volle Breite, in DOM-Reihenfolge (Ablehnen bzw. Zurück oben) */
-@container (width < 340px) { .tk__knoepfe { grid-template-columns: 1fr; } .tk__knoepfe .btn { width: 100%; } }
+/* S1: Unter 340 px Kartenbreite stehen beide Knöpfe untereinander, je volle Breite, in DOM-Reihenfolge (Ablehnen bzw. Zurück oben).
+   Die Abfrage misst den Inhalt von .tk__unten: 340 px Karte = 309 px Inhalt (Rand 2 × 1,5 px, Innenabstand 2 × 14 px der kompakten Karte). */
+@container (width < 309px) { .tk__knoepfe { grid-template-columns: 1fr; } .tk__knoepfe .btn { width: 100%; } }
 .tk__frei { gap: 8px; }
 .tk__fuss { font-size: 13px; line-height: 1.4; color: var(--ink-2); }
 .tk__hinweis { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-2); }
