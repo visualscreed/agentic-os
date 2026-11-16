@@ -1,7 +1,7 @@
 // D1k „Im Cockpit arbeiten“ – reine UI-Logik (ohne React, ohne Netz), geprüft in tests/arbeiten.test.mjs (F10):
 // Ziel von „+“, wer antworten darf, Eingabe prüfen, Fehler- und Konflikt-Texte, Zustell-Zeile, Restzeit, Gerätename, Zustell-Wache.
 // Texte nach SPEC D1k 3.3 und 15.2 (Du-Form).
-import type { InboxEintrag, Kern, Zustellung } from '../api/typen';
+import type { InboxEintrag, Kern, Ticket, Zustellung } from '../api/typen';
 import { time } from '../lib/time.ts';
 import { wartet } from './ableitungen.ts';
 
@@ -178,6 +178,82 @@ export const restMinuten = (gueltig_bis: string, jetzt: number): number => { con
 export function passkeyName(ua: string, maxTouchPoints: number): 'Face ID' | 'Touch ID' | 'Passkey' {
   if (/iPhone|iPad/.test(ua) || (maxTouchPoints > 1 && /Macintosh/.test(ua))) return 'Face ID';
   return /Macintosh/.test(ua) ? 'Touch ID' : 'Passkey';
+}
+
+// ---------- Einmal-Ticket (SPEC D1k 6.1, Aufgabe 12) ----------
+// Alle Zeit- und Gültigkeitswerte kommen vom Server (gueltig_min, zustand, gueltig_bis; F16); hier wird nur angezeigt.
+
+type Angabe = { k: string; v: string; mono?: boolean };
+const AKTION: Record<string, string> = { deploy: 'Deploy', push: 'Push', merge: 'Merge' };
+/** „Deploy“, „Push“, „Merge“ (Kopf „Einmal-Ticket · …“ und Zeile „Aktion“) */
+export const ticketAktion = (aktion: string): string => AKTION[aktion] ?? aktion;
+/** Zeilen der vollen Karte ohne „Projekt“: Aktion aus `aktion`, dann die Angaben des Agenten. Zeilen „Aktion“ und „Projekt“ des Agenten
+ *  fallen weg – beides setzt die Karte selbst (Projekt mit Marke aus dem Eintrag), damit keine Angabe ihnen widersprechen kann. */
+export const ticketAngaben = (t: Pick<Ticket, 'aktion' | 'angaben'>): Angabe[] =>
+  [{ k: 'Aktion', v: ticketAktion(t.aktion) }, ...(t.angaben ?? []).filter((a) => a.k !== 'Aktion' && a.k !== 'Projekt')];
+/** Kompakte Karte (K-H1): nur Aktion und Commit; der Rest unter „Details“. */
+export function ticketKurzAngaben(t: Pick<Ticket, 'aktion' | 'angaben'>): Angabe[] {
+  const commit = (t.angaben ?? []).find((a) => a.k === 'Commit');
+  return [{ k: 'Aktion', v: ticketAktion(t.aktion) }, ...(commit ? [commit] : [])];
+}
+/** Zeile „Gültig“: offen „<N> min ab deiner Freigabe, genau einmal“, freigegeben „bis 14:27, genau einmal“, sonst keine. */
+export function ticketGueltig(t: Pick<Ticket, 'zustand' | 'gueltig_min' | 'gueltig_bis'>): string | null {
+  if (t.zustand === 'offen') return `${t.gueltig_min} min ab deiner Freigabe, genau einmal`;
+  if (t.zustand === 'freigegeben' && t.gueltig_bis) return `bis ${time(t.gueltig_bis)}, genau einmal`;
+  return null;
+}
+/** Restzeit eines freigegebenen Tickets für Text und Balken: ganze Minuten (restMinuten) und Anteil an gueltig_min (0…1). */
+export function ticketRest(t: Pick<Ticket, 'gueltig_min' | 'gueltig_bis'>, jetzt: number): { min: number; anteil: number } {
+  const min = t.gueltig_bis ? restMinuten(t.gueltig_bis, jetzt) : 0;
+  return { min, anteil: t.gueltig_min > 0 ? Math.min(1, min / t.gueltig_min) : 0 };
+}
+/** Unterteil der Endzustände (SPEC 6.1) als fetter Hauptsatz und Zusatz; dazu „Stand unbekannt“ der lesenden Instanz ohne Schlüssel.
+ *  Offen und freigegeben: null (dort stehen Knöpfe bzw. Restzeit). */
+export function ticketEnde(t: Pick<Ticket, 'zustand'> & Partial<Pick<Ticket, 'verbraucht' | 'gueltig_bis' | 'abgelehnt' | 'grund' | 'zurueckgezogen'>>): { haupt: string; zusatz: string | null } | null {
+  const um = (z: string | null | undefined) => (z ? ` um ${time(z)}` : '');
+  if (t.zustand === 'ausgefuehrt') return { haupt: `Ausgeführt${um(t.verbraucht)}.`, zusatz: 'Das Ticket ist verbraucht und gilt nicht noch einmal.' };
+  if (t.zustand === 'abgelaufen') return { haupt: `Abgelaufen${um(t.gueltig_bis)}, nicht ausgeführt.`, zusatz: 'Braucht der Agent die Aktion noch, fragt er neu.' };
+  if (t.zustand === 'abgelehnt' && t.zurueckgezogen) return { haupt: 'Von dir zurückgezogen, bevor es benutzt wurde.', zusatz: null };
+  if (t.zustand === 'abgelehnt') return { haupt: `Abgelehnt${um(t.abgelehnt)}.`, zusatz: t.grund ? `Grund: ${t.grund}` : 'Ohne Grund.' };
+  if (t.zustand === 'unbekannt') return { haupt: 'Stand nur im Tailnet prüfbar.', zusatz: 'Diese Adresse kann die Freigabe nicht prüfen.' };
+  return null;
+}
+/** Endtext als ein Satz (ticketEnde zusammengesetzt); null außerhalb der Endzustände. */
+export function ticketEndText(t: Parameters<typeof ticketEnde>[0]): string | null {
+  const e = ticketEnde(t);
+  return e ? [e.haupt, e.zusatz].filter(Boolean).join(' ') : null;
+}
+
+/** Was die Karte nach einem abgelehnten Schritt zeigt:
+ *  abgebrochen – Systemdialog abgebrochen (bzw. Vorgang abgelaufen): ruhiger Hinweis, nichts freigegeben
+ *  stand       – 409 mit aktuellem Eintrag: die Karte zeigt ihn (neuer Befehl, schon benutzt, anderer Stand), der Hinweis steht darüber.
+ *                Ein geänderter Befehl wird nie von selbst freigegeben; es braucht einen neuen Tipp.
+ *  fehler      – Fehlerzeile; der Hauptknopf bleibt für einen neuen Versuch */
+export type TicketWeg = 'freigabe' | 'ablehnung' | 'zurueckziehen';
+export type TicketFolge = { art: 'abgebrochen' } | { art: 'stand'; eintrag: InboxEintrag; hinweis: string } | { art: 'fehler'; fehler: SendeFehler };
+const TICKET_BENUTZT: Record<TicketWeg, string> = {
+  freigabe: 'Das Ticket ist schon benutzt. Nichts wurde freigegeben.',
+  ablehnung: 'Das Ticket wurde schon benutzt. Ablehnen geht nicht mehr.',
+  zurueckziehen: 'Das Ticket wurde schon benutzt. Zurückziehen geht nicht mehr.',
+};
+/** Folge eines fehlgeschlagenen Schritts bei Freigabe und Zurückziehen (ohne Text im Feld); Ablehnen behält die Texte von fehlerText. */
+const TICKET_FOLGE: Partial<Record<TicketWeg, string>> = { freigabe: 'Nichts wurde freigegeben.', zurueckziehen: 'Das Ticket gilt weiter.' };
+export function nachTicketFehler(x: unknown, weg: TicketWeg, geraet: string): TicketFolge {
+  const code = codeVon(x);
+  if (code === 'passkey_abgebrochen') return { art: 'abgebrochen' };
+  const r = sendeErgebnis(x, geraet);
+  if (r.art === 'geaendert') return { art: 'stand', eintrag: r.eintrag, hinweis: r.text };
+  if (r.art === 'konflikt' && code === 'schon_verbraucht') return { art: 'stand', eintrag: r.eintrag, hinweis: TICKET_BENUTZT[weg] };
+  const daten = (x as { daten?: { eintrag?: unknown } } | null)?.daten;
+  const eintrag = statusVon(x) === 409 && daten?.eintrag && typeof daten.eintrag === 'object' ? (daten.eintrag as InboxEintrag) : null;
+  if (eintrag) return { art: 'stand', eintrag, hinweis: 'Das Ticket hat inzwischen einen anderen Stand. Nichts wurde geändert.' };
+  const f = r.art === 'fehler' ? r.fehler : fehlerText(x, geraet);
+  // Fehler am Gerät, der kein Abbruch ist (kein Status vom Server, kein Netzfehler): Bestätigung hat nicht geklappt
+  if (weg === 'freigabe' && f.art === 'sonst' && !statusVon(x)) return { art: 'fehler', fehler: fehlerText({ code: 'passkey' }, geraet) };
+  const folge = TICKET_FOLGE[weg];
+  if (folge && f.art === 'netz') return { art: 'fehler', fehler: { art: 'netz', text: `Keine Verbindung zum Cockpit. ${folge}` } };
+  if (folge && f.art === 'sonst') return { art: 'fehler', fehler: { art: 'sonst', text: `Das Cockpit hat die Anfrage nicht angenommen. ${folge}` } };
+  return { art: 'fehler', fehler: f };
 }
 
 /** Zustell-Wache: Takt und Höchstdauer des schnellen Nachladens von /api/kern (SPEC 9). */

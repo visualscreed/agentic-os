@@ -7,6 +7,7 @@ import { Icon } from '../components/Icon';
 import { Markdown } from '../lib/Markdown';
 import { AntwortFeld, AntwortKachel, OptionenLesen } from '../components/arbeiten/Antwort';
 import { AuftragDetail, ErgebnisBezug } from '../components/arbeiten/Auftrag';
+import { TicketKarte } from '../components/arbeiten/Ticket';
 import { NurLesen, useSchreiben } from '../components/arbeiten/basis';
 import { auftragOhneNachweis, inGruppe, kannAntworten, laufendeAuftraege } from '../data/arbeiten';
 import { dayTime, frist, plural, rel } from '../lib/time';
@@ -78,8 +79,9 @@ function Detail({ k, e, r }: { k: Kern; e: InboxEintrag; r: Route }) {
   return (
     <>
       <ActionBar back={back}>
-        {/* Wo das Antwortfeld steht, ist „Antwort senden“ der Hauptknopf; sonst (auch auf der lesenden Instanz) „In Claude öffnen“ */}
-        {auftrag ? null : rc ? <a className={`btn ${darf && kannAntworten(e) ? 'btn-glass' : 'btn-primary'}`} href={'https://claude.ai/code/' + encodeURIComponent(rc)} target="_blank" rel="noopener noreferrer">In Claude öffnen<Icon name="ext" size={18} /></a> : <span className="btn btn-secondary" aria-disabled="true">Keine Sitzung verknüpft</span>}
+        {/* Wo das Antwortfeld bzw. ein offenes Ticket steht, ist „Antwort senden“ bzw. „Freigeben“ der Hauptknopf; sonst (auch auf der
+            lesenden Instanz) „In Claude öffnen“ */}
+        {auftrag ? null : rc ? <a className={`btn ${darf && (kannAntworten(e) || e.ticket?.zustand === 'offen') ? 'btn-glass' : 'btn-primary'}`} href={'https://claude.ai/code/' + encodeURIComponent(rc)} target="_blank" rel="noopener noreferrer">In Claude öffnen<Icon name="ext" size={18} /></a> : <span className="btn btn-secondary" aria-disabled="true">Keine Sitzung verknüpft</span>}
       </ActionBar>
       <article className="detail">
         <div className="detail__eyebrow">
@@ -93,8 +95,8 @@ function Detail({ k, e, r }: { k: Kern; e: InboxEintrag; r: Route }) {
           <dt>Erstellt</dt><dd>{dayTime(e.erstellt)} · {rel(e.erstellt)}</dd>
           {f && <><dt>Frist</dt><dd>{f.over ? <b className="is-danger-text">{f.long}</b> : f.long}</dd></>}
         </dl>
-        {/* D1k: Auftrag → eigener Aufbau; Ergebnis → Bezug oben, „Zusammenfassung“; offene Einträge → Antwortfeld (nur mit Schreibrecht);
-            sonst Optionen lesend und die Antwort. Ticket-Einträge bleiben bis zur Ticket-Karte nur lesend (F12). */}
+        {/* D1k: Auftrag → eigener Aufbau; Ergebnis → Bezug oben, „Zusammenfassung“; Einmal-Ticket → Ticket-Karte (voll); offene Einträge
+            → Antwortfeld (nur mit Schreibrecht); sonst Optionen lesend und die Antwort (F12). */}
         {auftrag ? <div className="sect"><AuftragDetail e={e} /></div> : (
           <>
             <ErgebnisBezug e={e} />
@@ -102,11 +104,11 @@ function Detail({ k, e, r }: { k: Kern; e: InboxEintrag; r: Route }) {
               <div className="card prose"><Markdown src={e.frage} /></div>
               {e.empfehlung?.grund && <div className="reco"><Icon name="info" size={18} /><div><b>Empfehlung: </b>{e.empfehlung.grund}</div></div>}
             </Sect>
-            {kannAntworten(e) && darf ? <AntwortFeld key={e.id} e={e} onGesendet={(text) => setHinweis(text ? { id: e.id, text } : null)} /> : (
+            {e.ticket ? <TicketKarte key={e.id} e={e} /> : kannAntworten(e) && darf ? <AntwortFeld key={e.id} e={e} onGesendet={(text) => setHinweis(text ? { id: e.id, text } : null)} /> : (
               <>
                 {e.optionen.length > 0 && <Sect id="h-opt" title="Optionen"><OptionenLesen e={e} /></Sect>}
                 {e.antwort || konflikt ? <Sect id="h-ant" title="Deine Antwort"><AntwortKachel e={e} konflikt={konflikt} /></Sect>
-                  : e.status === 'offen' && !darf ? <div className="sect"><NurLesen was={e.ticket ? 'Freigeben' : 'Antworten'} /></div> : null}
+                  : e.status === 'offen' && !darf ? <div className="sect"><NurLesen /></div> : null}
               </>
             )}
           </>

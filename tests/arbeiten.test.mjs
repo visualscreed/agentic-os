@@ -243,7 +243,7 @@ test('Inbox-Gruppen: Aufträge nur unter „Aufträge“, Zahl = laufende', () =
     [['f1', 't1'], ['a1', 'a2'], ['f2'], ['e1']]);
   assert.equal(W.laufendeAuftraege(alle), 1);
 });
-test('Inbox-Detail: Antwortfeld nur über kannAntworten und Schreibrecht; Ticket bis Aufgabe 12 nur lesend (F12)', () => {
+test('Inbox-Detail: Antwortfeld nur über kannAntworten und Schreibrecht; Ticket über die Ticket-Karte (F12)', () => {
   const s = fs.readFileSync(path.join(WEB, 'src/views/Inbox.tsx'), 'utf8');
   assert.match(s, /kannAntworten\(e\)\s*&&\s*darf\s*\?\s*<AntwortFeld/);
   assert.match(s, /<OptionenLesen/);
@@ -430,4 +430,87 @@ test('Ersatzfeld: fokussierbar für den iOS-Kniff, aber nicht zugleich aria-hidd
   const au = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Auftrag.tsx'), 'utf8');
   const feld = /<input id=\{ERSATZ_ID\}[^>]*\/>/.exec(au)[0];
   assert.doesNotMatch(feld, /aria-hidden/); assert.match(feld, /tabIndex=\{-1\}/); assert.match(feld, /aria-label="/);
+});
+
+// ---------- Aufgabe 12: Ticket-Karte ----------
+test('Ticket-Texte als reine Funktionen (F10)', () => {
+  assert.deepEqual(W.ticketKurzAngaben({ aktion: 'push', angaben: [{ k: 'Commit', v: 'abc123', mono: true }, { k: 'Umfang', v: '3 Dateien' }] }),
+    [{ k: 'Aktion', v: 'Push' }, { k: 'Commit', v: 'abc123', mono: true }]);
+  const Z = '2026-11-15T14:01:00Z';
+  assert.equal(W.ticketEndText({ zustand: 'ausgefuehrt', verbraucht: Z }), `Ausgeführt um ${time(Z)}. Das Ticket ist verbraucht und gilt nicht noch einmal.`);
+  assert.equal(W.ticketEndText({ zustand: 'abgelaufen', gueltig_bis: Z }), `Abgelaufen um ${time(Z)}, nicht ausgeführt. Braucht der Agent die Aktion noch, fragt er neu.`);
+  assert.equal(W.ticketEndText({ zustand: 'abgelehnt', abgelehnt: Z, grund: 'Erst nach dem Test' }), `Abgelehnt um ${time(Z)}. Grund: Erst nach dem Test`);
+  assert.equal(W.ticketEndText({ zustand: 'abgelehnt', abgelehnt: Z, grund: '' }), `Abgelehnt um ${time(Z)}. Ohne Grund.`);
+  assert.equal(W.ticketEndText({ zustand: 'abgelehnt', zurueckgezogen: true, abgelehnt: Z }), 'Von dir zurückgezogen, bevor es benutzt wurde.');
+  assert.equal(W.ticketEndText({ zustand: 'offen' }), null);
+});
+test('Ticket-Karte: echte Freigabe, keine Simulation; überall statt der Lese-Anzeige', () => {
+  const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Ticket.tsx'), 'utf8');
+  for (const t of ['Face ID abgebrochen. Nichts wurde freigegeben.', 'Genauer Befehl, den die Wache prüft', 'Nach der Freigabe lässt die Wache genau diesen Befehl einmal durch, höchstens 30 Minuten lang.']) assert.ok(s.includes(t), t);
+  assert.ok(!/faceid-sim|setTimeout\([^)]*passkey/i.test(s));
+  assert.match(s, /unterschreibeTicket\(/); assert.match(s, /ticketKurzAngaben\(/);
+  for (const f of ['views/Inbox.tsx', 'views/Heute.tsx', 'components/arbeiten/ProjektArbeit.tsx'])
+    assert.match(fs.readFileSync(path.join(WEB, 'src', f), 'utf8'), /\.ticket\s*\?\s*\(?\s*<TicketKarte/, f);
+});
+
+// Ergänzungen des Controllers (Aufgabe 12)
+test('Ticket-Angaben: Aktion aus `aktion`, Projekt nur aus dem Eintrag (nie aus den Angaben des Agenten); kurz ohne Commit nur Aktion', () => {
+  const t = { aktion: 'deploy', angaben: [{ k: 'Projekt', v: 'Falsches Projekt' }, { k: 'Aktion', v: 'Push' }, { k: 'Commit', v: 'abc123', mono: true }, { k: 'Umfang', v: '3 Dateien' }] };
+  assert.deepEqual(W.ticketAngaben(t), [{ k: 'Aktion', v: 'Deploy' }, { k: 'Commit', v: 'abc123', mono: true }, { k: 'Umfang', v: '3 Dateien' }]);
+  assert.deepEqual(W.ticketKurzAngaben(t), [{ k: 'Aktion', v: 'Deploy' }, { k: 'Commit', v: 'abc123', mono: true }]);
+  assert.deepEqual(W.ticketKurzAngaben({ aktion: 'merge', angaben: [] }), [{ k: 'Aktion', v: 'Merge' }]);
+  assert.equal(W.ticketAktion('push'), 'Push');
+});
+test('Ticket: Gültig-Zeile, Restzeit und Balken aus den Werten des Servers (F16); Ende fett getrennt; Stand unbekannt', () => {
+  const bis = '2026-11-15T14:27:00Z';
+  assert.equal(W.ticketGueltig(ticket('offen', { gueltig_min: 30 })), '30 min ab deiner Freigabe, genau einmal');
+  assert.equal(W.ticketGueltig(ticket('offen', { gueltig_min: 45 })), '45 min ab deiner Freigabe, genau einmal', 'Wert vom Server, nicht fest');
+  assert.equal(W.ticketGueltig(ticket('freigegeben', { gueltig_bis: bis })), `bis ${time(bis)}, genau einmal`);
+  for (const z of ['ausgefuehrt', 'abgelaufen', 'abgelehnt', 'unbekannt']) assert.equal(W.ticketGueltig(ticket(z)), null, z);
+  const j = Date.parse(bis);
+  assert.deepEqual(W.ticketRest(ticket('freigegeben', { gueltig_bis: bis }), j - 28 * 60000 - 10000), { min: 29, anteil: 29 / 30 });
+  assert.deepEqual(W.ticketRest(ticket('freigegeben', { gueltig_bis: bis }), j - 60 * 60000), { min: 60, anteil: 1 }, 'Balken höchstens voll');
+  assert.deepEqual(W.ticketRest(ticket('freigegeben', { gueltig_bis: bis }), j + 60000), { min: 0, anteil: 0 });
+  assert.deepEqual(W.ticketRest(ticket('freigegeben', { gueltig_bis: null }), j), { min: 0, anteil: 0 });
+  assert.deepEqual(W.ticketEnde({ zustand: 'abgelehnt', abgelehnt: bis, grund: 'Erst testen' }), { haupt: `Abgelehnt um ${time(bis)}.`, zusatz: 'Grund: Erst testen' });
+  assert.deepEqual(W.ticketEnde({ zustand: 'ausgefuehrt', verbraucht: null }), { haupt: 'Ausgeführt.', zusatz: 'Das Ticket ist verbraucht und gilt nicht noch einmal.' });
+  assert.deepEqual(W.ticketEnde({ zustand: 'unbekannt' }), { haupt: 'Stand nur im Tailnet prüfbar.', zusatz: 'Diese Adresse kann die Freigabe nicht prüfen.' });
+  assert.equal(W.ticketEnde({ zustand: 'freigegeben' }), null);
+});
+test('Ticket: Folgen eines Fehlers je Weg – Abbruch am Gerät, geänderter Befehl (neu prüfen, kein neuer Versuch), schon benutzt, anderer Stand, Fehler', () => {
+  const t = { ...freigabe('t1', { version: 4 }), ticket: ticket('offen', { befehl: 'npm run deploy -- --neu' }) };
+  const fehler409 = (code) => ({ status: 409, code, daten: { eintrag: t } });
+  assert.deepEqual(W.nachTicketFehler({ status: 400, code: 'passkey_abgebrochen', daten: {} }, 'freigabe', 'Face ID'), { art: 'abgebrochen' });
+  assert.deepEqual(W.nachTicketFehler(fehler409('ticket_geaendert'), 'freigabe', 'Face ID'),
+    { art: 'stand', eintrag: t, hinweis: 'Das Ticket wurde inzwischen geändert. Bitte lies es neu. Nichts wurde freigegeben.' });
+  assert.deepEqual(W.nachTicketFehler(fehler409('schon_verbraucht'), 'freigabe', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket ist schon benutzt. Nichts wurde freigegeben.' });
+  assert.deepEqual(W.nachTicketFehler(fehler409('schon_verbraucht'), 'ablehnung', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket wurde schon benutzt. Ablehnen geht nicht mehr.' });
+  assert.deepEqual(W.nachTicketFehler(fehler409('schon_verbraucht'), 'zurueckziehen', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket wurde schon benutzt. Zurückziehen geht nicht mehr.' });
+  for (const c of ['schon_beantwortet', 'nicht_freigegeben'])
+    assert.deepEqual(W.nachTicketFehler(fehler409(c), 'zurueckziehen', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket hat inzwischen einen anderen Stand. Nichts wurde geändert.' }, c);
+  assert.deepEqual(W.nachTicketFehler({ status: 403, code: 'passkey', daten: {} }, 'freigabe', 'Touch ID'),
+    { art: 'fehler', fehler: { art: 'passkey', text: 'Die Bestätigung mit Touch ID hat nicht geklappt. Nichts wurde freigegeben.' } });
+  assert.deepEqual(W.nachTicketFehler(new TypeError('fetch'), 'freigabe', 'Face ID'), { art: 'fehler', fehler: { art: 'netz', text: 'Keine Verbindung zum Cockpit. Nichts wurde freigegeben.' } });
+  assert.deepEqual(W.nachTicketFehler(new TypeError('fetch'), 'zurueckziehen', 'Face ID'), { art: 'fehler', fehler: { art: 'netz', text: 'Keine Verbindung zum Cockpit. Das Ticket gilt weiter.' } });
+  assert.deepEqual(W.nachTicketFehler({ status: 500, code: 'http_500', daten: {} }, 'zurueckziehen', 'Face ID'), { art: 'fehler', fehler: { art: 'sonst', text: 'Das Cockpit hat die Anfrage nicht angenommen. Das Ticket gilt weiter.' } });
+  assert.deepEqual(W.nachTicketFehler({ status: 409, code: 'schon_verbraucht', daten: {} }, 'freigabe', 'Face ID').art, 'fehler', '409 ohne Eintrag: Fehlerzeile');
+  // Fehler am Gerät, der kein Abbruch ist (kein Status vom Server): Bestätigung hat nicht geklappt
+  assert.deepEqual(W.nachTicketFehler(new Error('WebAuthn is not supported in this browser'), 'freigabe', 'Passkey'),
+    { art: 'fehler', fehler: { art: 'passkey', text: 'Die Bestätigung mit Passkey hat nicht geklappt. Nichts wurde freigegeben.' } });
+  assert.deepEqual(W.nachTicketFehler({ status: 422, code: 'geheimnis', daten: {} }, 'ablehnung', 'Face ID'), { art: 'fehler', fehler: W.fehlerText({ code: 'geheimnis' }) });
+  assert.deepEqual(W.nachTicketFehler({ status: 429, code: 'zu_oft', daten: {} }, 'ablehnung', 'Face ID'), { art: 'fehler', fehler: W.fehlerText({ code: 'zu_oft' }) });
+});
+test('Ticket-Karte: Challenge mit Version und Befehl der angezeigten Karte, Knopf nach Gerät, kein Nachbau des Systemdialogs, Takt 15 s', () => {
+  const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Ticket.tsx'), 'utf8');
+  assert.match(s, /schreiben\.ticketChallenge\(e\.id, \{ version: e\.version, befehl: t\.befehl \}\)/);
+  assert.match(s, /schreiben\.ticketFreigabe\(e\.id, \{ vorgang: \w+\.vorgang, antwort \}\)/);
+  assert.match(s, /nachTicketFehler\(/); assert.match(s, /passkeyName\(navigator\.userAgent, navigator\.maxTouchPoints\)/);
+  assert.match(s, /Freigeben \(\{\w+\}\)/);
+  assert.match(s, /15000|15_000/);
+  assert.ok(!/navigator\.credentials|role="dialog"|aria-modal/.test(s), 'Systemdialog kommt vom Gerät');
+  assert.ok(!/Date\.parse\([^)]*gueltig_bis|\* 60000|GUELTIG/.test(s), 'keine Zeit-/Gültigkeitswerte in der Karte (F16)');
+  assert.match(s, /<NurLesen was="Freigeben"/);
+  const ui = fs.readFileSync(path.join(WEB, 'src/components/ui.tsx'), 'utf8');
+  assert.match(ui, /row__mark--ticket/);
+  assert.match(fs.readFileSync(path.join(WEB, 'src/styles/arbeiten.css'), 'utf8'), /\.row__mark--ticket\s*\{[^}]*border-radius:\s*12px/);
 });

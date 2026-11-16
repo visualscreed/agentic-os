@@ -16,7 +16,8 @@ import { ProjektMark } from '../components/ProjektMark';
 import { Banner, DueChip, Empty, InboxRow } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { MoodToggle, SysButton, SysLine } from '../components/Chrome';
-import { AntwortFeld, AntwortKachel, OptionenLesen } from '../components/arbeiten/Antwort';
+import { AntwortFeld, AntwortKachel } from '../components/arbeiten/Antwort';
+import { TicketKarte } from '../components/arbeiten/Ticket';
 import { AuftragFeld, ErsatzFeld, ERSATZ_ID, PlusKnopf, UnterwegsListe, imAuftrag } from '../components/arbeiten/Auftrag';
 import { useSchreiben } from '../components/arbeiten/basis';
 import { auftragRufNeu, auftragRufStart, auftragZiel, kannAntworten, naechsteKarte, weitereAnzahl } from '../data/arbeiten';
@@ -228,20 +229,22 @@ export default function Heute() {
                   {auftrag?.ziel === 'hq' && <AuftragFeld ziel="hq" ruf={auftrag.n} onZu={schliesseAuftrag} autoFocus />}
                   {/* Erste Karte kompakt (K-H1): Titel als Link, Projekt, Empfehlung, Antwortfeld. Die ganze Karte ist kein Link mehr. */}
                   <div className="next-halt" onPointerDownCapture={halte} onFocusCapture={halte} onClickCapture={halte}>
-                    <div className={`next next--antwort${naechste.status === 'offen' && frist(naechste.frist)?.over ? ' next--over' : ''}`}>
-                      {naechste.status === 'offen' && <div className="next__chips"><DueChip e={naechste} /></div>}
-                      <h3 className="next__t"><a className="next__link" href={href('inbox', naechste.id)}>{naechste.titel}</a></h3>
-                      <p className="next__meta"><span className="agentdot" aria-hidden="true">{agentName(k, naechste.von.agent)[0]}</span>{agentName(k, naechste.von.agent)} · {projektName(k, naechste.projekt)} · {rel(naechste.erstellt)}</p>
-                      {naechste.status === 'offen' && naechste.empfehlung?.grund && <p className="next__reco"><b>Empfehlung:</b> {naechste.empfehlung.grund}</p>}
-                      {/* Einmal-Ticket bis zur Freigabe im Cockpit (Aufgabe 12) nur lesend; Antwortfeld nur über kannAntworten (F12) */}
-                      {naechste.ticket ? <OptionenLesen e={naechste} kompakt />
-                        : kannAntworten(naechste) ? <AntwortFeld key={naechste.id} e={naechste} kompakt onGesendet={(t) => setWarnung(t ? { id: naechste.id, text: t } : null)} />
-                        : <AntwortKachel e={naechste} kompakt konflikt={warnung?.id === naechste.id ? warnung.text : null} />}
-                      <div className="next__links">
-                        <a href={href('inbox', naechste.id)}>{naechste.ticket ? 'Ganze Freigabe' : 'Ganze Frage'}<Icon name="chev" size={16} /></a>
-                        {naechste.von.rc_session && <a href={'https://claude.ai/code/' + encodeURIComponent(naechste.von.rc_session)} target="_blank" rel="noopener noreferrer">In Claude öffnen<Icon name="ext" size={14} /></a>}
+                    {/* Einmal-Ticket: kompakte Ticket-Karte (K-H1) statt der Frage-Karte */}
+                    {naechste.ticket ? <TicketKarte key={naechste.id} e={naechste} kompakt /> : (
+                      <div className={`next next--antwort${naechste.status === 'offen' && frist(naechste.frist)?.over ? ' next--over' : ''}`}>
+                        {naechste.status === 'offen' && <div className="next__chips"><DueChip e={naechste} /></div>}
+                        <h3 className="next__t"><a className="next__link" href={href('inbox', naechste.id)}>{naechste.titel}</a></h3>
+                        <p className="next__meta"><span className="agentdot" aria-hidden="true">{agentName(k, naechste.von.agent)[0]}</span>{agentName(k, naechste.von.agent)} · {projektName(k, naechste.projekt)} · {rel(naechste.erstellt)}</p>
+                        {naechste.status === 'offen' && naechste.empfehlung?.grund && <p className="next__reco"><b>Empfehlung:</b> {naechste.empfehlung.grund}</p>}
+                        {/* Antwortfeld nur über kannAntworten (F12) */}
+                        {kannAntworten(naechste) ? <AntwortFeld key={naechste.id} e={naechste} kompakt onGesendet={(t) => setWarnung(t ? { id: naechste.id, text: t } : null)} />
+                          : <AntwortKachel e={naechste} kompakt konflikt={warnung?.id === naechste.id ? warnung.text : null} />}
+                        <div className="next__links">
+                          <a href={href('inbox', naechste.id)}>Ganze Frage<Icon name="chev" size={16} /></a>
+                          {naechste.von.rc_session && <a href={'https://claude.ai/code/' + encodeURIComponent(naechste.von.rc_session)} target="_blank" rel="noopener noreferrer">In Claude öffnen<Icon name="ext" size={14} /></a>}
+                        </div>
                       </div>
-                    </div>
+                    )}
                     {fertigGehalten && <button type="button" className="btn btn-glass next__weiter" onClick={() => { setHaltId(null); setWarnung(null); }}>{weiter ? `Weiter zur nächsten (${weiter})` : 'Fertig'}<Icon name="chev" size={18} /></button>}
                   </div>
                   {rest.length > 0 && <div className="list list--glass">{rest.map((e) => <InboxRow key={e.id} k={k} e={e} />)}</div>}

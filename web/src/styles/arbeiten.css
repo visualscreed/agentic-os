@@ -155,8 +155,13 @@
 .tk__ende--ok .ic { color: var(--s-bereit-ink); }
 .tk__ablehnen { display: grid; gap: 10px; }
 .tk--freigegeben { --tk-rand: color-mix(in srgb, var(--s-arbeitet) 60%, var(--line-strong)); }
-.tk--ausgefuehrt, .tk--abgelaufen, .tk--abgelehnt { --tk-rand: var(--line-strong); }
-.tk--ausgefuehrt .tk__ic, .tk--abgelaufen .tk__ic, .tk--abgelehnt .tk__ic { background: var(--panel-2); color: var(--ink-2); }
+.tk--ausgefuehrt, .tk--abgelaufen, .tk--abgelehnt, .tk--unbekannt { --tk-rand: var(--line-strong); }
+.tk--ausgefuehrt .tk__ic, .tk--abgelaufen .tk__ic, .tk--abgelehnt .tk__ic, .tk--unbekannt .tk__ic { background: var(--panel-2); color: var(--ink-2); }
+/* Kompakt (K-H1): Titel führt ins Inbox-Detail; „Details“ klappt übrige Angaben und den Befehl auf */
+.tk__t a { color: inherit; text-decoration: none; } .tk__t a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.tk__mehr > .tk__dl { margin: 2px 0 4px; }
+.tk__mehr-t { margin: 10px 0 6px; font-size: 13px; color: var(--ink-2); }
+.detail > .tk { margin-top: 32px; } /* volle Karte im Inbox-Detail: Abstand wie ein Abschnitt (.sect) */
 
 /* ---------- „+“ Aufgabe ---------- */
 .plus-hq { position: relative; flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); background: var(--lg-fill-m, var(--panel-solid)); border: 1px solid var(--line-strong); box-shadow: var(--lg-spec-s, none); cursor: pointer; transition: transform .1s var(--ease), background-color .12s; -webkit-tap-highlight-color: transparent; }
