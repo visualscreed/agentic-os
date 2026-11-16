@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from 'react';
 import { useApp } from '../app/AppContext';
 import { useDaten, useKern } from '../data/Daten';
-import { agentName, infos, projektName, ueberfaellig, wartet } from '../data/ableitungen';
+import { infos, projektName, ueberfaellig, wartet } from '../data/ableitungen';
 import { projektObjekte } from '../data/orbit-projekte';
 import { imUhrzeigersinn, projVariablen, zeile } from '../data/projekte';
 import type { ProjektLage } from '../api/typen';
@@ -20,7 +20,7 @@ import { AntwortFeld, AntwortKachel } from '../components/arbeiten/Antwort';
 import { TicketKarte } from '../components/arbeiten/Ticket';
 import { AuftragFeld, ErsatzFeld, ERSATZ_ID, PlusKnopf, UnterwegsListe, imAuftrag } from '../components/arbeiten/Auftrag';
 import { useSchreiben } from '../components/arbeiten/basis';
-import { auftragRufNeu, auftragRufStart, auftragZiel, kannAntworten, naechsteKarte, weitereAnzahl } from '../data/arbeiten';
+import { auftragRufNeu, auftragRufStart, auftragZiel, kannAntworten, naechsteKarte, vonText, weitereAnzahl } from '../data/arbeiten';
 import { frist, longDate, plural, rel, time } from '../lib/time';
 import { href } from '../lib/router';
 
@@ -234,7 +234,7 @@ export default function Heute() {
                       <div className={`next next--antwort${naechste.status === 'offen' && frist(naechste.frist)?.over ? ' next--over' : ''}`}>
                         {naechste.status === 'offen' && <div className="next__chips"><DueChip e={naechste} /></div>}
                         <h3 className="next__t"><a className="next__link" href={href('inbox', naechste.id)}>{naechste.titel}</a></h3>
-                        <p className="next__meta"><span className="agentdot" aria-hidden="true">{agentName(k, naechste.von.agent)[0]}</span>{agentName(k, naechste.von.agent)} · {projektName(k, naechste.projekt)} · {rel(naechste.erstellt)}</p>
+                        <p className="next__meta"><span className="agentdot" aria-hidden="true">{vonText(k, naechste)[0]}</span>{vonText(k, naechste)} · {projektName(k, naechste.projekt)} · {rel(naechste.erstellt)}</p>
                         {naechste.status === 'offen' && naechste.empfehlung?.grund && <p className="next__reco"><b>Empfehlung:</b> {naechste.empfehlung.grund}</p>}
                         {/* Antwortfeld nur über kannAntworten (F12) */}
                         {kannAntworten(naechste) ? <AntwortFeld key={naechste.id} e={naechste} kompakt onGesendet={(t) => setWarnung(t ? { id: naechste.id, text: t } : null)} />

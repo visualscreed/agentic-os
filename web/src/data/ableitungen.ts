@@ -5,7 +5,7 @@ export const projektName = (k: Kern, slug: string | null | undefined) => (slug =
 /** D1k: Kennung in der Schreibweise des Inbox-Werkzeugs (klein, Bindestriche) – so steht der Inhaber in `von.agent` eines Auftrags */
 const kennung = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 /** D1k: Ist diese Kennung der Inhaber (register.nutzer, als Name oder als Kennung)? */
-const istInhaber = (k: Kern, id: string) => { const n = k.register?.nutzer; return typeof n === 'string' && n !== '' && (id === n || id === kennung(n)); };
+export const istInhaber = (k: Kern, id: string) => { const n = k.register?.nutzer; return typeof n === 'string' && n !== '' && (id === n || id === kennung(n)); };
 /** Name eines Urhebers: fertig vom Server (kern.urheber, D1j), sonst aus der Agentenliste, sonst die Kennung mit großem Anfangsbuchstaben */
 /** Nur eigene Einträge mit Text gelten: `constructor` oder `toString` sind keine Namen, auch wenn sie an jedem Objekt hängen. */
 export const agentName = (k: Kern, id: string | null | undefined) => { if (!id) return 'unbekannt'; if (istInhaber(k, id)) return 'Du'; const u = k.urheber && Object.hasOwn(k.urheber, id) ? k.urheber[id] : undefined; if (typeof u === 'string' && u) return u; const a = k.agenten.find((l) => l.agent.id === id); return a ? a.agent.name : id.charAt(0).toUpperCase() + id.slice(1); };

@@ -1,9 +1,9 @@
 // D1k „Im Cockpit arbeiten“ – reine UI-Logik (ohne React, ohne Netz), geprüft in tests/arbeiten.test.mjs (F10):
 // Ziel von „+“, wer antworten darf, Eingabe prüfen, Fehler- und Konflikt-Texte, Zustell-Zeile, Restzeit, Gerätename, Zustell-Wache.
 // Texte nach SPEC D1k 3.3 und 15.2 (Du-Form).
-import type { InboxEintrag, Kern, Ticket, Zustellung } from '../api/typen';
+import type { InboxEintrag, Kern, Ticket, VerlaufSchritt, Zustellung } from '../api/typen';
 import { time } from '../lib/time.ts';
-import { wartet } from './ableitungen.ts';
+import { agentName, istInhaber, wartet } from './ableitungen.ts';
 
 /** Kurzfeld: höchstens so viele Zeichen (SPEC 3.2, gleicher Wert im Server) */
 export const MAX_ZEICHEN = 600;
@@ -63,6 +63,41 @@ export const laufendeAuftraege = (liste: InboxEintrag[]): number => liste.filter
 export const auftragOhneNachweis = (e: InboxEintrag): boolean => e.art === 'auftrag' && e.echt !== true;
 /** Antwort über den Kanal cockpit, die der Server nicht als echt bestätigt (`antwort_echt === false`) → Chip „Nicht aus dem Cockpit bestätigt“ */
 export const antwortOhneNachweis = (e: InboxEintrag): boolean => e.antwort?.kanal === 'cockpit' && e.antwort_echt === false;
+
+/** Abschluss 4 (Design-Review B1): Der Inhaber heißt „Du“ bzw. „dir“ nur mit Nachweis, sonst „unbestätigt“. */
+export const UNBESTAETIGT = 'unbestätigt';
+/** Ticket mit geprüfter Freigabe: Der Server entfernt eine Freigabe mit falscher Unterschrift (dann fehlt `freigegeben`, Zustand offen);
+ *  `unbekannt` heißt, die Instanz konnte sie nicht prüfen. */
+const freigabeGeprueft = (t: Ticket): boolean => !!t.freigegeben && t.zustand !== 'offen' && t.zustand !== 'unbekannt';
+/** Belegt der Verlauf-Schritt `v` (vom Inhaber), dass der Inhaber ihn getan hat? Auftrag: Anlage mit `echt`; Antwort: genau der
+ *  Antwort-Schritt mit `antwort_echt`; Ticket: genau der Schritt der geprüften Freigabe. Ablehnen, Zurückziehen, Erledigen: nie belegt. */
+function inhaberBelegt(e: InboxEintrag, v: VerlaufSchritt): boolean {
+  if (e.art === 'auftrag') return v.status === 'offen' && e.echt === true;
+  if (v.status !== 'beantwortet' || v.notiz) return false;
+  if (e.ticket) return freigabeGeprueft(e.ticket) && v.zeit === e.ticket.freigegeben;
+  return e.antwort_echt === true && !!e.antwort && v.zeit === e.antwort.zeit;
+}
+/** Wer: Inhaber → „Du“ nur mit Nachweis, sonst „unbestätigt“; jeder andere mit seinem Namen. */
+const werText = (k: Kern, id: string, belegt: boolean): string => (istInhaber(k, id) ? (belegt ? 'Du' : UNBESTAETIGT) : agentName(k, id));
+/** Zeile „Von“ im Detail: echter Auftrag → „dir, aus dem Cockpit“; der Inhaber ohne Nachweis → „unbestätigt“; sonst der Name. */
+export function vonText(k: Kern, e: InboxEintrag): string {
+  if (e.art === 'auftrag' && e.echt === true) return 'dir, aus dem Cockpit';
+  return werText(k, e.von.agent, false);
+}
+const VERLAUF_STATUS: Record<string, string> = { offen: 'Offen', beantwortet: 'Beantwortet', erledigt: 'Erledigt', zurueckgezogen: 'Zurückgezogen' };
+/** Zeile im Verlauf: Status (Auftrag offen = „Läuft“, K5; Ticket: Freigegeben, Abgelehnt, Zurückgezogen, Ausgeführt, K2) und wer. */
+export function verlaufZeile(k: Kern, e: InboxEintrag, v: VerlaufSchritt): { status: string; wer: string } {
+  let status = VERLAUF_STATUS[v.status] ?? v.status;
+  if (e.art === 'auftrag' && v.status === 'offen') status = 'Läuft';
+  const t = e.ticket;
+  if (t) {
+    if (v.von === 'wache' && v.notiz === 'Ticket benutzt') status = 'Ausgeführt';
+    else if (v.notiz === 'Ticket zurückgezogen') status = 'Zurückgezogen';
+    else if (v.status === 'beantwortet' && t.abgelehnt && v.zeit === t.abgelehnt) status = 'Abgelehnt';
+    else if (v.status === 'beantwortet' && t.freigegeben && v.zeit === t.freigegeben) status = 'Freigegeben';
+  }
+  return { status, wer: werText(k, v.von, inhaberBelegt(e, v)) };
+}
 
 /** Entwurf nach einer geänderten Frage: Der Text bleibt. Die Wahl bleibt nur, wenn die neue Frage dieselbe Option hat – gleiche
  *  Kennung, Beschriftung und Beschreibung wie in der Frage, auf die gewählt wurde (`alt`). Lautet die Option anders, wird abgewählt:

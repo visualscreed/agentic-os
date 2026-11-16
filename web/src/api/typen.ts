@@ -3,6 +3,8 @@ export type Art = 'frage' | 'freigabe' | 'info' | 'auftrag';   // D1k: 'auftrag'
 export type InboxStatus = 'offen' | 'beantwortet' | 'erledigt' | 'zurueckgezogen';
 
 export interface Anhang { name: string; datei: string | null; artefakt: string | null; art: string | null }
+/** Ein Schritt im Verlauf; `notiz` z. B. „Ticket benutzt“ (Wache) oder „Ticket zurückgezogen“. */
+export interface VerlaufSchritt { zeit: string; status: InboxStatus; von: string; notiz?: string }
 export interface InboxEintrag {
   schema: string; id: string; version: number; erstellt: string; aktualisiert: string;
   projekt: string; art: Art; titel: string; frage: string;
@@ -12,7 +14,7 @@ export interface InboxEintrag {
   von: { agent: string; sitzung_name?: string | null; session_id?: string | null; rc_session?: string | null };
   status: InboxStatus;
   antwort: { text: string; option: string | null; von: string; kanal: 'app' | 'cockpit'; zeit: string } | null;
-  verlauf: { zeit: string; status: InboxStatus; von: string }[];
+  verlauf: VerlaufSchritt[];
   /** D1k: Einmal-Ticket (nur bei art 'freigabe' für Deploy, Push, Merge) */
   ticket?: Ticket | null;
   /** D1k: Ergebnis-Eintrag → Kennung des Auftrags, auf den er antwortet */

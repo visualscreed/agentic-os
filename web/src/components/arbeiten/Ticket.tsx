@@ -12,10 +12,10 @@ import type { InboxEintrag } from '../../api/typen';
 import { schreiben } from '../../api/client';
 import { unterschreibeTicket } from '../../api/passkey';
 import { useDaten, useKern } from '../../data/Daten';
-import { agentName, projektName } from '../../data/ableitungen';
+import { projektName } from '../../data/ableitungen';
 import {
   TEXT_TICKET_NEU, nachTicketFehler, passkeyName, ticketAktion, ticketAngaben, ticketAnsage, ticketEnde, ticketGueltig, ticketKurzAngaben,
-  ticketMehrAngaben, ticketNeuZuPruefen, ticketRest, ticketUnklar, type SendeFehler, type TicketFolge,
+  ticketMehrAngaben, ticketNeuZuPruefen, ticketRest, ticketUnklar, vonText, type SendeFehler, type TicketFolge,
 } from '../../data/arbeiten';
 import { href } from '../../lib/router';
 import { rel, time } from '../../lib/time';
@@ -151,7 +151,7 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
   const neuerInhalt = offen && sperre.wechsel > quittiert;
   const warnung = hinweis ?? (unklar !== null ? ticketUnklar(takt > unklar, t.zustand) : null) ?? (neuerInhalt ? TEXT_TICKET_NEU : null);
   const aufklappen = (ev: { currentTarget: HTMLDetailsElement }) => setBefehlOffen(ev.currentTarget.open);
-  const fragt = [e.von.sitzung_name, agentName(k, e.von.agent), rel(e.erstellt)].filter(Boolean).join(' · ');
+  const fragt = [e.von.sitzung_name, vonText(k, e), rel(e.erstellt)].filter(Boolean).join(' · ');
   const chips: Record<string, ReactNode> = {
     freigegeben: <span className="tk__z tk__z--frei"><Icon name="clock" size={14} />Freigegeben · wartet auf Ausführung</span>,
     ausgefuehrt: <span className="tk__z tk__z--ok"><Icon name="check" size={14} />Ausgeführt</span>,

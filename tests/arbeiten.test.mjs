@@ -759,3 +759,56 @@ test('Projekt-Arbeitsteil (Aufgabe 13, Review): zwei offene Fragen und ein laufe
   assert.match(s, /weitere > 0 && <a className="parb__mehr"[^>]*>\{weitere\} weitere in der Inbox/);
   assert.match(s, /<UnterwegsListe ziel=\{slug\} \/>/);
 });
+
+// ───────────── Abschluss 4 (Design-Review B1): „Du“ nur mit Nachweis ─────────────
+
+test('Abschluss 4 (B1): Absender „Du“/„dir“ nur bei echten Einträgen des Inhabers; sonst „unbestätigt“ bzw. der Name des Agenten', () => {
+  const k = kernMit([]);
+  const t0 = vorStunden(2), t1 = vorStunden(1);
+  // Auftrag ohne Nachweis (z. B. per Kommando mit --quelle cockpit angelegt)
+  const fremd = auftrag('a1', { quelle: 'cockpit', echt: false, verlauf: [{ zeit: t0, status: 'offen', von: 'inhaber' }] });
+  assert.equal(W.vonText(k, fremd), 'unbestätigt');
+  assert.deepEqual(W.verlaufZeile(k, fremd, fremd.verlauf[0]), { status: 'Läuft', wer: 'unbestätigt' });
+  const echt = auftrag('a2', { quelle: 'cockpit', echt: true, verlauf: [{ zeit: t0, status: 'offen', von: 'inhaber' }, { zeit: t1, status: 'erledigt', von: 'coder' }] });
+  assert.equal(W.vonText(k, echt), 'dir, aus dem Cockpit');
+  assert.deepEqual(W.verlaufZeile(k, echt, echt.verlauf[0]), { status: 'Läuft', wer: 'Du' });
+  assert.deepEqual(W.verlaufZeile(k, echt, echt.verlauf[1]), { status: 'Erledigt', wer: 'Coder' });
+  // Auftrag eines Agenten: sein Name
+  assert.equal(W.vonText(k, auftrag('a3', { von: { agent: 'designer' }, echt: false })), 'Designer');
+  // Frage, die angeblich der Inhaber angelegt hat: nie „Du“
+  assert.equal(W.vonText(k, frage('f0', { von: { agent: 'inhaber' } })), 'unbestätigt');
+  assert.equal(W.vonText(k, frage('f1')), 'Designer');
+  // Antwort: „Du“ nur mit antwort_echt === true und nur für genau den Schritt der Antwort
+  const antwort = { option: 'a', text: 'Variante A', von: 'inhaber', kanal: 'cockpit', zeit: t1 };
+  const verlauf = [{ zeit: t0, status: 'offen', von: 'designer' }, { zeit: t1, status: 'beantwortet', von: 'inhaber' }];
+  const ja = frage('f2', { status: 'beantwortet', antwort, antwort_echt: true, verlauf });
+  const nein = frage('f3', { status: 'beantwortet', antwort, antwort_echt: false, verlauf });
+  assert.deepEqual(W.verlaufZeile(k, ja, verlauf[0]), { status: 'Offen', wer: 'Designer' });
+  assert.deepEqual(W.verlaufZeile(k, ja, verlauf[1]), { status: 'Beantwortet', wer: 'Du' });
+  assert.deepEqual(W.verlaufZeile(k, nein, verlauf[1]), { status: 'Beantwortet', wer: 'unbestätigt' });
+  assert.deepEqual(W.verlaufZeile(k, { ...ja, antwort_echt: undefined }, verlauf[1]), { status: 'Beantwortet', wer: 'unbestätigt' });
+  // Kein Text enthält dann „Du“ oder „dir“ als Absender
+  for (const e of [fremd, nein]) for (const v of e.verlauf) assert.ok(!/\b(Du|dir)\b/.test(W.verlaufZeile(k, e, v).wer));
+  assert.ok(!/\b(Du|dir)\b/.test(W.vonText(k, fremd)));
+});
+
+test('Abschluss 4/6 (B1, K2): Verlauf eines Tickets – Freigegeben · Du nur mit geprüfter Freigabe, Ausgeführt · Wache, Abgelehnt/Zurückgezogen', () => {
+  const k = kernMit([]);
+  const t0 = vorStunden(3), tf = vorStunden(2), tz = vorStunden(1.5), tw = vorStunden(1);
+  const v = [{ zeit: t0, status: 'offen', von: 'coder' }, { zeit: tf, status: 'beantwortet', von: 'inhaber' }];
+  const frei = freigabe('t1', { status: 'beantwortet', ticket: ticket('ausgefuehrt', { freigegeben: tf, verbraucht: tw }),
+    verlauf: [...v, { zeit: tw, status: 'beantwortet', von: 'wache', notiz: 'Ticket benutzt' }] });
+  assert.deepEqual(W.verlaufZeile(k, frei, frei.verlauf[1]), { status: 'Freigegeben', wer: 'Du' });
+  assert.deepEqual(W.verlaufZeile(k, frei, frei.verlauf[2]), { status: 'Ausgeführt', wer: 'Wache' });
+  // Gefälschte Freigabe: der Server hat sie entfernt (freigegeben fehlt, Zustand offen) – kein „Freigegeben · Du“
+  const falsch = freigabe('t2', { ticket: ticket('offen'), verlauf: v });
+  assert.deepEqual(W.verlaufZeile(k, falsch, falsch.verlauf[1]), { status: 'Beantwortet', wer: 'unbestätigt' });
+  // Lesende Instanz ohne Schlüssel: Stand unbekannt, also auch kein Nachweis
+  const unbekannt = freigabe('t3', { status: 'beantwortet', ticket: ticket('unbekannt', { freigegeben: tf }), verlauf: v });
+  assert.deepEqual(W.verlaufZeile(k, unbekannt, unbekannt.verlauf[1]), { status: 'Freigegeben', wer: 'unbestätigt' });
+  const ab = freigabe('t4', { status: 'beantwortet', ticket: ticket('abgelehnt', { abgelehnt: tf }), verlauf: v });
+  assert.deepEqual(W.verlaufZeile(k, ab, ab.verlauf[1]), { status: 'Abgelehnt', wer: 'unbestätigt' });
+  const zurueck = freigabe('t5', { status: 'beantwortet', ticket: ticket('abgelehnt', { freigegeben: tf, zurueckgezogen: true }),
+    verlauf: [...v, { zeit: tz, status: 'beantwortet', von: 'inhaber', notiz: 'Ticket zurückgezogen' }] });
+  assert.deepEqual(W.verlaufZeile(k, zurueck, zurueck.verlauf[2]), { status: 'Zurückgezogen', wer: 'unbestätigt' });
+});

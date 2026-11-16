@@ -1,15 +1,15 @@
 import { useState, type ReactNode } from 'react';
 import { useDaten, useKern } from '../data/Daten';
-import { agentName, byId, projektName, sortWartet } from '../data/ableitungen';
+import { byId, projektName, sortWartet } from '../data/ableitungen';
 import type { InboxEintrag, Kern } from '../api/typen';
-import { ActionBar, artVon, Banner, Chip, DATEI_ICON, DueChip, Empty, ErrorRow, FilterDisclosure, InboxRow, Sect, SegLink, Split, STATUS, Vorschau } from '../components/ui';
+import { ActionBar, artVon, Banner, Chip, DATEI_ICON, DueChip, Empty, ErrorRow, FilterDisclosure, InboxRow, Sect, SegLink, Split, Vorschau } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { Markdown } from '../lib/Markdown';
 import { AntwortFeld, AntwortKachel, OptionenLesen } from '../components/arbeiten/Antwort';
 import { AuftragDetail, ErgebnisBezug } from '../components/arbeiten/Auftrag';
 import { TicketKarte } from '../components/arbeiten/Ticket';
 import { NurLesen, useSchreiben } from '../components/arbeiten/basis';
-import { auftragOhneNachweis, inGruppe, kannAntworten, laufendeAuftraege } from '../data/arbeiten';
+import { auftragOhneNachweis, inGruppe, kannAntworten, laufendeAuftraege, verlaufZeile, vonText } from '../data/arbeiten';
 import { dayTime, frist, plural, rel } from '../lib/time';
 import { href, hrefQ, zurueckMitFilter, type Route } from '../lib/router';
 
@@ -91,7 +91,7 @@ function Detail({ k, e, r }: { k: Kern; e: InboxEintrag; r: Route }) {
         </div>
         <h1 className="detail__title">{e.titel}</h1>
         <dl className="detail__meta">
-          <dt>Von</dt><dd>{auftrag && e.echt === true ? 'dir, aus dem Cockpit' : agentName(k, e.von.agent)}{e.von.sitzung_name ? ` · Sitzung ${e.von.sitzung_name}` : ''}</dd>
+          <dt>Von</dt><dd>{vonText(k, e)}{e.von.sitzung_name ? ` · Sitzung ${e.von.sitzung_name}` : ''}</dd>
           <dt>Erstellt</dt><dd>{dayTime(e.erstellt)} · {rel(e.erstellt)}</dd>
           {f && <><dt>Frist</dt><dd>{f.over ? <b className="is-danger-text">{f.long}</b> : f.long}</dd></>}
         </dl>
@@ -128,7 +128,7 @@ function Detail({ k, e, r }: { k: Kern; e: InboxEintrag; r: Route }) {
           </Sect>
         )}
         <Sect id="h-vl" title="Verlauf">
-          <ol className="tl">{e.verlauf.map((v, i) => <li key={i}>{STATUS[v.status] ?? v.status} · {agentName(k, v.von)}<small>{dayTime(v.zeit)}</small></li>)}</ol>
+          <ol className="tl">{e.verlauf.map((v, i) => { const z = verlaufZeile(k, e, v); return <li key={i}>{z.status} · {z.wer}<small>{dayTime(v.zeit)}</small></li>; })}</ol>
         </Sect>
         <p className="syszeile mono">{e.id}</p>
       </article>
