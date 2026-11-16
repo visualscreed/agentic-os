@@ -133,6 +133,27 @@ test('SendMessage: nur an das festgestellte Ziel, nur der feste Text, nur einmal
   assert.equal(B.entscheide(pre('trading-6f', 'T'), f).entscheidung, 'deny');
 });
 
+test('Fix-Welle 2: SendMessage mit Zusatzfeldern in tool_input → deny zusatzfelder; nur summary (lokale Beschriftung, Text) ist erlaubt', () => {
+  const env = () => { const e = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() }; B.entscheide(post(beispiel), e); return e; };
+  const mit = (extra) => ({ hook_event_name: 'PreToolUse', tool_name: 'SendMessage', tool_input: { to: A, message: 'T', ...extra } });
+  for (const extra of [{ notify_when_idle: true }, { anhang: '/etc/passwd' }, { cc: H }, { summary: 5 }, { summary: 'x'.repeat(201) }]) {
+    const e = env();
+    assert.deepEqual(pick(B.entscheide(mit(extra), e)), { entscheidung: 'deny', grund: 'zusatzfelder' }, JSON.stringify(extra));
+    assert.equal(B.entscheide(mit({}), e).entscheidung, 'allow', 'die Ablehnung verbraucht die eine Sendung nicht');
+  }
+  assert.equal(B.entscheide(mit({ summary: 'Anstoß aus dem Cockpit' }), env()).entscheidung, 'allow');
+  assert.equal(B.entscheide(mit({}), env()).entscheidung, 'allow');
+});
+
+test('Fix-Welle 3: Typ oder Status mit Unterstrich oder Ziffern (z. B. requires_action) – Ziel wird trotzdem gefunden; Fälschungen bleiben ohne Ziel', () => {
+  const z = (typ, status) => `  alpha-6e [d4e5f6]  ·  ${typ}  ·  ${status}  ·  tmux rc-alpha:@0.%0  ·  started 1d ago`;
+  assert.equal(B.zielAusListe(z('interactive', 'requires_action'), 'alpha'), A);
+  assert.equal(B.zielAusListe(z('remote_control', 'idle'), 'alpha'), A);
+  assert.equal(B.zielAusListe(z('interactive', 'busy2'), 'alpha'), A);
+  for (const [typ, status] of [['Interactive', 'idle'], ['interactive', '_idle'], ['interactive', '2idle'], ['interactive', 'id le'], ['interactive', 'x'.repeat(32)]])
+    assert.equal(B.zielAusListe(z(typ, status), 'alpha'), null, `${typ}/${status}`);
+});
+
 test('Hook: tool_response als Objekt mit „listing“ (echte Form); ohne Ziel keine Datei; Sperrgrund gesperrt; fehlende Umgebung → deny', () => {
   const env = { COCKPIT_BOTE_SLUG: 'hq', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
   assert.equal(B.entscheide(post(echt(beispiel)), env).entscheidung, null);

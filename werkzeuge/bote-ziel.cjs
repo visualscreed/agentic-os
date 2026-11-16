@@ -5,7 +5,8 @@
  *   PostToolUse „ListAgents“: stellt das Ziel fest und merkt es als „<name> [<ref>]“ in <marke>/ziel (die Ref ist eindeutig,
  *                             Namen sind es nicht und können selbst gewählt werden).
  *   PreToolUse „SendMessage“: `allow` nur, wenn `to` genau „<name> [<ref>]“ ist, nur mit dem festen Text und nur einmal
- *                             (<marke>/gesendet, „wx“); sonst `deny` mit Grund kein_ziel | anderes_ziel | anderer_text |
+ *                             (<marke>/gesendet, „wx“), ohne andere Felder als to, message und summary (Text ≤ 200);
+ *                             sonst `deny` mit Grund kein_ziel | anderes_ziel | anderer_text | zusatzfelder |
  *                             schon_gesendet | gesperrt. Der Bote hat SendMessage nicht in --allowedTools: ohne dieses `allow`
  *                             (auch bei stummem oder abgestürztem Hook) lehnt Claude Code die Sendung ab.
  * Die Umgebung setzt nur der Server: COCKPIT_BOTE_SLUG, COCKPIT_BOTE_TEXT, COCKPIT_BOTE_MARKE (absoluter Ordner je Lauf).
@@ -20,7 +21,8 @@
  *                „  <name> [<ref>]  ·  <typ>  ·  <status>  ·  tmux rc-<slug>:@0.%0  ·  started 1d ago“
  *                (tmux-Feld fehlt bei Sitzungen ohne tmux; <name> kann Leerzeichen enthalten).
  *     sections – [{kind:'sessions', total, rows:[{name, ref, type, status}]}] (ohne tmux-Namen).
- *   tool_input (SendMessage, Probe 15.11.2026): {to:string, message:string, …}
+ *   tool_input (SendMessage, Probe 15.11.2026): {to:string, message:string, …}; laut Werkzeug-Schema (16.11.2026) zusätzlich
+ *     optional summary:string (nur lokale Beschriftung) und notify_when_idle:boolean (wird abgelehnt). Im Release-Lauf prüfen.
  *
  * Zielerkennung (Review 6), von hinten verankert: Eine Zeile zählt nur in genau der Form oben – Felder von hinten
  * „started …“ (optional), dann „tmux rc-<slug>[:<fenster>]“, davor genau <typ> und <status>; die Ref ist das [hex] direkt
@@ -38,9 +40,13 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const NAME = '([^·\\[\\]\\r\\n]+?)';
 const ZEILE = new RegExp(`^ {2}${NAME} \\[([0-9a-f]{4,64})\\]((?:\\s+·\\s+[^·\\[\\]]*)+)$`);
 const SELBST = new RegExp(`^This session is ${NAME} \\[([0-9a-f]{4,64})\\]`);
-const FELD = /^[a-z][a-z-]{0,30}$/;
+const FELD = /^[a-z][a-z0-9_-]{0,30}$/; // Typ und Status, z. B. „interactive“, „requires_action“ (Fix-Welle 3)
 const TMUX = /^tmux (\S+?)(?::\S*)?$/;
 const MAX_NAME = 200;
+/** Felder, die SendMessage in tool_input tragen darf. `summary` ist laut Werkzeug-Schema nur die Beschriftung im eigenen
+ *  Verlauf (wird nicht übertragen, höchstens 200 Zeichen); alles andere (z. B. notify_when_idle) → deny zusatzfelder. */
+const FELDER_SENDMESSAGE = new Set(['to', 'message', 'summary']);
+const MAX_SUMMARY = 200;
 const istObjekt = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const festGesperrt = (name) => require(path.join(__dirname, 'cockpit-inbox.cjs')).festGesperrt(name);
 const nameGueltig = (n) => n.length <= MAX_NAME && !/[\x00-\x1f\x7f·[\]]/.test(n) && !/tmux/i.test(n) && n.trim() === n;
@@ -135,6 +141,9 @@ function entscheide(eingabe, env) {
     const ti = istObjekt(eingabe.tool_input) ? eingabe.tool_input : {};
     const an = typeof ti.to === 'string' ? ti.to : '';
     if (an && festGesperrt(an)) return nein('gesperrt');
+    // Nur bekannte Felder (Fix-Welle 2): ein Zusatzfeld könnte mehr tun als den festen Text zustellen.
+    if (Object.keys(ti).some((k) => !FELDER_SENDMESSAGE.has(k))) return nein('zusatzfelder');
+    if ('summary' in ti && (typeof ti.summary !== 'string' || ti.summary.length > MAX_SUMMARY)) return nein('zusatzfelder');
     if (!u) return nein('kein_ziel');
     if (festGesperrt(u.slug)) return nein('gesperrt');
     const ziel = liesZiel(path.join(u.marke, 'ziel'));
