@@ -78,6 +78,24 @@ test('Ohne Ticket: jede bewachte Aktion bekommt aktiv ask, andere Befehle und co
     'Deploy-Wache: Der Befehl enthält „git push“. Deploy, Upload, Push und Merge laufen nur mit ausdrücklicher Freigabe (Einmal-Ticket im Cockpit oder Rückfrage hier).');
 });
 
+test('Fix-Runde 1: Zurückgezogen zwischen Lesen und Verbrauchen → ask, die Marke bleibt (Ticket verbrannt)', () => {
+  const id = freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/rennen', ...jetztFrei() });
+  const vorher = liesEintrag(heim, id);
+  assert.equal(inboxKommando(heim, ['ticket-zurueck', id]).code, 0);
+  const r = W().entscheide(ein('git push origin feat/rennen', alpha), W().orteAus(path.dirname(WACHE()), heim), Date.now(), { liesEintraege: () => [vorher] });
+  assert.deepEqual(pick(r, 'entscheidung', 'grund'), { entscheidung: 'ask', grund: 'verbrauchen' });
+  assert.ok(fs.existsSync(path.join(heim, '.local/state/agentic-os/tickets', id)));
+  assert.equal(liesEintrag(heim, id).ticket.verbraucht, undefined);
+  assert.equal(wache('git push origin feat/rennen', alpha).permissionDecision, 'ask');
+});
+
+test('Fix-Runde 1: Marken-Ordner der Wache kommt aus cockpit-inbox (eine Herleitung)', () => {
+  const I = require(path.join(hq, 'tools/cockpit-inbox.cjs'));
+  assert.equal(W().orteAus(path.dirname(WACHE()), heim).markenOrdner, I.markenOrdner(heim));
+  assert.equal(I.markenOrdner(heim), path.join(heim, '.local/state/agentic-os/tickets'));
+  assert.equal(I.markeZeit(heim, '../x'), null);
+});
+
 test('Gültiges Ticket: allow genau einmal, zweiter Aufruf ask', () => {
   const id = freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/x', ...jetztFrei() });
   assert.deepEqual(Object.values(pick(wache('git push origin feat/x', alpha), 'permissionDecision', 'permissionDecisionReason')), ['allow', `Einmal-Ticket ${id}`]);

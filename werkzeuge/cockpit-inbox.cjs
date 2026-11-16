@@ -699,6 +699,8 @@ function ticketVerbrauchen(inbox, id, ctx, zeit) {
   return aendere(inbox, id, c.slugs || [], c.sperrworte || [], (x) => {
     const t = ticketVon(x);
     if (!t.freigabe) throw new Abbruch('Ticket ist nicht freigegeben.', 1);
+    // Zwischen Lesen und Verbrauchen zurückgezogen oder abgelehnt (unter der Sperre geprüft): die Wache fragt dann nach.
+    if (t.abgelehnt || t.zurueckgezogen) throw new Abbruch('Ticket ist abgelehnt oder zurückgezogen.', 1);
     if (t.verbraucht) throw new Abbruch('Ticket wurde schon benutzt.', 1);
     t.verbraucht = zeit;
     x.verlauf.push({ zeit, status: x.status, von: 'wache', notiz: 'Ticket benutzt' });
@@ -706,10 +708,24 @@ function ticketVerbrauchen(inbox, id, ctx, zeit) {
   }, null, zeit);
 }
 
+/**
+ * Ordner der Verbrauchs-Marken der Deploy-Wache (`<heim>/.local/state/agentic-os/tickets/<id>`). Einzige Herleitung:
+ * Wache und Cockpit-Server nutzen diese Funktion. Eine Marke heißt: Die Wache hat das Ticket einmal durchgelassen
+ * (bzw. verbrannt), auch wenn `verbraucht` nicht mehr in die Datei kam.
+ */
+function markenOrdner(heimOrdner) {
+  return path.join(heimOrdner, '.local', 'state', 'agentic-os', 'tickets');
+}
+/** Zeit der Marke eines Tickets als ISO-Zeit (Änderungszeit), sonst null. Kennung wird vorher geprüft. */
+function markeZeit(heimOrdner, id) {
+  if (typeof heimOrdner !== 'string' || !path.isAbsolute(heimOrdner) || typeof id !== 'string' || !new RegExp(ID_MUSTER).test(id)) return null;
+  try { return iso(fs.lstatSync(path.join(markenOrdner(heimOrdner), id)).mtime); } catch { return null; }
+}
+
 // ───────────────────────────── Kommandozeile ─────────────────────────────
 
 const MEHRFACH = new Set(['option', 'option-text', 'anhang', 'angabe']);
-const SCHALTER = new Set(['dringend', 'json', 'trocken', 'hilfe', 'help']);
+const SCHALTER = new Set(['dringend', 'json', 'trocken', 'ersetzen', 'hilfe', 'help']);
 function leseArgumente(argv) {
   const opt = {}; const rest = [];
   for (let i = 0; i < argv.length; i++) {
@@ -954,7 +970,8 @@ Anlegen (gibt die Kennung aus):
 
 Nur für den Cockpit-Server:
   cockpit-inbox auftrag … --quelle cockpit
-  cockpit-inbox ticket-freigabe  <id> --ausgestellt <iso> --freigegeben <iso> [--erwartet-version N]  (Unterschrift als JSON auf stdin)
+  cockpit-inbox ticket-freigabe  <id> --ausgestellt <iso> --freigegeben <iso> [--erwartet-version N] [--ersetzen]  (Unterschrift als JSON auf stdin;
+                                         --ersetzen: eine vorhandene, nicht benutzte Freigabe ersetzen)
   cockpit-inbox ticket-ablehnung <id> [--grund "…"]
   cockpit-inbox ticket-zurueck   <id>
 
@@ -1075,11 +1092,13 @@ function hauptprogramm(argv, { eingabe = leseStdin } = {}) {
     const e = aendere(ctx.inbox, id, ctx.slugs, ctx.sperrworte, (x) => {
       const t = ticketVon(x);
       if (ticketGesperrt(t)) throw new Abbruch('Ticket ist abgelehnt, zurückgezogen oder schon benutzt.', 1);
-      if (t.freigabe || x.status !== 'offen') throw new Abbruch(`Eintrag ist schon ${x.status}.`, 4);
+      // Eine vorhandene Freigabe ersetzt nur --ersetzen (der Server nutzt es nur, wenn er die vorhandene als ungültig verwirft).
+      const ersetzt = Boolean(t.freigabe);
+      if ((ersetzt && !opt.ersetzen) || (!ersetzt && x.status !== 'offen')) throw new Abbruch(`Eintrag ist schon ${x.status}.`, 4);
       t.freigabe = { ...zeiten, unterschrift };
       x.status = 'beantwortet';
       x.antwort = { text: 'Freigegeben (Passkey)', option: null, von: nutzer, kanal: 'cockpit', zeit: zeiten.zeit };
-      x.verlauf.push({ zeit: zeiten.zeit, status: 'beantwortet', von: nutzer });
+      x.verlauf.push({ zeit: zeiten.zeit, status: 'beantwortet', von: nutzer, ...(ersetzt ? { notiz: 'Freigabe ersetzt' } : {}) });
       return x;
     }, erwartet);
     return { text: `${e.id} freigegeben bis ${e.ticket.freigabe.gueltig_bis} (Version ${e.version})`, code: 0 };
@@ -1092,7 +1111,8 @@ function hauptprogramm(argv, { eingabe = leseStdin } = {}) {
     const e = aendere(ctx.inbox, id, ctx.slugs, ctx.sperrworte, (x) => {
       const t = ticketVon(x);
       if (ticketGesperrt(t)) throw new Abbruch('Ticket ist schon abgelehnt, zurückgezogen oder benutzt.', 1);
-      if (t.freigabe || x.status !== 'offen') throw new Abbruch(`Eintrag ist schon ${x.status}.`, 4);
+      // Mit einer nicht benutzten Freigabe (echt oder gefälscht) wirkt Ablehnen wie Zurückziehen: die Wache fragt danach.
+      if (!t.freigabe && x.status !== 'offen') throw new Abbruch(`Eintrag ist schon ${x.status}.`, 4);
       t.abgelehnt = grund ? { zeit, grund } : { zeit };
       x.status = 'beantwortet';
       x.antwort = { text: grund ? `Abgelehnt: ${grund}` : 'Abgelehnt.', option: null, von: nutzer, kanal: 'cockpit', zeit };
@@ -1166,7 +1186,7 @@ function hauptprogramm(argv, { eingabe = leseStdin } = {}) {
 module.exports = {
   SCHEMA, SCHEMA_NAME, ARTEN, STATUS, MASKE, ENDUNGEN, SPERR_ORDNERNAMEN, SPERR_DATEIMUSTER, MAX_BYTES, GEHEIMNIS_MUSTER,
   ausschlussGrund, maskiere, hatGeheimnis, findeSperrwort, pruefeSchema, pruefeEintrag, normalisiere, hauptprogramm, anlegen, aendere, Abbruch,
-  orte, projektVonOrt, ticketVerbrauchen, leseRegister, alleDateien, sperrOrte, imSperrOrt,
+  orte, projektVonOrt, ticketVerbrauchen, markenOrdner, markeZeit, leseRegister, alleDateien, sperrOrte, imSperrOrt,
   ID_MUSTER, SPERRE_FEST, festGesperrt, zielSlug, echtHash, kurzTitel,
 };
 

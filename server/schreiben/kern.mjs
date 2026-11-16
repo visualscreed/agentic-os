@@ -5,7 +5,9 @@
 // mit echtHash aus dem rohen Eintrag; ändert jemand den Text danach in der Datei, stimmt der Prüfwert nicht mehr.
 // Einmal-Ticket (Aufgabe 7): `ticket` in der SPEC-Form; Zustand nur aus ticketZustand (F16). Eine Freigabe zählt nur mit
 // gültiger Passkey-Unterschrift über den Ticket-Inhalt (dieselbe Prüfung wie die Wache). Eine gefälschte Freigabe gilt
-// als nicht vorhanden: Der Eintrag bleibt offen (Status, Liste, Zähler) und trägt keine Antwort.
+// als nicht vorhanden: Der Eintrag bleibt offen (Status, Liste, Zähler) und trägt keine Antwort. Ohne Schlüssel (lesende
+// Instanz ohne Schlüsseldatei) lässt sich das nicht prüfen: Der Eintrag bleibt, wie er ist, der Zustand heißt „unbekannt“.
+// Eine Marke der Wache (cockpit-inbox markeZeit) zählt als verbraucht, auch wenn `verbraucht` nicht in der Datei steht.
 import { createRequire } from 'node:module';
 
 const T = createRequire(import.meta.url)('../../werkzeuge/ticket.cjs');
@@ -34,23 +36,27 @@ export function freigabeEcht(e, schluessel) {
  * „beantwortet“ und ist das Ticket ohne Freigabe offen, gilt er wieder als offen, ohne Antwort. Sonst unverändert.
  */
 export function ohneFalscheFreigabe(e, schluessel) {
-  if (!hatTicket(e) || !istObjekt(e.ticket.freigabe) || freigabeEcht(e, schluessel)) return e;
+  if (!istObjekt(schluessel) || !hatTicket(e) || !istObjekt(e.ticket.freigabe) || freigabeEcht(e, schluessel)) return e;
   const { freigabe, ...ticket } = e.ticket;
   const offen = e.status === 'beantwortet' && T.ticketZustand(ticket, {}) === 'offen';
   return { ...e, ticket, ...(offen ? { status: 'offen', antwort: null } : {}) };
 }
 
-/** Ticket in der SPEC-Form (ohne Unterschrift und Prüfwert). `e` ist schon um eine gefälschte Freigabe bereinigt. */
-function ticketAnsicht(e, schluessel, jetzt) {
+/**
+ * Ticket in der SPEC-Form (ohne Unterschrift und Prüfwert). `e` ist schon um eine gefälschte Freigabe bereinigt.
+ * `marke`: Zeit der Verbrauchs-Marke der Wache oder null.
+ */
+function ticketAnsicht(e, schluessel, jetzt, marke) {
   const t = e.ticket;
   const f = istObjekt(t.freigabe) ? t.freigabe : null;
   const ab = istObjekt(t.abgelehnt) ? t.abgelehnt : null;
   const text = (v) => (typeof v === 'string' && v ? v : null);
+  const unterschriftOk = istObjekt(schluessel) ? freigabeEcht(e, schluessel) : null;
   return {
     aktion: t.aktion, kurz: e.titel, angaben: Array.isArray(t.angaben) ? t.angaben : [], befehl: t.befehl, gueltig_min: T.GUELTIG_MIN,
-    zustand: T.ticketZustand(t, { jetzt, unterschriftOk: freigabeEcht(e, schluessel) }),
+    zustand: T.ticketZustand(t, { jetzt, unterschriftOk, verbraucht: Boolean(marke) }),
     freigegeben: f ? text(f.zeit) : null, gueltig_bis: f ? text(f.gueltig_bis) : null,
-    verbraucht: text(t.verbraucht),
+    verbraucht: text(t.verbraucht) || text(marke),
     // Zeitpunkt für „Abgelehnt um …“: Ablehnung oder Zurückziehen
     abgelehnt: (ab && text(ab.zeit)) || text(t.zurueckgezogen),
     grund: ab ? text(ab.grund) : null,
@@ -64,11 +70,13 @@ function ticketAnsicht(e, schluessel, jetzt) {
  *   auftraegeEcht   Map Kennung → Prüfwert (auftraege-echt.json)
  *   antwortenEcht   Map Kennung → Prüfwert (antworten-echt.json)
  *   pruefwerte      Map Kennung → { auftrag, antwort } (aus den Dateien, Index)
- *   ticketSchluessel  öffentliche Schlüssel der Passkeys (Form der Schlüsseldatei, server/auth/ticket.mjs)
+ *   ticketSchluessel  öffentliche Schlüssel der Passkeys (Form der Schlüsseldatei, server/auth/ticket.mjs);
+ *                   null = nicht verfügbar (Zustand einer Freigabe „unbekannt“)
+ *   marke           (id) → Zeit der Verbrauchs-Marke der Wache oder null
  *   jetzt           ms, für den Ticket-Zustand
  * Liefert neue Objekte; die Eingabe bleibt unverändert.
  */
-export function reichereAn(inbox, { zustellung = {}, auftraegeEcht = new Map(), antwortenEcht = new Map(), pruefwerte = new Map(), ticketSchluessel = null, jetzt = Date.now() } = {}) {
+export function reichereAn(inbox, { zustellung = {}, auftraegeEcht = new Map(), antwortenEcht = new Map(), pruefwerte = new Map(), ticketSchluessel = null, marke = () => null, jetzt = Date.now() } = {}) {
   const ergebnis = new Map();
   for (const e of inbox) {
     if (typeof e.bezug !== 'string' || !e.bezug) continue;
@@ -80,7 +88,7 @@ export function reichereAn(inbox, { zustellung = {}, auftraegeEcht = new Map(), 
     const p = pruefwerte.get(e.id) || {};
     return {
       ...e,
-      ...(hatTicket(e) ? { ticket: ticketAnsicht(e, ticketSchluessel, jetzt) } : {}),
+      ...(hatTicket(e) ? { ticket: ticketAnsicht(e, ticketSchluessel, jetzt, marke(e.id)) } : {}),
       zustellung: zustellung && Object.hasOwn(zustellung, e.id) ? zustellung[e.id] : null,
       ergebnis: ergebnis.has(e.id) ? ergebnis.get(e.id).id : null,
       echt: e.art === 'auftrag' && e.quelle === 'cockpit' && gleich(auftraegeEcht.get(e.id), p.auftrag),

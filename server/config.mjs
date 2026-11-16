@@ -139,6 +139,8 @@ export function pruefeConfig(roh, datei = '') {
       sprache: spRoh ? { python: expandiere(spRoh.python), ffmpeg: expandiere(spRoh.ffmpeg), modell: /^[~/]/.test(spRoh.modell) ? expandiere(spRoh.modell) : spRoh.modell, woerter: liste(spRoh.woerter) } : null,
     },
     tailnet_url: tailnet ? tailnet.origin : null,
+    // Nur für die lesende Instanz: Schlüsseldatei der schreibenden (ticket-schluessel.json), um Ticket-Freigaben zu prüfen.
+    ticket_schluessel_datei: istText(c.ticket_schluessel_datei) ? expandiere(c.ticket_schluessel_datei) : null,
     port,
     scan_sekunden: Math.max(5, Number(c.scan_sekunden) || 30),
     zustand: istText(c.zustand) ? expandiere(c.zustand) : path.join(home, '.local', 'share', 'agentic-os', c.mandant),

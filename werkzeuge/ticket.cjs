@@ -839,6 +839,7 @@ function ticketGueltig(eintrag, optionen) {
 /**
  * Zustand eines Tickets für Server und Oberfläche (F16, einziger Ort):
  * abgelehnt/zurückgezogen → 'abgelehnt'; verbraucht → 'ausgefuehrt'; Freigabe da und jetzt > gueltig_bis → 'abgelaufen';
+ * Freigabe da und `unterschriftOk === null` (Schlüssel nicht verfügbar, z. B. lesende Instanz ohne Schlüsseldatei) → 'unbekannt';
  * Freigabe da, Zeitregeln erfüllt und `unterschriftOk === true` → 'freigegeben'; sonst 'offen' (auch bei gefälschter Freigabe).
  */
 function ticketZustand(ticket, optionen) {
@@ -850,6 +851,7 @@ function ticketZustand(ticket, optionen) {
     if (!istObjekt(ticket.freigabe)) return 'offen';
     const bis = zeitpunkt(ticket.freigabe.gueltig_bis);
     if (Number.isFinite(bis) && typeof o.jetzt === 'number' && o.jetzt > bis) return 'abgelaufen';
+    if (o.unterschriftOk === null) return 'unbekannt';
     if (o.unterschriftOk === true && pruefeZeit(ticket.freigabe, o.jetzt).ok) return 'freigegeben';
     return 'offen';
   } catch {

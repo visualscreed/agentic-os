@@ -64,6 +64,8 @@ function fehlerCode(r) {
   if (r.code === 1 && /Eintrag nicht gefunden/.test(t)) return 'nicht_gefunden';
   // Ticket schon abgelehnt, zurückgezogen, benutzt bzw. (beim Zurückziehen) nicht freigegeben: Stand hat sich geändert
   if (r.code === 1 && /Ticket/.test(t)) return 'konflikt';
+  // Freigabe-Zeit außerhalb des Fensters (2-Minuten-Kante): der Weg antwortet wie bei abgelaufenem Vorgang
+  if (r.code === 1 && /Freigabe-Zeit/.test(t)) return 'zeitfenster';
   if (r.code === 2) return 'eingabe';
   return 'werkzeug';
 }
@@ -81,7 +83,7 @@ function merkeWennGleich(zustand, log, name, art, roh, erwartet) {
 
 /**
  * abh: { config, kind, zustand, log? }. Jede Methode liefert Promise<{ ok: true, id } | { ok: false, code }>;
- * code: geheimnis | gesperrt | konflikt | nicht_gefunden | eingabe | werkzeug.
+ * code: geheimnis | gesperrt | konflikt | zeitfenster | nicht_gefunden | eingabe | werkzeug.
  */
 export function erstelleInboxSchreiber({ config, kind, zustand, log = null }) {
   const env = {
@@ -129,10 +131,11 @@ export function erstelleInboxSchreiber({ config, kind, zustand, log = null }) {
       return { ok: true, id: r.aus };
     },
 
-    /** Freigabe eines Einmal-Tickets (Aufgabe 7): Unterschrift als JSON auf stdin. */
-    async ticketFreigabe(id, { ausgestellt, freigegeben, version, unterschrift } = {}) {
+    /** Freigabe eines Einmal-Tickets (Aufgabe 7): Unterschrift als JSON auf stdin; `ersetzen` ersetzt eine vorhandene Freigabe. */
+    async ticketFreigabe(id, { ausgestellt, freigegeben, version, unterschrift, ersetzen = false } = {}) {
       if (!istKennung(id) || typeof ausgestellt !== 'string' || typeof freigegeben !== 'string' || !versionOk(version) || !unterschrift || typeof unterschrift !== 'object') return falsch('eingabe');
-      const r = await rufe(['ticket-freigabe', id, '--ausgestellt', ausgestellt, '--freigegeben', freigegeben, '--erwartet-version', String(version)], JSON.stringify(unterschrift));
+      const r = await rufe(['ticket-freigabe', id, '--ausgestellt', ausgestellt, '--freigegeben', freigegeben, '--erwartet-version', String(version),
+        ...(ersetzen === true ? ['--ersetzen'] : [])], JSON.stringify(unterschrift));
       return r.code ? falsch(r.code) : { ok: true, id };
     },
 

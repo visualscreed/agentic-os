@@ -97,6 +97,12 @@ test('ticketZustand: ein Ort für alle Zustände (F16)', () => {
   assert.equal(z({ aktion: 'push', befehl: t.befehl }), 'offen');
   assert.equal(z(eintrag().ticket), 'freigegeben');
   assert.equal(z(eintrag().ticket, { unterschriftOk: false }), 'offen');
+  // Fix-Runde 1: Schlüssel nicht verfügbar (null) → unbekannt; ohne Freigabe, verbraucht, abgelehnt und abgelaufen bleiben bekannt
+  assert.equal(z(eintrag().ticket, { unterschriftOk: null }), 'unbekannt');
+  assert.equal(z({ aktion: 'push', befehl: t.befehl }, { unterschriftOk: null }), 'offen');
+  assert.equal(z(eintrag({ verbraucht: iso(FREI) }).ticket, { unterschriftOk: null }), 'ausgefuehrt');
+  assert.equal(z(eintrag().ticket, { unterschriftOk: null, jetzt: FREI + 31 * 60000 }), 'abgelaufen');
+  assert.equal(z(eintrag().ticket, { verbraucht: true }), 'ausgefuehrt');
   assert.equal(z(eintrag().ticket, { jetzt: FREI + 31 * 60000 }), 'abgelaufen');
   assert.equal(z(eintrag({ verbraucht: iso(FREI) }).ticket), 'ausgefuehrt');
   assert.equal(z(eintrag({ zurueckgezogen: iso(FREI) }).ticket), 'abgelehnt');

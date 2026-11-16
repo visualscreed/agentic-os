@@ -10,6 +10,7 @@
  * Ablauf (`entscheide`):
  *   - nicht bewacht (auch ein einfacher Aufruf des installierten cockpit-inbox) → keine Ausgabe;
  *   - bewacht und gültiges Einmal-Ticket des Projekts → Marke anlegen, Ticket als verbraucht eintragen, dann `allow`;
+ *     scheitert das Eintragen (z. B. inzwischen zurückgezogen oder abgelehnt), `ask` – die Marke bleibt, das Ticket ist verbrannt;
  *   - sonst, bei jedem Fehler und bei nicht lesbarer Eingabe → aktiv `ask` (nie Schweigen, nie `allow` im Fehlerfall).
  *   Ort ohne Projekt (gesperrter Ordner wie die Finanz-Sitzung, unbekannt, gesperrter Slug nach zielSlug) → `ask`,
  *   ohne die Inbox zu lesen (F14). Fehlen SPERRE_FEST oder zielSlug im Werkzeug → `ask` (sperre_fehlt).
@@ -53,13 +54,14 @@ function pruefe(befehl) {
  */
 function orteAus(hookOrdner, heim) {
   const hq = path.dirname(path.dirname(hookOrdner));
-  const { inbox, register } = lade('cockpit-inbox.cjs').orte(hq);
+  const I = lade('cockpit-inbox.cjs');
+  const { inbox, register } = I.orte(hq);
   let schluesselDatei = null;
   try {
     const dienst = JSON.parse(fs.readFileSync(path.join(hookOrdner, DIENST_DATEI), 'utf8'));
     if (istObjekt(dienst) && typeof dienst.zustand === 'string' && path.isAbsolute(dienst.zustand)) schluesselDatei = path.join(dienst.zustand, SCHLUESSEL_DATEI);
   } catch { schluesselDatei = null; }
-  return { heim, hq, inbox, register, markenOrdner: path.join(zustandsOrdner(heim), 'tickets'), schluesselDatei };
+  return { heim, hq, inbox, register, markenOrdner: I.markenOrdner(heim), schluesselDatei };
 }
 
 /** Öffentliche Passkey-Schlüssel des Cockpits; fehlt oder kaputt → null. */
@@ -167,7 +169,9 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
       try {
         I.ticketVerbrauchen(orte.inbox, e.id, ctx, new Date(jetzt).toISOString());
       } catch (err) {
+        // Unter der Sperre der Inbox geprüft: zurückgezogen, abgelehnt oder nicht schreibbar → nachfragen (Ticket verbrannt).
         protokoll(orte.heim, `fehler ticket=${e.id} verbrauchen=${(err && err.code) || 'unbekannt'}`);
+        return frage('verbrauchen');
       }
       return { entscheidung: 'allow', grund: 'ticket_gueltig', stichwort, ticket: e.id };
     }

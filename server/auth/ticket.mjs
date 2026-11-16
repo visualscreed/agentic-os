@@ -3,7 +3,10 @@
 // über den Ticket-Inhalt (werkzeuge/ticket.cjs, pruefeUnterschrift) – sie liest nie die Passkey-Datei selbst.
 // Die Datei schreibt nur die schreibende Instanz (Schalter „schreiben“, Quelle tailscale): beim Start, nach jeder
 // Registrierung und nach jedem Entfernen eines Passkeys (auch über das Kommando „passkeys --entfernen“).
+// Zum Prüfen von Freigaben (Kern, Wege) nimmt die schreibende Instanz ihre eigenen Passkeys, die lesende die Schlüsseldatei
+// der schreibenden aus `ticket_schluessel_datei`; ohne sie ist der Stand eines freigegebenen Tickets „unbekannt“.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { decodeCredentialPublicKey } from '@simplewebauthn/server/helpers';
 import { schreibenErlaubt } from '../schreiben/tor.mjs';
 
@@ -51,4 +54,23 @@ export function schreibeTicketSchluessel(config, zustand) {
 export function liesTicketSchluessel(zustand) {
   const s = zustand.lies(TICKET_SCHLUESSEL, null);
   return s && typeof s === 'object' && Array.isArray(s.schluessel) ? s : null;
+}
+
+const MAX_DATEI = 64 * 1024;
+
+/**
+ * Schlüssel zum Prüfen von Ticket-Freigaben: schreibende Instanz → eigene Passkeys; lesende Instanz → Schlüsseldatei aus
+ * `config.ticket_schluessel_datei` (nur lesen, höchstens 64 KB). Fehlt sie oder ist sie unlesbar → null (Stand unbekannt).
+ */
+export function pruefSchluessel(config, zustand) {
+  if (schreibenErlaubt(config)) return ticketSchluessel(config, zustand);
+  if (!config.ticket_schluessel_datei) return null;
+  try {
+    const st = fs.statSync(config.ticket_schluessel_datei);
+    if (!st.isFile() || st.size > MAX_DATEI) return null;
+    const s = JSON.parse(fs.readFileSync(config.ticket_schluessel_datei, 'utf8'));
+    return s && typeof s === 'object' && Array.isArray(s.schluessel) ? s : null;
+  } catch {
+    return null;
+  }
 }

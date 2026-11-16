@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
-import { schreibeTicketSchluessel } from './ticket.mjs';
+import { schreibeTicketSchluessel, coseZuJwk } from './ticket.mjs';
 
 const { CHALLENGE_MIN } = createRequire(import.meta.url)('../../werkzeuge/ticket.cjs');
 const VORGANG_MS = 5 * 60 * 1000;
@@ -77,8 +77,11 @@ export function erstellePasskeys({ config, zustand, uhr = () => Date.now() }) {
   }
   const liste = () => lies().schluessel.map((s) => ({ name: s.name, erstellt: s.erstellt, zuletzt: s.zuletzt, gesichert: s.gesichert, kennung: s.id.slice(0, 8) }));
 
-  /** Nur die hier hinterlegten Passkeys anbieten (ein alter Passkey für dieselbe Adresse steht nicht zur Auswahl). */
-  const erlaubte = () => lies().schluessel.map((s) => ({ id: s.id, transports: s.transports }));
+  /**
+   * Nur die hier hinterlegten Passkeys anbieten (ein alter Passkey für dieselbe Adresse steht nicht zur Auswahl).
+   * `nurEs256`: für Tickets nur Passkeys, die die Wache prüfen kann (EC2/P-256/ES256, coseZuJwk).
+   */
+  const erlaubte = (nurEs256 = false) => lies().schluessel.filter((s) => !nurEs256 || coseZuJwk(s.oeffentlich) !== null).map((s) => ({ id: s.id, transports: s.transports }));
 
   async function anmeldungOptionen() {
     const optionen = await generateAuthenticationOptions({ rpID: config.auth.rp_id, userVerification: 'required', allowCredentials: erlaubte() });
@@ -116,7 +119,7 @@ export function erstellePasskeys({ config, zustand, uhr = () => Date.now() }) {
    */
   async function ticketOptionen(challenge) {
     if (!(challenge instanceof Uint8Array) || challenge.length !== 32) throw new TypeError('Ticket-Challenge fehlt');
-    const optionen = await generateAuthenticationOptions({ rpID: config.auth.rp_id, userVerification: 'required', allowCredentials: erlaubte(), challenge: new Uint8Array(challenge) });
+    const optionen = await generateAuthenticationOptions({ rpID: config.auth.rp_id, userVerification: 'required', allowCredentials: erlaubte(true), challenge: new Uint8Array(challenge) });
     return { vorgang: merke(optionen.challenge, 'ticket', TICKET_VORGANG_MS), optionen };
   }
 

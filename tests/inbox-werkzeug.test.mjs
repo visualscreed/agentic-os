@@ -571,6 +571,38 @@ describe('Phase 2: Aufträge, Bezug, Ticket', () => {
     assert.equal(ik(['ticket-zurueck', id]).code, 1, 'verbrauchtes Ticket lässt sich nicht zurückziehen');
   });
 
+  test('Fix-Runde 1: nicht verbrauchen nach Zurückziehen/Ablehnen; Ablehnen trotz Freigabe; ticket-freigabe --ersetzen', () => {
+    const U = (s) => JSON.stringify({ id: 'x', authenticator_data: s, client_data_json: 'AA', signatur: 'AA' });
+    const AUS = '2026-11-15T12:00:00Z', FREI = '2026-11-15T12:01:30Z';
+    const frei = (id, extra = [], s = 'AA') => ik(['ticket-freigabe', id, '--ausgestellt', AUS, '--freigegeben', FREI, ...extra], { eingabe: U(s) });
+    const ctx = { slugs: new Set(['alpha', 'beta', 'gamma']), sperrworte: [] };
+    const [a, b, c, d, e] = ['f1', 'f2', 'f3', 'f4', 'f5'].map((n) => mitTicket(`git push origin feat/${n}`));
+    // Zurückgezogen bzw. abgelehnt: die Wache kann das Ticket nicht mehr verbrauchen
+    assert.equal(frei(a).code, 0);
+    assert.equal(ik(['ticket-zurueck', a]).code, 0);
+    assert.throws(() => I.ticketVerbrauchen(inbox, a, ctx, '2026-11-15T12:05:00Z'), /abgelehnt oder zurückgezogen/);
+    assert.equal(lies(a).ticket.verbraucht, undefined);
+    // Ablehnen geht auch mit einer (nicht verbrauchten) Freigabe – z. B. einer gefälschten
+    assert.equal(frei(b).code, 0);
+    assert.equal(ik(['ticket-ablehnung', b, '--grund', 'Nicht von mir']).code, 0);
+    assert.deepEqual([lies(b).ticket.abgelehnt.grund, Boolean(lies(b).ticket.freigabe), lies(b).antwort.text], ['Nicht von mir', true, 'Abgelehnt: Nicht von mir']);
+    assert.throws(() => I.ticketVerbrauchen(inbox, b, ctx, '2026-11-15T12:05:00Z'), /abgelehnt oder zurückgezogen/);
+    // Verbraucht: weder ablehnen noch ersetzen
+    assert.equal(frei(c).code, 0);
+    I.ticketVerbrauchen(inbox, c, ctx, '2026-11-15T12:05:00Z');
+    assert.equal(ik(['ticket-ablehnung', c]).code, 1);
+    assert.equal(frei(c, ['--ersetzen'], 'BB').code, 1);
+    // --ersetzen: nur damit lässt sich eine vorhandene Freigabe ersetzen
+    assert.equal(frei(d).code, 0);
+    assert.equal(frei(d, [], 'BB').code, 4, 'ohne --ersetzen');
+    assert.equal(frei(d, ['--ersetzen'], 'BB').code, 0);
+    assert.deepEqual([lies(d).ticket.freigabe.unterschrift.authenticator_data, lies(d).verlauf.at(-1).notiz, lies(d).status], ['BB', 'Freigabe ersetzt', 'beantwortet']);
+    assert.equal(frei(a, ['--ersetzen'], 'BB').code, 1, 'zurückgezogen bleibt zurückgezogen');
+    // --ersetzen ohne vorhandene Freigabe wirkt wie eine normale Freigabe
+    assert.equal(frei(e, ['--ersetzen']).code, 0);
+    assert.equal(lies(e).status, 'beantwortet');
+  });
+
   test('projektVonOrt: Repo, Unterordner, Worktree, HQ, gesperrter Ordner, unbekannt', () => {
     const reg = JSON.parse(fs.readFileSync(register, 'utf8'));
     const hq = path.join(heim, 'hq');
