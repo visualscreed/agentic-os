@@ -368,6 +368,17 @@ test('Settings-Fragment: bleibt nach dem Einfügen eine ask-Regel für Push, Mer
   assert.equal(fs.readFileSync(datei, 'utf8'), vorher);
 });
 
+test('Settings-Fragment (Fix-Welle 8): Bash(<programm> <wörter> *) eines breiten Programms ist breit; feste Befehle und sichere git-/gh-Unterbefehle bleiben eng', () => {
+  for (const breit of ['Bash(sh -c *)', 'Bash(npm run *)', 'Bash(bash -lc *)', 'Bash(npm run:*)', 'Bash(npx netlify *)', 'Bash(sudo -u root *)', 'Bash(env FOO=1 *)',
+    'Bash(git -C *)', 'Bash(git submodule *)', 'Bash(git -C x push *)', 'Bash(gh pr *)', 'Bash(gh api *)', 'Bash(make deploy *)', 'Bash(npm run build *)']) {
+    assert.deepEqual(E.breiteRegeln({ permissions: { allow: [breit] } }), [breit], 'allow ' + breit);
+    assert.deepEqual(E.askFuerFreigaben({ permissions: { ask: [breit] } }), [breit], 'ask ' + breit);
+  }
+  for (const eng of ['Bash(npm run build)', 'Bash(npm test)', 'Bash(git status *)', 'Bash(git log *)', 'Bash(gh issue list *)', 'Bash(ls *)', 'Bash(systemctl --user status *)',
+    'Bash(~/hq/tools/cockpit-inbox *)', 'Bash(sh deploy-doku.txt)'])
+    assert.deepEqual(E.breiteRegeln({ permissions: { allow: [eng] } }), [], 'allow ' + eng);
+});
+
 test('Erkennung nach dem Ansatz der HQ-Wache: harmlose Befehle ohne Ausgabe, vercel und wrangler fragen nach', () => {
   for (const c of ['cat netlify.toml', 'ls deploy/', 'git commit -m "fix: push button"', "cat >> notiz.md <<'EOF'\nDeploy später\nEOF", 'node --test tests/deploy.test.mjs'])
     assert.equal(wache(c, alpha), null, c);

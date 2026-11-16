@@ -10,7 +10,7 @@
  * auch mit --schreiben (dann wird nichts geschrieben). Grund: Ein `ask` eines zweiten Hooks schlägt das `allow` der Wache.
  * Ebenso, wenn nach dem Einfügen noch eine `ask`-Regel für Bash steht, die Push, Merge, Deploy oder Upload betrifft (z. B. eine
  * Regel, die das Fragment nicht kennt): Sie schlägt jedes Einmal-Ticket für diese Befehle. Ebenso bei breiten Mustern für Programme,
- * die pushen oder deployen können (`Bash(git *)`, `Bash(*)`, `Bash(**)` …), in `ask` und in `allow` (ein breites allow lässt bei
+ * die pushen oder deployen können (`Bash(git *)`, `Bash(*)`, `Bash(**)`, `Bash(sh -c *)`, `Bash(npm run *)` …), in `ask` und in `allow` (ein breites allow lässt bei
  * einem Ausfall der Wache Push und Deploy ohne Rückfrage durch). Genannt wird nur die Zahl.
  * Vor dem Schreiben entsteht eine Sicherung <ziel>.bak-<Zeit>. Es werden nie Werte der Zieldatei ausgegeben.
  */
@@ -55,14 +55,35 @@ const BREITE_PROGRAMME = new Set(['git', 'gh', 'npx', 'pnpx', 'bunx', 'npm', 'pn
 /** Liste einer Regel-Art (`ask`, `allow`) aus den Einstellungen. */
 const regeln = (settings, art) => (settings && settings.permissions && Array.isArray(settings.permissions[art]) ? settings.permissions[art] : []);
 
-/** Ist eine Bash-Regel breit: ohne Muster, nur Platzhalter (`Bash(*)`, `Bash(**)`, `Bash(* *)`), oder `Bash(<programm> *)` bzw. `Bash(<programm>:*)`? */
+/** Unterbefehle von git und gh, über die ein Muster `Bash(git <unterbefehl> *)` Push, Merge oder Deploy erreicht (Ausführen eingeschlossen). */
+const RISKANTE_UNTERBEFEHLE = {
+  git: new Set(['push', 'merge', 'send-pack', 'http-push', 'receive-pack', 'subtree', 'lfs', 'submodule', 'bisect', 'rebase', 'difftool', 'mergetool',
+    'filter-branch', 'config', 'pull']),
+  gh: new Set(['pr', 'api', 'workflow', 'alias', 'extension', 'run', 'release', 'repo']),
+};
+/** Schalter von git und gh mit eigenem Wert (beim Suchen des Unterbefehls übersprungen). */
+const SCHALTER_MIT_WERT = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '-R', '--repo', '--hostname']);
+
+/**
+ * Ist eine Bash-Regel breit: ohne Muster, nur Platzhalter (`Bash(*)`, `Bash(**)`, `Bash(* *)`), oder `Bash(<programm> [<wörter>] *)`
+ * bzw. `…:*` für ein Programm aus BREITE_PROGRAMME (Fix-Welle 8: `Bash(sh -c *)`, `Bash(npm run *)`, `Bash(bash -lc *)`)?
+ * Bei git und gh nur, wenn kein Unterbefehl feststeht oder er riskant ist: `Bash(git status *)` bleibt eng. Ohne Platzhalter am
+ * Ende (`Bash(npm run build)`) ist eine Regel nie breit.
+ */
 function breit(regel) {
   const m = /^Bash(?:\((.*)\))?$/.exec(typeof regel === 'string' ? regel.trim() : '');
   if (!m) return false;
   const muster = (m[1] || '').trim();
   if (/^[*\s]*$/.test(muster)) return true;
-  const p = /^(\S+?)(?::\*|\s+\*+|\*+)$/.exec(muster);
-  return !!p && BREITE_PROGRAMME.has(p[1].split('/').pop());
+  const p = /^(.*?)(?::\*|\*+)$/.exec(muster);
+  if (!p) return false;
+  const woerter = p[1].trim().split(/\s+/).filter(Boolean);
+  const programm = (woerter[0] || '').split('/').pop();
+  if (!BREITE_PROGRAMME.has(programm)) return false;
+  if (!RISKANTE_UNTERBEFEHLE[programm]) return true;
+  let k = 1;
+  while (k < woerter.length && woerter[k].startsWith('-')) k += SCHALTER_MIT_WERT.has(woerter[k]) ? 2 : 1;
+  return k >= woerter.length || RISKANTE_UNTERBEFEHLE[programm].has(woerter[k].toLowerCase());
 }
 
 /** ask-Regeln für Bash, die nach dem Einfügen noch Push, Merge oder Deploy betreffen, auch über ein breites Muster. */
