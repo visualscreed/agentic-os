@@ -649,12 +649,28 @@ describe('Phase 2: Aufträge, Bezug, Ticket', () => {
     // --ersetzen: nur damit lässt sich eine vorhandene Freigabe ersetzen
     assert.equal(frei(d).code, 0);
     assert.equal(frei(d, [], 'BB').code, 4, 'ohne --ersetzen');
-    assert.equal(frei(d, ['--ersetzen'], 'BB').code, 0);
+    const neueChallenge = ['--ausgestellt', '2026-11-15T12:00:30Z', '--freigegeben', FREI]; // der Server stellt fürs Ersetzen immer eine neue Challenge aus
+    assert.equal(ik(['ticket-freigabe', d, ...neueChallenge, '--ersetzen'], { eingabe: U('BB') }).code, 0);
     assert.deepEqual([lies(d).ticket.freigabe.unterschrift.authenticator_data, lies(d).verlauf.at(-1).notiz, lies(d).status], ['BB', 'Freigabe ersetzt', 'beantwortet']);
     assert.equal(frei(a, ['--ersetzen'], 'BB').code, 1, 'zurückgezogen bleibt zurückgezogen');
     // --ersetzen ohne vorhandene Freigabe wirkt wie eine normale Freigabe
     assert.equal(frei(e, ['--ersetzen']).code, 0);
     assert.equal(lies(e).status, 'beantwortet');
+  });
+
+  test('Fix-Welle 4: ticket-freigabe --ersetzen mit derselben ausgestellt-Zeit wie die vorhandene Freigabe → Abbruch Code 1, nichts geändert', () => {
+    const U = (s) => JSON.stringify({ id: 'x', authenticator_data: s, client_data_json: 'AA', signatur: 'AA' });
+    const frei = (id, aus, extra, s) => ik(['ticket-freigabe', id, '--ausgestellt', aus, '--freigegeben', '2026-11-15T12:01:30Z', ...extra], { eingabe: U(s) });
+    const id = mitTicket('git push origin feat/n1');
+    assert.equal(frei(id, '2026-11-15T12:00:00Z', [], 'AA').code, 0);
+    const vorher = lies(id);
+    for (const gleich of ['2026-11-15T12:00:00Z', '2026-11-15T12:00:00.000Z']) {
+      const r = frei(id, gleich, ['--ersetzen'], 'BB');
+      assert.equal(r.code, 1, gleich); assert.match(r.fehler, /neue Challenge/);
+    }
+    assert.deepEqual(lies(id), vorher, 'Eintrag unverändert');
+    assert.equal(frei(id, '2026-11-15T12:00:45Z', ['--ersetzen'], 'BB').code, 0, 'andere ausgestellt-Zeit (neue Challenge) ersetzt');
+    assert.equal(lies(id).ticket.freigabe.unterschrift.authenticator_data, 'BB');
   });
 
   test('projektVonOrt: Repo, Unterordner, Worktree, HQ, gesperrter Ordner, unbekannt', () => {

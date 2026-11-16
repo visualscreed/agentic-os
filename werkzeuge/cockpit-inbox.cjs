@@ -984,7 +984,7 @@ Anlegen (gibt die Kennung aus):
 Nur für den Cockpit-Server:
   cockpit-inbox auftrag … --quelle cockpit
   cockpit-inbox ticket-freigabe  <id> --ausgestellt <iso> --freigegeben <iso> [--erwartet-version N] [--ersetzen]  (Unterschrift als JSON auf stdin;
-                                         --ersetzen: eine vorhandene, nicht benutzte Freigabe ersetzen)
+                                         --ersetzen: eine vorhandene, nicht benutzte Freigabe ersetzen, nur mit neuer --ausgestellt-Zeit)
   cockpit-inbox ticket-ablehnung <id> [--grund "…"]
   cockpit-inbox ticket-zurueck   <id>
 
@@ -1114,6 +1114,10 @@ function hauptprogramm(argv, { eingabe = leseStdin } = {}) {
       // Eine vorhandene Freigabe ersetzt nur --ersetzen (der Server nutzt es nur, wenn er die vorhandene als ungültig verwirft).
       const ersetzt = Boolean(t.freigabe);
       if ((ersetzt && !opt.ersetzen) || (!ersetzt && x.status !== 'offen')) throw new Abbruch(`Eintrag ist schon ${x.status}.`, 4);
+      // Ersetzen nur mit einer neuen Challenge (Fix-Welle 4): dieselbe Ausstellungszeit hieße, eine alte Unterschrift neu einzutragen.
+      if (ersetzt && Date.parse(t.freigabe.ausgestellt) === Date.parse(zeiten.ausgestellt)) {
+        throw new Abbruch('Ersetzen braucht eine neue Challenge (andere Ausstellungszeit als die vorhandene Freigabe).', 1);
+      }
       t.freigabe = { ...zeiten, unterschrift };
       x.status = 'beantwortet';
       x.antwort = { text: 'Freigegeben (Passkey)', option: null, von: nutzer, kanal: 'cockpit', zeit: zeiten.zeit };
