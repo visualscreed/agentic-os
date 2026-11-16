@@ -13,6 +13,7 @@ export async function scan(ctx) {
   const slugs = register.projekte.map((p) => p.slug);
   const eintraege = []; const fehler = [];
   // Prüfwerte (echtHash) aus dem rohen, ungefilterten Eintrag: Grundlage für „echt“ und „antwort_echt“ im Kern (intern, nie ausgeliefert)
+  // und für „frage_pruefwert“ (wird ausgeliefert: nur ein Prüfwert über die Frage, die ohnehin angezeigt wird)
   const pruefwerte = new Map();
   let namen = [];
   try { namen = (await fs.promises.readdir(ordner, { withFileTypes: true })); } catch { return { ok: false, detail: 'Inbox nicht lesbar', daten: { eintraege: [], fehler: [], pruefwerte } }; }
@@ -31,7 +32,7 @@ export async function scan(ctx) {
     try { e = JSON.parse(roh); } catch { fehler.push({ datei: anzeige, grund: `Datei ist kein gültiges JSON (bricht in Zeile ${roh.split('\n').length} ab).` }); continue; }
     const f = pruefeEintrag(e, { slugs, dateiname: name, sperrworte: config.sperrworte });
     if (f.length) { fehler.push({ datei: anzeige, grund: text.rein(f.slice(0, 3).join('. ') + '.') }); continue; }
-    pruefwerte.set(e.id, { auftrag: e.art === 'auftrag' ? echtHash(e, 'auftrag') : null, antwort: echtHash(e, 'antwort') });
+    pruefwerte.set(e.id, { auftrag: e.art === 'auftrag' ? echtHash(e, 'auftrag') : null, antwort: echtHash(e, 'antwort'), frage: echtHash(e, 'frage') });
     const n = normalisiere(e);
     eintraege.push({
       ...n,

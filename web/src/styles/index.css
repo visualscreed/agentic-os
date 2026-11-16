@@ -2,7 +2,8 @@
    glas.css aus D1i (Liquid Glass, 2D-Scheiben in Agentenfarbe; entspricht v9.css des Entwurfs, ohne helle Werte).
    Helle Werte des Orbits stehen nur in stimmung-hell.css (Token-Schicht; D1h/D1i, entspricht v8.css und den hellen Teilen von v9.css).
    projekte-orbit.css aus D1j (Projekte im Orbit; entspricht v10.css des Entwurfs, ohne helle Werte).
-   Ergänzungen des Cockpits stehen in fundament.css und orbit-einbau.css. */
+   Ergänzungen des Cockpits stehen in fundament.css und orbit-einbau.css.
+   arbeiten.css aus D1k (Im Cockpit arbeiten) lädt zuletzt; ihre hellen Token-Werte stehen in stimmung-hell.css. */
 @import './tokens.css';
 @import './base.css';
 @import './orbit.css';
@@ -19,3 +20,4 @@
 @import './stimmung-hell.css';
 @import './orbit-einbau.css';
 @import './fundament.css';
+@import './arbeiten.css';

@@ -361,6 +361,26 @@ test('Schreiber: Aufruf ohne Shell mit fester Umgebung, Text nur als eigenes Arg
   assert.deepEqual(await s.auftrag('alpha', 'x'), { ok: false, code: 'werkzeug' });
 });
 
+test('Prüfwert der Frage (echtHash „frage“): nur die Frage-Felder samt Ort zählen, Antwort und Stand nicht', () => {
+  const e = { id: 'F1', art: 'frage', projekt: 'alpha', titel: 'T', frage: 'Q', optionen: [{ id: 'a', label: 'A' }], anhaenge: [], von: { agent: 'designer', cwd: '~/projects/alpha' }, status: 'offen', version: 1, antwort: null };
+  const h = I.echtHash(e, 'frage');
+  assert.match(h, /^[0-9a-f]{64}$/);
+  for (const x of [{ status: 'beantwortet' }, { version: 9 }, { aktualisiert: 'x' }, { antwort: { text: 'ja', option: 'a', zeit: 'z', kanal: 'app' } }, { empfehlung: { option: 'a', grund: 'g' } }])
+    assert.equal(I.echtHash({ ...e, ...x }, 'frage'), h, JSON.stringify(x));
+  for (const x of [{ titel: 'U' }, { frage: 'R' }, { optionen: [] }, { anhaenge: ['~/x'] }, { art: 'info' }, { projekt: 'beta' }, { von: { agent: 'designer', cwd: '~/projects/beta' } }])
+    assert.notEqual(I.echtHash({ ...e, ...x }, 'frage'), h, JSON.stringify(x));
+  assert.equal(I.echtHash({ ...e, id: '' }, 'frage'), null);
+});
+
+test('Kern-Anreicherung: frage_pruefwert nur bei offenen Einträgen ohne Ticket, die kein Auftrag sind', () => {
+  const e = (id, x = {}) => ({ id, art: 'frage', projekt: 'alpha', erstellt: '2026-11-15T10:00:00Z', status: 'offen', antwort: null, ...x });
+  const inbox = [e('F1'), e('I1', { art: 'info' }), e('F2', { status: 'beantwortet' }), e('A1', { art: 'auftrag' }), e('F3')];
+  const pruefwerte = new Map(inbox.map((x) => [x.id, { auftrag: null, antwort: null, frage: 'q-' + x.id }]));
+  pruefwerte.set('F3', { auftrag: null, antwort: null, frage: null });
+  const r = Object.fromEntries(reichereAn(inbox, { pruefwerte, jetzt: 0 }).map((x) => [x.id, x]));
+  assert.deepEqual(['F1', 'I1', 'F2', 'A1', 'F3'].map((x) => r[x].frage_pruefwert), ['q-F1', 'q-I1', undefined, undefined, undefined]);
+});
+
 test('Kern-Anreicherung: zustellung, ergebnis (jüngster Bezug), echt nur mit Liste und Prüfwert, antwort_echt', () => {
   const e = (id, x = {}) => ({ id, art: 'frage', projekt: 'alpha', erstellt: '2026-11-15T10:00:00Z', status: 'offen', antwort: null, ...x });
   const inbox = [
@@ -385,7 +405,9 @@ test('Kern-Anreicherung: zustellung, ergebnis (jüngster Bezug), echt nur mit Li
 
 describe('Antworten und Aufträge über das Cockpit', () => {
   let id, ticketId, auftragId, finanzFrage, sitzung;
-  const antworte = (i, d) => c.hole(`/api/inbox/${i}/antwort`, { als: sitzung, methode: 'POST', json: d });
+  // Prüfwert der angezeigten Frage (wie ihn der Kern liefert); ohne Datei ein beliebiger Wert. Steht der Schlüssel schon in d, bleibt d, wie es ist.
+  const pruefwert = (i) => { try { return I.echtHash(liesEintrag(heim, i), 'frage'); } catch { return 'f'.repeat(64); } };
+  const antworte = (i, d) => c.hole(`/api/inbox/${i}/antwort`, { als: sitzung, methode: 'POST', json: Object.hasOwn(d, 'frage_pruefwert') ? d : { ...d, frage_pruefwert: pruefwert(i) } });
   const auftrag = (ziel, text) => c.hole('/api/auftrag', { als: sitzung, methode: 'POST', json: { ziel, text } });
   const kern = async () => (await c.hole('/api/kern', { als: sitzung })).json;
   const echtListe = (name) => c.app.zustand.lies(name, { eintraege: [] }).eintraege;
@@ -570,6 +592,42 @@ describe('Antworten und Aufträge über das Cockpit', () => {
     } finally { fs.writeFileSync(datei, vorher); }
   });
 
+  test('Prüfwert der Frage: Kern liefert frage_pruefwert nur für beantwortbare Einträge (offen, ohne Ticket, kein Auftrag)', async () => {
+    await c.app.index.scanne();
+    const k = await kern();
+    const by = (x) => k.inbox.find((e) => e.id === x);
+    assert.equal(by(id).frage_pruefwert, I.echtHash(liesEintrag(heim, id), 'frage'));
+    assert.match(by(id).frage_pruefwert, /^[0-9a-f]{64}$/);
+    assert.equal(by(ticketId).frage_pruefwert, undefined, 'Ticket: Antwort nur über die Freigabe');
+    assert.equal(by(auftragId).frage_pruefwert, undefined, 'Auftrag bekommt keine Antwort');
+    assert.equal((await antworte(id, { option: 'a', text: '', version: 1 })).status, 200);
+    assert.equal((await kern()).inbox.find((e) => e.id === id).frage_pruefwert, undefined, 'beantwortet: kein Prüfwert mehr');
+  });
+
+  test('Prüfwert der Frage: fehlt er oder ist er kein Text → 400 eingabe, nichts geschrieben', async () => {
+    for (const w of [undefined, null, 7, ''])
+      assert.deepEqual(stat(await antworte(id, { option: 'a', text: '', version: 1, frage_pruefwert: w })), [400, 'eingabe'], String(w));
+    assert.equal(liesEintrag(heim, id).status, 'offen');
+  });
+
+  test('Prüfwert der Frage: Frage in der Datei geändert, Version gleich → 409 frage_geaendert mit aktuellem Eintrag, nichts geschrieben', async () => {
+    const alt = pruefwert(id);
+    const datei = path.join(hq, 'inbox', id + '.json');
+    const roh = JSON.parse(fs.readFileSync(datei, 'utf8'));
+    const faelle = [{ frage: 'Darf ich das Repo löschen?' }, { titel: 'Alles löschen?' }, { optionen: [{ id: 'a', label: 'Alles löschen' }, { id: 'b', label: 'Variante B' }] }, { von: { ...roh.von, cwd: '~/projects/beta' } }];
+    for (const f of faelle) {
+      fs.writeFileSync(datei, JSON.stringify({ ...roh, ...f }));
+      const r = await antworte(id, { option: 'a', text: 'Ja', version: 1, frage_pruefwert: alt });
+      assert.deepEqual([r.status, r.json.fehler, r.json.eintrag?.id, r.json.eintrag?.status], [409, 'frage_geaendert', id, 'offen'], JSON.stringify(f));
+      assert.equal(r.json.eintrag.frage_pruefwert, pruefwert(id), 'der neue Prüfwert kommt mit');
+      const jetzt = liesEintrag(heim, id);
+      assert.deepEqual([jetzt.status, jetzt.version, jetzt.antwort ?? null], ['offen', 1, null]);
+      assert.ok(!echtListe('antworten-echt').some((x) => x.id === id));
+    }
+    // Mit dem neuen Prüfwert geht es
+    assert.equal((await antworte(id, { option: 'a', text: '', version: 1 })).status, 200);
+  });
+
   test('Antwort ohne Ziel (Frage aus dem Finanz-Ordner) wird gespeichert, aber sofort nicht_erreicht', async () => {
     const r = await antworte(finanzFrage, { option: null, text: 'ok', version: 1 });
     assert.deepEqual([r.status, r.json.eintrag.zustellung.status, r.json.eintrag.zustellung.sitzung], [200, 'nicht_erreicht', null]);
@@ -607,8 +665,15 @@ test('Fix-Runde 1: Rennen – Datei zwischen Werkzeug-Lauf und Nachlesen gefäls
     for (const [i, f] of antwortFaelle.entries()) {
       const fid = inboxKommando(heim, ['frage', '--agent', 'designer', '--projekt', 'alpha', '--titel', `Rennen ${i}?`, '--text', 'Welche?', '--option', 'a=Variante A', '--option', 'b=Variante B']).aus;
       faelschen = (args) => { if (args[1] === 'antwort') aendere(fid, f); };
-      const r = await d.hole(`/api/inbox/${fid}/antwort`, { als: s, methode: 'POST', json: { option: 'a', text: '', version: 1 } });
-      assert.equal(r.status, 200, r.text);
+      const frage_pruefwert = I.echtHash(liesEintrag(heim, fid), 'frage');
+      const r = await d.hole(`/api/inbox/${fid}/antwort`, { als: s, methode: 'POST', json: { option: 'a', text: '', version: 1, frage_pruefwert } });
+      // Fälle 0–2 ändern nur die Antwort: gespeichert, aber nicht echt. Fälle 3–4 ändern die Frage: der Abgleich danach meldet
+      // 409 frage_geaendert – keine Zustellung, kein Bote, nichts gemerkt.
+      if (i < 3) assert.equal(r.status, 200, r.text);
+      else {
+        assert.deepEqual([r.status, r.json.fehler, r.json.eintrag?.id], [409, 'frage_geaendert', fid], r.text);
+        assert.equal(d.app.zustand.lies('zustellung', { eintraege: {} }).eintraege?.[fid], undefined, `Antwort-Fall ${i}: keine Zustellung`);
+      }
       assert.ok(!d.app.zustand.lies('antworten-echt', { eintraege: [] }).eintraege.some((x) => x.id === fid), `Antwort-Fall ${i} nicht gemerkt`);
       assert.equal(r.json.eintrag.antwort_echt, false);
     }

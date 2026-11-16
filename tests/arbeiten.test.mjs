@@ -1,0 +1,235 @@
+// D1k „Im Cockpit arbeiten“ (Aufgabe 9): reine UI-Logik (web/src/data/arbeiten.ts), Ableitungen, Schreib-Client und Regeln im Code.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { REPO } from './hilfen.mjs';
+
+const WEB = path.join(REPO, 'web');
+const W = await import('../web/src/data/arbeiten.ts');
+const A = await import('../web/src/data/ableitungen.ts');
+const { time } = await import('../web/src/lib/time.ts');
+const C = await import('../web/src/api/client.ts');
+
+const jetzt = Date.now();
+const vorStunden = (h) => new Date(jetzt - h * 3600000).toISOString();
+const eintrag = (id, art, x = {}) => ({
+  schema: 'cockpit.inbox/1', id, version: 1, erstellt: vorStunden(1), aktualisiert: vorStunden(1), projekt: 'alpha', art, titel: 'Titel ' + id, frage: 'Text',
+  optionen: [], empfehlung: null, dringlichkeit: 'normal', frist: null, anhaenge: [], von: { agent: 'designer' }, status: 'offen', antwort: null, verlauf: [], ...x,
+});
+const frage = (id, x) => eintrag(id, 'frage', { optionen: [{ id: 'a', label: 'Variante A' }, { id: 'b', label: 'Variante B' }], ...x });
+const info = (id, x) => eintrag(id, 'info', x);
+const freigabe = (id, x) => eintrag(id, 'freigabe', x);
+const auftrag = (id, x) => eintrag(id, 'auftrag', { von: { agent: 'inhaber' }, ...x });
+const ticket = (zustand, x = {}) => ({ aktion: 'deploy', kurz: 'Deploy ausrollen', angaben: [], befehl: 'npm run deploy', gueltig_min: 30, zustand, ...x });
+const ticketOffen = ticket('offen');
+const ticketFrei = ticket('freigegeben', { freigegeben: vorStunden(0.1), gueltig_bis: new Date(jetzt + 20 * 60000).toISOString() });
+const kernMit = (inbox) => ({
+  register: { projekte: [{ slug: 'alpha', name: 'ALPHA', status: 'aktiv' }], nutzer: 'inhaber' },
+  agenten: [], urheber: {}, inbox,
+});
+const tsxDateien = () => {
+  const out = [];
+  const lauf = (o) => { for (const d of fs.readdirSync(o, { withFileTypes: true })) { const p = path.join(o, d.name); if (d.isDirectory()) lauf(p); else if (/\.tsx?$/.test(d.name)) out.push(p); } };
+  lauf(path.join(WEB, 'src'));
+  return out;
+};
+
+test('K-H2: Ziel von „+“ – HQ-Knopf → hq, „+ Aufgabe“ im Projekt → dieses Projekt, Taste A im Fokus → Projekt, sonst hq', () => {
+  assert.equal(W.auftragZiel({ art: 'hq' }), 'hq');
+  assert.equal(W.auftragZiel({ art: 'projekt', slug: 'alpha' }), 'alpha');
+  assert.equal(W.auftragZiel({ art: 'taste', fokus: 'beta' }), 'beta');
+  assert.equal(W.auftragZiel({ art: 'taste', fokus: null }), 'hq');
+});
+
+test('F12: nur offene Fragen und Freigaben ohne Ticket bekommen ein Antwortfeld', () => {
+  assert.equal(W.kannAntworten(frage('f1')), true);
+  assert.equal(W.kannAntworten(info('i1')), true);
+  assert.equal(W.kannAntworten({ ...frage('f2'), ticket: ticketOffen }), false);
+  assert.equal(W.kannAntworten(auftrag('a1')), false);
+  assert.equal(W.kannAntworten({ ...frage('f3'), status: 'beantwortet' }), false);
+});
+
+test('F10: Konflikt 409, Fehlertexte, Zustell-Zeile als reine Funktionen', () => {
+  const e = { id: 'x', antwort: { text: 'Variante B', option: 'b', zeit: '2026-11-15T13:57:00Z', kanal: 'app', von: 'inhaber' } };
+  assert.deepEqual(W.sendeErgebnis({ status: 409, code: 'schon_beantwortet', daten: { eintrag: e } }), { art: 'konflikt', eintrag: e });
+  assert.equal(W.konfliktText(e, 'Variante A'), `Schon beantwortet, in der Claude-App um ${time(e.antwort.zeit)}. Deine Antwort wurde nicht gesendet: „Variante A“.`);
+  assert.equal(W.fehlerText({ code: 'geheimnis' }).text, 'Nicht gesendet: Der Text sieht aus wie ein Passwort oder Schlüssel. Bitte ohne ihn senden.');
+  assert.equal(W.fehlerText({ code: 'gesperrt' }).text, 'Nicht gesendet: Der Text enthält ein gesperrtes Thema.');
+  assert.equal(W.fehlerText({ status: 429, code: 'zu_oft' }).art, 'zu_oft');
+  assert.equal(W.fehlerText({ status: 403, code: 'nur_lesen' }).art, 'nur_lesen');
+  assert.equal(W.fehlerText(new TypeError('Failed to fetch')).text, 'Nicht gesendet: keine Verbindung zum Cockpit. Dein Text ist noch da.');
+  const Z = '2026-11-15T14:32:00Z';
+  assert.deepEqual(W.zustellText({ status: 'gespeichert', zeit: Z, sitzung: 'ALPHA' }), { stufe: 'weckt', haupt: 'ALPHA wird geweckt …', zusatz: null });
+  assert.deepEqual(W.zustellText({ status: 'angekommen', zeit: Z, sitzung: 'ALPHA' }), { stufe: 'angekommen', haupt: `Angekommen bei ALPHA ${time(Z)}`, zusatz: null });
+  assert.deepEqual(W.zustellText({ status: 'nicht_erreicht', zeit: Z, sitzung: 'ALPHA' }), { stufe: 'nicht_erreicht', haupt: 'Gespeichert, aber ALPHA hat nicht reagiert.', zusatz: 'Die Sitzung sieht es beim nächsten Start. Nichts ist verloren.' });
+});
+
+test('Aufträge zählen nie als wartet; offenes Ticket steht vor Überfälligem; Unterwegs; HQ und Du', () => {
+  const k = kernMit([frage('f1', { frist: vorStunden(2) }), { ...freigabe('t1'), ticket: ticketOffen }, auftrag('a1'), info('i1'), { ...freigabe('t2', { status: 'beantwortet' }), ticket: ticketFrei }]);
+  assert.deepEqual(A.wartet(k).map((e) => e.id), ['t1', 'f1']);
+  assert.deepEqual(A.unterwegs(k).map((e) => e.id).sort(), ['a1', 't2']);
+  assert.deepEqual(A.unterwegs(k, 'beta'), []);
+  assert.equal(A.projektName(k, 'hq'), 'HQ');
+  assert.equal(A.agentName(k, 'inhaber'), 'Du');
+});
+
+test('Eingabe: ohne Optionen ist Text Pflicht, mit Option reicht die Wahl, über 600 Zeichen zu lang', () => {
+  assert.equal(W.pruefeEingabe({ optionen: 0, option: null, text: '' }), 'leer');
+  assert.equal(W.pruefeEingabe({ optionen: 0, option: null, text: '   ' }), 'leer');
+  assert.equal(W.pruefeEingabe({ optionen: 2, option: 'a', text: '' }), null);
+  assert.equal(W.pruefeEingabe({ optionen: 2, option: null, text: 'Ja, aber …' }), null);
+  assert.equal(W.pruefeEingabe({ optionen: 0, option: null, text: 'x'.repeat(601) }), 'zu_lang');
+});
+
+test('Restzeit und Gerätename', () => {
+  assert.equal(W.restMinuten('2026-11-15T12:30:00Z', Date.parse('2026-11-15T12:02:30Z')), 28);
+  assert.equal(W.restMinuten('2026-11-15T12:30:00Z', Date.parse('2026-11-15T12:31:00Z')), 0);
+  assert.equal(W.passkeyName('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 5), 'Face ID');
+  assert.equal(W.passkeyName('Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0)', 5), 'Face ID');
+  assert.equal(W.passkeyName('Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0)', 0), 'Touch ID');
+  assert.equal(W.passkeyName('Mozilla/5.0 (X11; Linux x86_64)', 0), 'Passkey');
+});
+
+test('Regeln im Code: kein Mock, keine Schalttafel, keine Unschärfe in arbeiten.css, kein „Coder“ als Text (K-H3), Mikrofon erst mit Aufgabe 14', () => {
+  const css = fs.readFileSync(path.join(WEB, 'src/styles/arbeiten.css'), 'utf8');
+  assert.ok(!/backdrop-filter|PROTOTYP|faceid-sim/.test(css));
+  for (const p of tsxDateien()) {
+    const s = fs.readFileSync(p, 'utf8');
+    assert.ok(!/proto\/|MOCK|ProtoPanel|BEISPIEL/.test(s), p);
+    assert.ok(!/>[^<{]*\bCoder\b/.test(s), p);
+  }
+  assert.ok(!/useAufnahme|kfeld__mic|from '\.\/Sprache'/.test(fs.readFileSync(path.join(WEB, 'src/components/arbeiten/basis.tsx'), 'utf8')));
+});
+
+// ---------- Ergänzungen des Controllers (Aufgabe 9) ----------
+
+test('Prüfwert der Frage: geänderte Frage (409 frage_geaendert) und geändertes Ticket sind ein Konflikt mit neuem Eintrag, nicht ein Fehler', () => {
+  const neu = { ...frage('f1'), frage: 'Neu formuliert', frage_pruefwert: 'b'.repeat(64) };
+  assert.deepEqual(W.sendeErgebnis({ status: 409, code: 'frage_geaendert', daten: { eintrag: neu } }),
+    { art: 'geaendert', eintrag: neu, text: 'Die Frage wurde inzwischen geändert. Bitte lies sie neu.' });
+  const t = { ...freigabe('t1'), ticket: ticketOffen };
+  assert.deepEqual(W.sendeErgebnis({ status: 409, code: 'ticket_geaendert', daten: { eintrag: t } }),
+    { art: 'geaendert', eintrag: t, text: 'Das Ticket wurde inzwischen geändert. Bitte lies es neu. Nichts wurde freigegeben.' });
+  const v = { ...freigabe('t2', { status: 'beantwortet' }), ticket: ticket('ausgefuehrt') };
+  assert.deepEqual(W.sendeErgebnis({ status: 409, code: 'schon_verbraucht', daten: { eintrag: v } }), { art: 'konflikt', eintrag: v });
+  // 409 ohne Eintrag: Fehlerzeile statt Konflikt
+  assert.deepEqual(W.sendeErgebnis({ status: 409, code: 'frage_geaendert', daten: { eintrag: null } }),
+    { art: 'fehler', fehler: { art: 'geaendert', text: 'Die Frage wurde inzwischen geändert. Bitte lies sie neu.' } });
+  assert.deepEqual(W.sendeErgebnis({ status: 422, code: 'geheimnis', daten: {} }), { art: 'fehler', fehler: W.fehlerText({ code: 'geheimnis' }) });
+  assert.equal(W.sendeErgebnis(new TypeError('Failed to fetch')).fehler.art, 'netz');
+});
+
+test('Fehlertexte für Ticket und Passkey; „Erneut senden“ nur, wo ein zweiter Versuch hilft', () => {
+  assert.deepEqual(W.fehlerText({ code: 'passkey_abgebrochen' }, 'Face ID'), { art: 'abgebrochen', text: 'Face ID abgebrochen. Nichts wurde freigegeben.' });
+  assert.deepEqual(W.fehlerText({ code: 'passkey_abgebrochen' }), { art: 'abgebrochen', text: 'Passkey abgebrochen. Nichts wurde freigegeben.' });
+  assert.deepEqual(W.fehlerText({ status: 403, code: 'passkey' }, 'Touch ID'), { art: 'passkey', text: 'Die Bestätigung mit Touch ID hat nicht geklappt. Nichts wurde freigegeben.' });
+  assert.deepEqual(W.fehlerText({ code: 'schon_verbraucht' }), { art: 'geaendert', text: 'Das Ticket ist schon benutzt. Nichts wurde freigegeben.' });
+  assert.equal(W.fehlerText({ code: 'ticket_geaendert' }).art, 'geaendert');
+  assert.equal(W.fehlerText({ code: 'frage_geaendert' }).art, 'geaendert');
+  assert.equal(W.fehlerText({ status: 502, code: 'werkzeug' }).text, 'Nicht gesendet: Das Cockpit hat die Anfrage abgelehnt. Dein Text ist noch da.');
+  assert.equal(W.fehlerText({ code: 'zu_oft' }).text, 'Nicht gesendet: zu viele Anfragen. Bitte in einer halben Minute erneut senden.');
+  assert.equal(W.fehlerText({ code: 'nur_lesen' }).text, 'Nicht gesendet: Diese Adresse ist nur zum Lesen. Antworten geht nur über Tailscale.');
+  assert.equal(W.fehlerText(null).art, 'sonst');
+  const nochmal = (code) => W.nochmalMoeglich(W.fehlerText({ code }));
+  assert.deepEqual(['zu_oft', 'werkzeug', 'passkey_abgebrochen', 'passkey'].map(nochmal), [true, true, true, true]);
+  assert.deepEqual(['geheimnis', 'gesperrt', 'nur_lesen', 'frage_geaendert', 'ticket_geaendert', 'schon_verbraucht'].map(nochmal), [false, false, false, false, false, false]);
+  assert.equal(W.nochmalMoeglich(W.fehlerText(new TypeError('Failed to fetch'))), true);
+});
+
+test('Konflikt-Text: Kanal Cockpit, eigener Entwurf leer, Eintrag ohne Antwort; Zustellung ohne Sitzung', () => {
+  const zeit = '2026-11-15T13:57:00Z';
+  const e = (kanal) => ({ antwort: { text: 'Variante B', option: 'b', zeit, kanal, von: 'inhaber' } });
+  assert.equal(W.konfliktText(e('cockpit'), 'Ja'), `Schon beantwortet, im Cockpit auf einem anderen Gerät um ${time(zeit)}. Deine Antwort wurde nicht gesendet: „Ja“.`);
+  assert.equal(W.konfliktText(e('app'), '  '), `Schon beantwortet, in der Claude-App um ${time(zeit)}. Deine Antwort wurde nicht gesendet.`);
+  assert.equal(W.konfliktText({ antwort: null }, 'Ja'), 'Der Eintrag wurde inzwischen geändert. Deine Antwort wurde nicht gesendet: „Ja“.');
+  assert.deepEqual(W.zustellText({ status: 'nicht_erreicht', zeit, sitzung: null }), { stufe: 'nicht_erreicht', haupt: 'Gespeichert, aber die Sitzung hat nicht reagiert.', zusatz: 'Die Sitzung sieht es beim nächsten Start. Nichts ist verloren.' });
+});
+
+test('Zustell-Wache: beobachtet gespeicherte Zustellungen und freigegebene Tickets; neuer Fall setzt die 60 s neu', () => {
+  const z = (status) => ({ status, zeit: vorStunden(0), sitzung: 'ALPHA' });
+  assert.equal(W.beobachtet([frage('f1'), { ...frage('f2'), zustellung: z('angekommen') }]), '');
+  assert.equal(W.beobachtet([{ ...frage('f2'), zustellung: z('gespeichert') }, { ...freigabe('t1'), ticket: ticketFrei }, { ...freigabe('t2'), ticket: ticketOffen }]), 'f2 t1');
+  assert.notEqual(W.beobachtet([{ ...freigabe('t1'), ticket: ticketFrei }]), W.beobachtet([{ ...freigabe('t1'), ticket: ticketFrei }, { ...auftrag('a1'), zustellung: z('gespeichert') }]));
+  assert.deepEqual([W.WACHE_TAKT_MS, W.WACHE_MAX_MS], [1200, 60000]);
+});
+
+test('Ableitungen: Unterwegs ohne Ergebnis, neueste zuerst, je Ziel; Ticket „unbekannt“ wartet nicht; „Du“ auch in Kennungs-Schreibweise', () => {
+  const k = kernMit([
+    auftrag('a1', { erstellt: vorStunden(3) }), auftrag('a2', { erstellt: vorStunden(1), projekt: 'hq' }), auftrag('a3', { ergebnis: 'r1' }), auftrag('a4', { status: 'erledigt' }),
+    { ...freigabe('t1', { status: 'beantwortet' }), ticket: ticketFrei, ergebnis: 'r2' }, { ...freigabe('t2', { status: 'beantwortet' }), ticket: ticket('unbekannt') },
+  ]);
+  assert.deepEqual(A.unterwegs(k).map((e) => e.id), ['a2', 'a1']);
+  assert.deepEqual(A.unterwegs(k, 'hq').map((e) => e.id), ['a2']);
+  assert.deepEqual(A.wartet(k), []);
+  const k2 = { ...kernMit([]), register: { projekte: [], nutzer: 'Inhaber Muster' } };
+  assert.deepEqual([A.agentName(k2, 'Inhaber Muster'), A.agentName(k2, 'inhaber-muster'), A.agentName(k2, 'designer')], ['Du', 'Du', 'Designer']);
+  assert.equal(A.agentName({ ...kernMit([]), register: { projekte: [] } }, 'inhaber'), 'Inhaber', 'ohne nutzer im Register kein „Du“');
+});
+
+test('Schreib-Client: Wege, Körper (mit Prüfwert der Frage und Ticket-Version) und Fehler als ApiFehler', async () => {
+  const aufrufe = [];
+  let antwort = { status: 200, json: { eintrag: { id: 'x' } } };
+  const alt = globalThis.fetch;
+  globalThis.fetch = async (pfad, o) => { aufrufe.push({ pfad, methode: o.method, kopf: o.headers, koerper: JSON.parse(o.body) }); return new Response(JSON.stringify(antwort.json), { status: antwort.status, headers: { 'Content-Type': 'application/json' } }); };
+  try {
+    const id = '20261115-100000_alpha_frage';
+    await C.schreiben.antwort(id, { option: 'a', text: 'Ja', version: 2, frage_pruefwert: 'c'.repeat(64) });
+    await C.schreiben.auftrag({ ziel: 'hq', text: 'Plan für morgen' });
+    await C.schreiben.erneut(id);
+    await C.schreiben.ticketChallenge(id, { version: 3, befehl: 'npm run deploy' });
+    await C.schreiben.ticketFreigabe(id, { vorgang: 'v1', antwort: { id: 'k' } });
+    await C.schreiben.ticketAblehnung(id, 'Nicht jetzt');
+    await C.schreiben.ticketZurueck(id);
+    assert.deepEqual(aufrufe.map((x) => [x.methode, x.pfad, x.koerper]), [
+      ['POST', `/api/inbox/${id}/antwort`, { option: 'a', text: 'Ja', version: 2, frage_pruefwert: 'c'.repeat(64) }],
+      ['POST', '/api/auftrag', { ziel: 'hq', text: 'Plan für morgen' }],
+      ['POST', `/api/zustellung/${id}/erneut`, {}],
+      ['POST', `/api/ticket/${id}/challenge`, { version: 3, befehl: 'npm run deploy' }],
+      ['POST', `/api/ticket/${id}/freigabe`, { vorgang: 'v1', antwort: { id: 'k' } }],
+      ['POST', `/api/ticket/${id}/ablehnung`, { grund: 'Nicht jetzt' }],
+      ['POST', `/api/ticket/${id}/zurueckziehen`, {}],
+    ]);
+    assert.ok(aufrufe.every((x) => x.kopf['Content-Type'] === 'application/json'));
+    assert.deepEqual(Object.keys(C.schreiben).sort(), ['antwort', 'auftrag', 'erneut', 'ticketAblehnung', 'ticketChallenge', 'ticketFreigabe', 'ticketZurueck']);
+    antwort = { status: 409, json: { fehler: 'frage_geaendert', eintrag: { id } } };
+    const f = await C.schreiben.antwort(id, { option: null, text: 'x', version: 1, frage_pruefwert: 'd'.repeat(64) }).catch((e) => e);
+    assert.ok(f instanceof C.ApiFehler);
+    assert.deepEqual(W.sendeErgebnis(f), { art: 'geaendert', eintrag: { id }, text: 'Die Frage wurde inzwischen geändert. Bitte lies sie neu.' });
+  } finally { globalThis.fetch = alt; }
+});
+
+test('Passkey für das Ticket: Abbruch am Gerät wird zu ApiFehler 400 passkey_abgebrochen', async () => {
+  const P = await import('../web/src/api/passkey.ts');
+  const vorher = { pkc: globalThis.PublicKeyCredential, cred: Object.getOwnPropertyDescriptor(globalThis.navigator, 'credentials') };
+  globalThis.PublicKeyCredential = function PublicKeyCredential() {};
+  let fehler = new DOMException('Der Nutzer hat abgebrochen', 'NotAllowedError');
+  Object.defineProperty(globalThis.navigator, 'credentials', { configurable: true, value: { get: async () => { throw fehler; } } });
+  const optionen = { challenge: 'YWJj', rpId: 'cockpit.test.example', allowCredentials: [], userVerification: 'required', timeout: 60000 };
+  try {
+    const e = await P.unterschreibeTicket(optionen).catch((x) => x);
+    assert.ok(e instanceof C.ApiFehler, String(e));
+    assert.deepEqual([e.status, e.code], [400, 'passkey_abgebrochen']);
+    fehler = new DOMException('kaputt', 'UnknownError');
+    const s = await P.unterschreibeTicket(optionen).catch((x) => x);
+    assert.ok(!(s instanceof C.ApiFehler && s.code === 'passkey_abgebrochen'), 'andere Fehler bleiben, wie sie sind');
+  } finally {
+    if (vorher.pkc === undefined) delete globalThis.PublicKeyCredential; else globalThis.PublicKeyCredential = vorher.pkc;
+    if (vorher.cred) Object.defineProperty(globalThis.navigator, 'credentials', vorher.cred); else delete globalThis.navigator.credentials;
+  }
+});
+
+test('Stile: arbeiten.css lädt zuletzt; Ticket-Tokens hell in beiden Blöcken der Token-Schicht, dunkel in arbeiten.css', () => {
+  const index = fs.readFileSync(path.join(WEB, 'src/styles/index.css'), 'utf8');
+  const importe = [...index.matchAll(/@import '([^']+)'/g)].map((m) => m[1]);
+  assert.equal(importe.at(-1), './arbeiten.css');
+  const css = fs.readFileSync(path.join(WEB, 'src/styles/arbeiten.css'), 'utf8');
+  assert.ok(!/data-theme|prefers-color-scheme/.test(css), 'arbeiten.css kennt keine Stimmung, nur Tokens');
+  for (const t of ['--tk-flaeche', '--tk-rand', '--tk-schatten']) assert.match(css, new RegExp(`:root \\{[^}]*${t}:`));
+  const hell = fs.readFileSync(path.join(WEB, 'src/styles/stimmung-hell.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const bloecke = [...hell.matchAll(/:root\[data-theme='(hell|system)'\]\s*\{([^}]*)\}/g)];
+  for (const b of bloecke.slice(0, 2)) for (const t of ['--tk-flaeche', '--tk-rand', '--tk-schatten']) assert.ok(b[2].includes(t + ':'), `${b[1]}: ${t}`);
+  const icon = fs.readFileSync(path.join(WEB, 'src/components/Icon.tsx'), 'utf8');
+  for (const n of ['plus', 'send', 'stop', 'ticket', 'faceid', 'server', 'retry', 'reply', 'lock', 'clock']) assert.match(icon, new RegExp(`^\\s+${n}: '`, 'm'), n);
+  assert.match(fs.readFileSync(path.join(WEB, 'src/app/App.tsx'), 'utf8'), /<ZustellWache \/>/);
+});

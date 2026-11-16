@@ -3,6 +3,7 @@ import { AppProvider, useApp } from './AppContext';
 import { DatenProvider, useDaten, useKern } from '../data/Daten';
 import { Dock, Nav, Overlays, TopBar } from '../components/Chrome';
 import { Icon } from '../components/Icon';
+import { ZustellWache } from '../components/arbeiten/basis';
 import { lageVon, wartet } from '../data/ableitungen';
 import { fangeLinks, useRoute, type Route } from '../lib/router';
 import Heute from '../views/Heute';
@@ -47,6 +48,7 @@ function Shell({ r }: { r: Route }) {
       <main id="main" className="main" tabIndex={-1}><TopBar /><div key={key + (r.path[1] ?? '')}>{view}</div></main>
       <Dock />
       <Overlays />
+      <ZustellWache />
     </div>
   );
 }

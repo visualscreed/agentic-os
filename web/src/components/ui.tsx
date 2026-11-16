@@ -5,8 +5,12 @@ import { frist, rel } from '../lib/time';
 import { href, hrefQ } from '../lib/router';
 import { projektName } from '../data/ableitungen';
 
-export const ART: Record<string, string> = { frage: 'Frage', freigabe: 'Freigabe', info: 'Info' };
-export const ART_ICON: Record<string, string> = { frage: 'msg', freigabe: 'seal', info: 'info' };
+export const ART: Record<string, string> = { frage: 'Frage', freigabe: 'Freigabe', info: 'Info', auftrag: 'Auftrag' };
+export const ART_ICON: Record<string, string> = { frage: 'msg', freigabe: 'seal', info: 'info', auftrag: 'send' };
+/** D1k: Beschriftung eines Eintrags (Ticket und Ergebnis sind Sonderformen von Freigabe bzw. Frage) */
+export const artVon = (e: InboxEintrag) => (e.ticket ? 'Einmal-Ticket' : e.bezug ? 'Ergebnis' : ART[e.art]);
+/** D1k: Zustand eines Tickets in der Listenzeile (offen: wie jeder offene Eintrag die Zeit) */
+const TICKET_ZEILE: Record<string, string | null> = { offen: null, freigegeben: 'freigegeben, wartet auf Ausführung', ausgefuehrt: 'ausgeführt', abgelaufen: 'abgelaufen', abgelehnt: 'abgelehnt', unbekannt: 'Stand nur im Tailnet prüfbar' };
 export const STATUS: Record<string, string> = { offen: 'Offen', beantwortet: 'Beantwortet', erledigt: 'Erledigt', zurueckgezogen: 'Zurückgezogen' };
 export const DATEI_LABEL: Record<string, string> = { bild: 'Bild', pdf: 'PDF', entwurf: 'Entwurf', bericht: 'Bericht', plan: 'Plan', dokument: 'Dokument', video: 'Video', text: 'Text' };
 export const DATEI_ICON: Record<string, string> = { bild: 'image', pdf: 'pdf', entwurf: 'layout', bericht: 'file-text', plan: 'file-text', dokument: 'file', video: 'video', text: 'file-text' };
@@ -62,13 +66,16 @@ export function InboxRow({ k, e, current = false, showProject = true }: { k: Ker
   const cls = ['row'];
   if (e.status === 'offen' && f?.over) cls.push('row--faellig');
   else if (e.status === 'offen' && (e.dringlichkeit === 'hoch' || f)) cls.push('row--hoch');
-  if (e.status === 'erledigt' || e.status === 'zurueckgezogen') cls.push('row--done');
+  if ((e.status === 'erledigt' || e.status === 'zurueckgezogen') && e.art !== 'auftrag') cls.push('row--done'); // D1k: erledigter Auftrag = Ergebnis da, bleibt voll lesbar
   const done = e.status === 'beantwortet' || e.status === 'erledigt';
   const markKind = done ? 'ok' : f?.over ? 'danger' : e.dringlichkeit === 'hoch' || f ? 'acc' : '';
-  const meta = [showProject ? projektName(k, e.projekt) : null, ART[e.art], e.status === 'offen' ? rel(e.erstellt) : STATUS[e.status] + ' ' + rel(e.aktualisiert)].filter(Boolean).join(' · ');
+  // D1k: Aufträge zeigen die Zustellung bzw. „Ergebnis da“, Tickets ihren Zustand, Ergebnisse den Bezug
+  const tz = e.ticket ? TICKET_ZEILE[e.ticket.zustand] ?? null : null;
+  const zust = e.art === 'auftrag' ? (e.ergebnis ? 'Ergebnis da' : e.zustellung?.status === 'angekommen' ? 'angekommen · arbeitet' : e.zustellung?.status === 'nicht_erreicht' ? 'nicht erreicht' : 'wird zugestellt') : null;
+  const meta = [showProject ? projektName(k, e.projekt) : null, e.art === 'auftrag' ? 'Auftrag von dir' : artVon(e), zust ?? tz ?? (e.status === 'offen' ? rel(e.erstellt) : STATUS[e.status] + ' ' + rel(e.aktualisiert))].filter(Boolean).join(' · ');
   return (
     <a className={cls.join(' ')} href={href('inbox', e.id)} aria-current={current ? 'true' : undefined}>
-      <span className={`row__mark${markKind ? ' row__mark--' + markKind : ''}`}><Icon name={done ? 'check' : ART_ICON[e.art]} /></span>
+      <span className={`row__mark${markKind ? ' row__mark--' + markKind : ''}${e.ticket ? ' row__mark--ticket' : ''}`}><Icon name={e.ticket ? 'ticket' : e.bezug ? 'reply' : done ? 'check' : ART_ICON[e.art]} /></span>
       <span className="row__body">
         <span className="row__title">{e.titel}</span>
         <span className="row__meta">{meta}</span>

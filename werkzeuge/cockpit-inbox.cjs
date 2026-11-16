@@ -565,18 +565,22 @@ const feld = (v) => (v === undefined ? null : v);
  *              plus [antwort.option, antwort.text, antwort.zeit, antwort.kanal]
  *              (eine nachträglich umformulierte Frage nimmt eine echte Antwort nicht mit; der Ort der Frage zählt mit,
  *              weil die Ziel-Regel ihn vor dem Projekt nimmt – sonst ließe sich eine echte Antwort umlenken)
+ *   'frage':   nur die Frage (dieselben Felder wie der Frage-Teil von 'antwort'). Der Kern liefert ihn als `frage_pruefwert`
+ *              mit jedem beantwortbaren Eintrag; die Oberfläche schickt ihn mit der Antwort zurück, damit eine Antwort nie
+ *              auf eine Frage geht, die inzwischen anders lautet als die angezeigte (Server: 409 frage_geaendert).
  * Server (nach dem Schreiben), Kern und Hook bilden ihn mit dieser einen Funktion. Ohne Kennung, Antwort oder Modus: null.
  */
 function echtHash(eintrag, modus) {
   if (!eintrag || typeof eintrag !== 'object' || typeof eintrag.id !== 'string' || !eintrag.id) return null;
   const e = eintrag;
+  const frage = () => [e.id, e.art, e.projekt, e.titel, e.frage, e.optionen, e.anhaenge, e.von && typeof e.von === 'object' ? e.von.cwd : null];
   let felder;
   if (modus === 'auftrag') felder = [e.id, e.art, e.projekt, e.quelle, e.titel, e.frage, e.erstellt, e.dringlichkeit, e.anhaenge, e.frist];
+  else if (modus === 'frage') felder = frage();
   else if (modus === 'antwort') {
     const a = e.antwort;
     if (!a || typeof a !== 'object') return null;
-    const ort = e.von && typeof e.von === 'object' ? e.von.cwd : null;
-    felder = [e.id, e.art, e.projekt, e.titel, e.frage, e.optionen, e.anhaenge, ort, a.option, a.text, a.zeit, a.kanal];
+    felder = [...frage(), a.option, a.text, a.zeit, a.kanal];
   } else return null;
   return crypto.createHash('sha256').update(kanonisch(felder.map(feld))).digest('hex');
 }

@@ -9,7 +9,7 @@
 import { pruefeSchreibAnfrage } from './tor.mjs';
 import { liesRoh } from './inbox.mjs';
 import { erstelleTicketWege, TICKET_WEG } from './ticket-wege.mjs';
-import { zielSlug, leseRegister } from '../gemeinsam.mjs';
+import { zielSlug, leseRegister, echtHash } from '../gemeinsam.mjs';
 
 const KENNUNG = '[A-Za-z0-9_-]{1,120}';
 const ANTWORT = new RegExp(`^/api/inbox/(${KENNUNG})/antwort$`);
@@ -79,7 +79,12 @@ export function erstelleSchreibRouten(abh) {
     try { return await hilfen.leseJson(req, MAX_KOERPER); } catch (err) { hilfen.sendeJson(req, res, err.status || 400, { fehler: 'eingabe' }); return null; }
   }
 
-  /** POST /api/inbox/:id/antwort { option: string|null, text: string, version: number } */
+  /**
+   * POST /api/inbox/:id/antwort { option: string|null, text: string, version: number, frage_pruefwert: string }
+   * frage_pruefwert = Prüfwert der angezeigten Frage (aus dem Kern). Weicht er von der Frage in der Datei ab – vor dem
+   * Werkzeug-Aufruf oder beim Abgleich danach –, antwortet der Weg 409 frage_geaendert mit dem aktuellen Eintrag: vorher wird
+   * nichts geschrieben; danach steht die Antwort zwar in der Datei, gilt aber nicht als echt und wird nicht zugestellt.
+   */
   async function antwortWeg(req, res, m, hilfen) {
     const id = m[1];
     const k = await leseKoerper(req, res, hilfen);
@@ -88,14 +93,22 @@ export function erstelleSchreibRouten(abh) {
     if (!roh) return hilfen.sendeJson(req, res, 404, { fehler: 'nicht_gefunden' });
     const option = k.option == null ? null : k.option;
     const text = k.text == null ? '' : k.text;
+    const pruefwert = k.frage_pruefwert;
     const eingabe = (option !== null && typeof option !== 'string') || typeof text !== 'string' || !Number.isInteger(k.version) || k.version < 1
+      || typeof pruefwert !== 'string' || !pruefwert
       || roh.art === 'auftrag' || Boolean(roh.ticket) || text.length > MAX_ZEICHEN || (!option && !text.trim())
       || (option !== null && !(Array.isArray(roh.optionen) ? roh.optionen : []).some((o) => o && o.id === option));
     if (eingabe) return hilfen.sendeJson(req, res, 400, { fehler: 'eingabe' });
     if (roh.status !== 'offen') return schonBeantwortet(req, res, id, hilfen);
+    if (echtHash(roh, 'frage') !== pruefwert) return konflikt(req, res, id, 'frage_geaendert', hilfen);
     const r = await schreiber.antwort(id, { option, text: text.trim() ? text : '', version: k.version, vorher: roh });
     if (!r.ok) return fehler(req, res, r.code, id, hilfen);
-    return erfolg(req, res, id, ziel(liesRoh(config.inbox, id), register()), 'antwort', hilfen);
+    const danach = liesRoh(config.inbox, id);
+    if (echtHash(danach, 'frage') !== pruefwert) {
+      log?.warn('frage_geaendert', { weg: 'antwort' });
+      return konflikt(req, res, id, 'frage_geaendert', hilfen);
+    }
+    return erfolg(req, res, id, ziel(danach, register()), 'antwort', hilfen);
   }
 
   /** POST /api/auftrag { ziel: 'hq'|slug, text } – Projekt = Ziel, quelle cockpit. */

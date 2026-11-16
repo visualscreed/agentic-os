@@ -8,6 +8,8 @@
 // als nicht vorhanden: Der Eintrag bleibt offen (Status, Liste, Zähler) und trägt keine Antwort. Ohne Schlüssel (lesende
 // Instanz ohne Schlüsseldatei) lässt sich das nicht prüfen: Der Eintrag bleibt, wie er ist, der Zustand heißt „unbekannt“.
 // Eine Marke der Wache (cockpit-inbox markeZeit) zählt als verbraucht, auch wenn `verbraucht` nicht in der Datei steht.
+// frage_pruefwert (Aufgabe 9): Prüfwert der Frage (echtHash „frage“) nur bei Einträgen, die man beantworten kann (offen, ohne
+// Ticket, kein Auftrag). Die Oberfläche schickt ihn mit der Antwort zurück; weicht er ab, antwortet der Server 409 frage_geaendert.
 import { createRequire } from 'node:module';
 
 const T = createRequire(import.meta.url)('../../werkzeuge/ticket.cjs');
@@ -19,6 +21,8 @@ const juenger = (a, b) => {
 };
 const istObjekt = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const hatTicket = (e) => istObjekt(e) && e.art === 'freigabe' && istObjekt(e.ticket);
+/** Kann man den Eintrag im Cockpit beantworten? Offen, ohne Ticket (das geht nur über die Freigabe), kein Auftrag. */
+const beantwortbar = (e) => e.status === 'offen' && !e.ticket && e.art !== 'auftrag';
 
 /** Ticket-Inhalt eines Eintrags für Challenge und Unterschrift (werkzeuge/ticket.cjs, ticketInhalt). */
 export function ticketDaten(e, ausgestellt) {
@@ -69,7 +73,7 @@ function ticketAnsicht(e, schluessel, jetzt, marke) {
  *   zustellung      { <id>: { status, sitzung, slug, anlass, zeit } } (zustellung.alle())
  *   auftraegeEcht   Map Kennung → Prüfwert (auftraege-echt.json)
  *   antwortenEcht   Map Kennung → Prüfwert (antworten-echt.json)
- *   pruefwerte      Map Kennung → { auftrag, antwort } (aus den Dateien, Index)
+ *   pruefwerte      Map Kennung → { auftrag, antwort, frage } (aus den Dateien, Index)
  *   ticketSchluessel  öffentliche Schlüssel der Passkeys (Form der Schlüsseldatei, server/auth/ticket.mjs);
  *                   null = nicht verfügbar (Zustand einer Freigabe „unbekannt“)
  *   marke           (id) → Zeit der Verbrauchs-Marke der Wache oder null
@@ -93,6 +97,7 @@ export function reichereAn(inbox, { zustellung = {}, auftraegeEcht = new Map(), 
       ergebnis: ergebnis.has(e.id) ? ergebnis.get(e.id).id : null,
       echt: e.art === 'auftrag' && e.quelle === 'cockpit' && gleich(auftraegeEcht.get(e.id), p.auftrag),
       antwort_echt: Boolean(e.antwort) && gleich(antwortenEcht.get(e.id), p.antwort),
+      ...(beantwortbar(e) && typeof p.frage === 'string' && p.frage ? { frage_pruefwert: p.frage } : {}),
     };
   });
 }

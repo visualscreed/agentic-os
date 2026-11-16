@@ -10,11 +10,12 @@ import { createRequire } from 'node:module';
 import { erstelleBote, zugestellt } from '../server/schreiben/bote.mjs';
 import { erstelleZustellung } from '../server/schreiben/zustellung.mjs';
 import { erstelleZustand } from '../server/zustand.mjs';
-import { neuesHeim, neuesHq, aufraeumen, git, commit, inboxKommando, zufall, REPO } from './hilfen.mjs';
+import { neuesHeim, neuesHq, aufraeumen, git, commit, inboxKommando, liesEintrag, zufall, REPO } from './hilfen.mjs';
 import { testConfig, starteApp } from './fixture.mjs';
 
 const require = createRequire(import.meta.url);
 const B = require('../werkzeuge/bote-ziel.cjs');
+const I = require('../werkzeuge/cockpit-inbox.cjs');
 const HOOK = path.join(REPO, 'werkzeuge', 'bote-ziel.cjs');
 const beispiel = fs.readFileSync(path.join(REPO, 'tests/daten/listagents-beispiel.txt'), 'utf8');
 const T0 = Date.parse('2026-11-15T12:00:00Z');
@@ -57,7 +58,7 @@ function neueFrage(projekt, cwd) {
 }
 async function antworte(projekt, cwd, text, inst, sitzung) {
   const id = neueFrage(projekt, cwd);
-  const r = await inst.hole(`/api/inbox/${id}/antwort`, { als: sitzung, methode: 'POST', json: { option: null, text, version: 1 } });
+  const r = await inst.hole(`/api/inbox/${id}/antwort`, { als: sitzung, methode: 'POST', json: { option: null, text, version: 1, frage_pruefwert: I.echtHash(liesEintrag(heim, id), 'frage') } });
   assert.equal(r.status, 200, r.text);
   return id;
 }
