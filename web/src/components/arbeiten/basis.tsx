@@ -1,11 +1,11 @@
 // D1k „Im Cockpit arbeiten“ – gemeinsame Bausteine: Schreibrecht der Instanz, Ziel-Marke, Zustell-Zeile, Fehlerzeile, Zustell-Wache,
 // Kurzfeld, Hinweis „Nur lesen“. SPEC D1k Abschnitte 3, 8 und 15.1. Texte und Regeln kommen aus data/arbeiten.ts (rein, getestet).
 // Stile: styles/arbeiten.css. Das Mikrofon im Kurzfeld kommt erst mit der Sprachaufnahme (eigene Aufgabe).
-import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useDaten, useKern } from '../../data/Daten';
 import type { Zustellung } from '../../api/typen';
 import { projektName } from '../../data/ableitungen';
-import { MAX_ZEICHEN, WACHE_MAX_MS, WACHE_TAKT_MS, beobachtet, nochmalMoeglich, zustellText, type SendeFehler } from '../../data/arbeiten';
+import { MAX_ZEICHEN, TIPP_SPERRE_MS, WACHE_MAX_MS, WACHE_TAKT_MS, beobachtet, nochmalMoeglich, tippFrei, zustellText, type SendeFehler } from '../../data/arbeiten';
 import { time } from '../../lib/time';
 import { Icon } from '../Icon';
 import { ProjektMark } from '../ProjektMark';
@@ -18,6 +18,28 @@ export function useSchreiben(): { darf: boolean; url: string | null; sprache: bo
   const { status } = useDaten();
   const darf = status?.schreiben === true;
   return { darf, url: status?.schreib_url ?? null, sprache: darf && status?.sprache === true };
+}
+
+/** Tipp-Sperre für den Hauptknopf (tippFrei, TIPP_SPERRE_MS): Ändert sich der angezeigte Inhalt (`geaendert(alt, neu)`, eine feste
+ *  Funktion außerhalb der Komponente), zählt ein Tipp erst nach TIPP_SPERRE_MS Ruhe. Der Wechsel wird vor dem ersten Zeichnen erkannt
+ *  (Layout-Effekt). `abAufbau`: auch direkt nach dem Aufbau sperren (eine Karte erscheint unter dem Finger, z. B. nach „Weiter zur nächsten“).
+ *  `darfTippen()` prüft der Handler selbst; `gesperrt` und `wechsel` (Zahl der Wechsel seit dem Aufbau) dienen der Anzeige. */
+export function useTippSperre<T>(wert: T, geaendert: (alt: T, neu: T) => boolean, { abAufbau = false }: { abAufbau?: boolean } = {}) {
+  const [stand, setStand] = useState(() => ({ seit: abAufbau ? Date.now() : -Infinity, wechsel: 0 }));
+  const vorher = useRef(wert);
+  useLayoutEffect(() => {
+    const alt = vorher.current; vorher.current = wert;
+    if (alt !== wert && geaendert(alt, wert)) setStand((s) => ({ seit: Date.now(), wechsel: s.wechsel + 1 }));
+  }, [wert, geaendert]);
+  // Ende der Sperre neu zeichnen (Knopf wieder frei, Zeile weg)
+  const [, weck] = useState(0);
+  useEffect(() => {
+    const rest = stand.seit + TIPP_SPERRE_MS - Date.now();
+    if (!(rest > 0)) return;
+    const id = setTimeout(() => weck((x) => x + 1), rest);
+    return () => clearTimeout(id);
+  }, [stand.seit]);
+  return { gesperrt: !tippFrei(stand.seit, Date.now()), wechsel: stand.wechsel, darfTippen: () => tippFrei(stand.seit, Date.now()) };
 }
 
 /** Anzeigename und Marke des Ziels: 'hq' oder Projekt-Slug */

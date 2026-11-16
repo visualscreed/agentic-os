@@ -74,6 +74,17 @@ export function nachGeaendert(entwurf: { option: string | null; text: string }, 
   return { option: gleich ? entwurf.option : null, text: entwurf.text };
 }
 
+/** Tipp-Sperre: Nach einem Wechsel des Inhalts gilt ein Tipp auf den Hauptknopf (Freigeben, Antwort senden) erst nach so viel Ruhe.
+ *  Zwischen Entschluss und Loslassen des Fingers vergehen 0,3–1 s; ein Tipp in diesem Fenster gälte sonst einem Inhalt, den niemand gesehen hat. */
+export const TIPP_SPERRE_MS = 1500;
+/** Darf ein Tipp jetzt zählen? `stabilSeit` = Zeit des letzten Inhaltswechsels (ms; -Infinity = nie). */
+export const tippFrei = (stabilSeit: number, jetzt: number, ms = TIPP_SPERRE_MS): boolean => jetzt - stabilSeit >= ms;
+/** Wechsel einer Frage für die Tipp-Sperre im Antwortfeld: Titel, Text oder Optionen (Kennung, Beschriftung, Beschreibung). */
+export function frageGeaendert(alt: Pick<InboxEintrag, 'titel' | 'frage' | 'optionen'>, neu: Pick<InboxEintrag, 'titel' | 'frage' | 'optionen'>): boolean {
+  const o = (e: Pick<InboxEintrag, 'optionen'>) => JSON.stringify(e.optionen.map((x) => [x.id, x.label, x.beschreibung ?? '']));
+  return alt.titel !== neu.titel || alt.frage !== neu.frage || o(alt) !== o(neu);
+}
+
 /** Eingabe vor dem Senden: ohne Wahl ist Text Pflicht, mit Wahl optional; höchstens MAX_ZEICHEN. */
 export function pruefeEingabe({ option, text }: { option: string | null; text: string }): null | 'leer' | 'zu_lang' {
   if (text.length > MAX_ZEICHEN) return 'zu_lang';
@@ -211,6 +222,9 @@ export function ticketGeaendert(alt: Pick<InboxEintrag, 'projekt' | 'ticket'>, n
   const angaben = (t: Ticket) => JSON.stringify((t.angaben ?? []).map((x) => [x.k, x.v, !!x.mono]));
   return a.befehl !== b.befehl || a.aktion !== b.aktion || alt.projekt !== neu.projekt || angaben(a) !== angaben(b);
 }
+/** Zählt für die Tipp-Sperre: Ein offenes Ticket hat neuen Inhalt (ticketGeaendert). */
+export const ticketNeuZuPruefen = (alt: Pick<InboxEintrag, 'projekt' | 'ticket'>, neu: Pick<InboxEintrag, 'projekt' | 'ticket'>): boolean =>
+  neu.ticket?.zustand === 'offen' && ticketGeaendert(alt, neu);
 /** Ansage für Screenreader nach einem gelungenen Schritt (Live-Region der Karte). */
 export function ticketAnsage(weg: TicketWeg, t: Pick<Ticket, 'gueltig_bis'> | null | undefined): string {
   if (weg === 'ablehnung') return 'Abgelehnt.';
@@ -221,7 +235,8 @@ export function ticketAnsage(weg: TicketWeg, t: Pick<Ticket, 'gueltig_bis'> | nu
  *  ist, „unklar“; danach zeigt die Karte den Stand – noch offen heißt: nicht angekommen. */
 export function ticketUnklar(geladen: boolean, zustand: Ticket['zustand']): string | null {
   if (!geladen) return 'Unklar, ob die Freigabe angekommen ist. Der Stand wird geladen …';
-  return zustand === 'offen' ? 'Die Freigabe ist nicht angekommen. Du kannst es erneut versuchen.' : null;
+  // „noch nicht“: Ein Laden, das vor der Ankunft beim Server begann, kann den alten Stand bringen; das nächste Laden zeigt den neuen
+  return zustand === 'offen' ? 'Noch nicht freigegeben. Du kannst es erneut versuchen.' : null;
 }
 /** Zeile „Gültig“: offen „<N> min ab deiner Freigabe, genau einmal“, freigegeben „bis 14:27, genau einmal“, sonst keine. */
 export function ticketGueltig(t: Pick<Ticket, 'zustand' | 'gueltig_min' | 'gueltig_bis'>): string | null {
@@ -273,7 +288,9 @@ const TICKET_FOLGE: Partial<Record<TicketWeg, string>> = { freigabe: 'Nichts wur
 export function nachTicketFehler(x: unknown, weg: TicketWeg, geraet: string, { gesendet = false }: { gesendet?: boolean } = {}): TicketFolge {
   const code = codeVon(x);
   if (code === 'passkey_abgebrochen') return { art: 'abgebrochen' };
-  if (weg === 'freigabe' && gesendet && x instanceof TypeError) return { art: 'unklar' };
+  // Ohne Antwort des Cockpits (Netzfehler, 502–504 eines Proxys ohne eigenen Fehlercode) kann die Freigabe angekommen sein
+  const ohneAntwort = x instanceof TypeError || ([502, 503, 504].includes(statusVon(x)) && code.startsWith('http_'));
+  if (weg === 'freigabe' && gesendet && ohneAntwort) return { art: 'unklar' };
   const r = sendeErgebnis(x, geraet);
   if (r.art === 'geaendert') return { art: 'stand', eintrag: r.eintrag, hinweis: r.text, pruefen: true };
   if (r.art === 'konflikt' && code === 'schon_verbraucht') return { art: 'stand', eintrag: r.eintrag, hinweis: TICKET_BENUTZT[weg], pruefen: false };

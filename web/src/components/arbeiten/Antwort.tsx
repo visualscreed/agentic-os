@@ -9,11 +9,11 @@ import type { InboxEintrag } from '../../api/typen';
 import { schreiben } from '../../api/client';
 import { useDaten } from '../../data/Daten';
 import { ersterSatz } from '../../data/ableitungen';
-import { antwortOhneNachweis, kannAntworten, nachAblehnung, nachGeaendert, pruefeEingabe, sendeErgebnis, type SendeFehler } from '../../data/arbeiten';
+import { antwortOhneNachweis, frageGeaendert, kannAntworten, nachAblehnung, nachGeaendert, pruefeEingabe, sendeErgebnis, type SendeFehler } from '../../data/arbeiten';
 import { dayTime } from '../../lib/time';
 import { Chip } from '../ui';
 import { Icon } from '../Icon';
-import { FehlerZeile, KurzFeld, NurLesen, ZielKapsel, ZustellZeile, useSchreiben, useZiel } from './basis';
+import { FehlerZeile, KurzFeld, NurLesen, ZielKapsel, ZustellZeile, useSchreiben, useTippSperre, useZiel } from './basis';
 
 /** Kompakt: so viele Optionen sichtbar, der Rest hinter „N weitere Optionen“ */
 const KOMPAKT_MAX_OPT = 3;
@@ -85,6 +85,8 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
   const [leer, setLeer] = useState(false);
   const [warnung, setWarnung] = useState<string | null>(null);
   const [mehr, setMehr] = useState(false);
+  // Tipp-Sperre: Wechseln Titel, Text oder Optionen der Frage (409 oder beim Nachladen), zählt „Antwort senden“ erst nach 1,5 s Ruhe
+  const sperre = useTippSperre(e, frageGeaendert);
 
   if (e.art === 'auftrag') return null;
   if (!kannAntworten(e)) {
@@ -101,6 +103,7 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
 
   const senden = async () => {
     if (sendet) return;
+    if (!sperre.darfTippen()) return; // Frage gerade neu: dieser Tipp galt womöglich der alten
     const pruefung = pruefeEingabe({ option: gilt, text });
     if (pruefung === 'leer') { setLeer(true); return; }
     if (pruefung) return; // zu lang: das Feld nimmt nicht mehr als MAX_ZEICHEN an
@@ -154,9 +157,10 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
         platzhalter={opts.length ? 'z. B. „Ja, aber erst nach dem Test“' : 'Kurz schreiben'} kompakt={kompakt} onEnter={() => void senden()} autoFocus={autoFocus} />
       {leer && <p className="antw__leer" role="alert"><Icon name="info" size={16} />{opts.length ? 'Wähle eine Option oder schreib eine kurze Antwort.' : 'Schreib zuerst eine kurze Antwort.'}</p>}
       {fehler && <FehlerZeile f={fehler} onErneut={() => void senden()} />}
+      {sperre.gesperrt && <p className="antw__leer"><Icon name="info" size={16} />Bitte erst prüfen, dann senden.</p>}
       <div className="antw__fuss">
         {kompakt && <span className="antw__ziel">Weckt <b>{ziel}</b></span>}
-        <button type="button" className="btn btn-primary antw__senden" onClick={() => void senden()} aria-busy={sendet} disabled={sendet}>
+        <button type="button" className="btn btn-primary antw__senden" onClick={() => void senden()} aria-busy={sendet} disabled={sendet} aria-disabled={sperre.gesperrt || undefined}>
           {sendet ? <><span className="zust__spin zust__spin--dunkel" aria-hidden="true" />Wird gesendet …</> : <><Icon name="send" size={18} />Antwort senden</>}
         </button>
       </div>

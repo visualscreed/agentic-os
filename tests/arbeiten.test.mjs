@@ -253,7 +253,7 @@ test('Antwortfeld: echte Radios in radiogroup, nichts vorgewählt, Senden nur w�
   const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Antwort.tsx'), 'utf8');
   assert.match(s, /type="radio"/); assert.match(s, /role="radiogroup"/);
   assert.ok(!/defaultChecked/.test(s));
-  for (const m of s.matchAll(/disabled=\{([^}]*)\}/g)) assert.match(m[1], /sendet/, m[0]);
+  for (const m of s.matchAll(/(?<!aria-)disabled=\{([^}]*)\}/g)) assert.match(m[1], /sendet/, m[0]);
   assert.match(s, /sendeErgebnis\(/);
 });
 
@@ -537,7 +537,7 @@ test('Ticket: Netzfehler nach dem Senden der Unterschrift ist unklar (Stand lade
   assert.deepEqual(W.nachTicketFehler(new TypeError('fetch'), 'freigabe', 'Face ID'), { art: 'fehler', fehler: { art: 'netz', text: 'Keine Verbindung zum Cockpit. Nichts wurde freigegeben.' } }, 'vor dem Senden: sicher nichts');
   assert.equal(W.nachTicketFehler({ status: 403, code: 'passkey', daten: {} }, 'freigabe', 'Face ID', { gesendet: true }).art, 'fehler', 'Antwort des Servers ist klar');
   assert.equal(W.ticketUnklar(false, 'offen'), 'Unklar, ob die Freigabe angekommen ist. Der Stand wird geladen …');
-  assert.equal(W.ticketUnklar(true, 'offen'), 'Die Freigabe ist nicht angekommen. Du kannst es erneut versuchen.');
+  assert.equal(W.ticketUnklar(true, 'offen'), 'Noch nicht freigegeben. Du kannst es erneut versuchen.');
   assert.equal(W.ticketUnklar(true, 'freigegeben'), null, 'angekommen: die Karte zeigt die Restzeit');
 });
 test('Ticket: Ansage nach Erfolg und übrige Angaben unter „Details“', () => {
@@ -552,7 +552,7 @@ test('Ticket: Ansage nach Erfolg und übrige Angaben unter „Details“', () =>
 });
 test('Ticket-Karte: geänderter Inhalt öffnet den Befehl, Live-Region steht immer da, Fokus nach Face ID, Titel-Link ≥ 44 px', () => {
   const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Ticket.tsx'), 'utf8');
-  assert.match(s, /ticketGeaendert\(/); assert.match(s, /TEXT_TICKET_NEU/);
+  assert.match(s, /ticketNeuZuPruefen/); assert.match(s, /TEXT_TICKET_NEU/);
   assert.equal((s.match(/open=\{befehlOffen\}/g) || []).length, 2, 'beide Aufklapper (voll und „Details“) folgen befehlOffen');
   assert.equal((s.match(/onToggle=/g) || []).length, 2);
   assert.match(s, /<p className="sr-only" role="status" aria-live="polite">\{ansage/, 'Live-Region dauerhaft im DOM');
@@ -564,4 +564,51 @@ test('Ticket-Karte: geänderter Inhalt öffnet den Befehl, Live-Region steht imm
   assert.doesNotMatch(s, /role="timer"[^>]*aria-label=/, 'Timer liest die sichtbare Zeile mit');
   const css = fs.readFileSync(path.join(WEB, 'src/styles/arbeiten.css'), 'utf8');
   assert.match(css, /\.tk__t a\s*\{[^}]*min-height:\s*44px/);
+});
+
+// ---------- Aufgabe 12, Fix-Runde 2: Tipp-Sperre nach einem Inhaltswechsel ----------
+test('Tipp-Sperre: erst nach 1,5 s Ruhe; reine Funktion', () => {
+  assert.equal(W.TIPP_SPERRE_MS, 1500);
+  assert.equal(W.tippFrei(10_000, 10_000), false);
+  assert.equal(W.tippFrei(10_000, 11_499), false);
+  assert.equal(W.tippFrei(10_000, 11_500), true);
+  assert.equal(W.tippFrei(0, 1_000), false, 'beim Aufbau gesperrt, wenn ab 0 gezählt wird');
+  assert.equal(W.tippFrei(-Infinity, 0), true, 'ohne Wechsel frei');
+  assert.equal(W.tippFrei(10_000, 10_500, 400), true, 'eigene Dauer');
+});
+test('Was zählt als Wechsel: offenes Ticket mit neuem Inhalt; Frage mit neuem Titel, Text oder Optionen', () => {
+  const alt = { ...freigabe('t1'), ticket: ticket('offen', { befehl: 'git push origin main' }) };
+  const neu = { ...alt, version: 2, ticket: { ...alt.ticket, befehl: 'git push --force origin main' } };
+  assert.equal(W.ticketNeuZuPruefen(alt, neu), true);
+  assert.equal(W.ticketNeuZuPruefen(alt, { ...neu, ticket: { ...neu.ticket, zustand: 'abgelaufen' } }), false, 'nur offene Tickets');
+  assert.equal(W.ticketNeuZuPruefen(alt, { ...alt, version: 3 }), false);
+  const f = frage('f1', { optionen: [{ id: 'a', label: 'Variante A', beschreibung: 'klein' }] });
+  assert.equal(W.frageGeaendert(f, { ...f, version: 2, aktualisiert: vorStunden(0), status: 'beantwortet' }), false, 'Version, Zeit, Status zählen nicht');
+  assert.equal(W.frageGeaendert(f, { ...f, frage: 'Anderer Text' }), true);
+  assert.equal(W.frageGeaendert(f, { ...f, titel: 'Anderer Titel' }), true);
+  assert.equal(W.frageGeaendert(f, { ...f, optionen: [{ id: 'a', label: 'Variante A', beschreibung: 'groß' }] }), true);
+  assert.equal(W.frageGeaendert(f, { ...f, optionen: [{ id: 'a', label: 'Variante A', beschreibung: 'klein' }] }), false, 'gleiche Optionen als neue Objekte');
+  assert.equal(W.frageGeaendert(f, { ...f, optionen: [] }), true);
+});
+test('Ticket: 502–504 eines Proxys nach dem Senden ist unklar', () => {
+  for (const st of [502, 503, 504])
+    assert.deepEqual(W.nachTicketFehler({ status: st, code: 'http_' + st, daten: {} }, 'freigabe', 'Face ID', { gesendet: true }), { art: 'unklar' }, String(st));
+  assert.equal(W.nachTicketFehler({ status: 502, code: 'http_502', daten: {} }, 'freigabe', 'Face ID').art, 'fehler', 'vor dem Senden klar');
+  assert.equal(W.nachTicketFehler({ status: 500, code: 'eingabe', daten: {} }, 'freigabe', 'Face ID', { gesendet: true }).art, 'fehler', 'Antwort des Cockpits ist klar');
+});
+test('Tipp-Sperre in Ticket-Karte und Antwortfeld: Handler prüft selbst, aria-disabled statt disabled, Hinweis bei jedem Wechsel neu', () => {
+  const b = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/basis.tsx'), 'utf8');
+  assert.match(b, /export function useTippSperre/); assert.match(b, /tippFrei\(/); assert.match(b, /useLayoutEffect\(/);
+  const tk = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Ticket.tsx'), 'utf8');
+  assert.match(tk, /useTippSperre\(e, ticketNeuZuPruefen, \{ abAufbau: true \}\)/);
+  assert.match(tk, /const freigeben = async \(\) => \{\s*if \(phase !== 'ruhe'\) return;\s*if \(!sperre\.darfTippen\(\)\)/);
+  assert.match(tk, /aria-disabled=\{sperre\.gesperrt && neuerInhalt \|\| undefined\}/);
+  assert.match(tk, /key=\{'h' \+ sperre\.wechsel\}/, 'Hinweis wird bei jedem Wechsel neu eingesetzt und angesagt');
+  assert.doesNotMatch(tk, /h \?\? TEXT_TICKET_NEU/);
+  assert.match(tk, /Bitte erst prüfen, dann freigeben\./);
+  const an = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Antwort.tsx'), 'utf8');
+  assert.match(an, /useTippSperre\(e, frageGeaendert\)/);
+  assert.match(an, /if \(sendet\) return;\s*if \(!sperre\.darfTippen\(\)\)/);
+  assert.match(an, /aria-disabled=\{sperre\.gesperrt \|\| undefined\}/);
+  assert.match(an, /Bitte erst prüfen, dann senden\./);
 });

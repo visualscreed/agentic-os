@@ -14,13 +14,13 @@ import { unterschreibeTicket } from '../../api/passkey';
 import { useDaten, useKern } from '../../data/Daten';
 import { agentName, projektName } from '../../data/ableitungen';
 import {
-  TEXT_TICKET_NEU, nachTicketFehler, passkeyName, ticketAktion, ticketAngaben, ticketAnsage, ticketEnde, ticketGeaendert, ticketGueltig, ticketKurzAngaben,
-  ticketMehrAngaben, ticketRest, ticketUnklar, type SendeFehler, type TicketFolge,
+  TEXT_TICKET_NEU, nachTicketFehler, passkeyName, ticketAktion, ticketAngaben, ticketAnsage, ticketEnde, ticketGueltig, ticketKurzAngaben,
+  ticketMehrAngaben, ticketNeuZuPruefen, ticketRest, ticketUnklar, type SendeFehler, type TicketFolge,
 } from '../../data/arbeiten';
 import { href } from '../../lib/router';
 import { rel, time } from '../../lib/time';
 import { Icon } from '../Icon';
-import { FehlerZeile, KurzFeld, NurLesen, ZielMarke, ZustellZeile, useSchreiben } from './basis';
+import { FehlerZeile, KurzFeld, NurLesen, ZielMarke, ZustellZeile, useSchreiben, useTippSperre } from './basis';
 
 // Wortlaut SPEC 15.2 bzw. 6.1. Gerätename und Minuten werden eingesetzt: Das Gerät bestimmt „Face ID“, „Touch ID“ oder „Passkey“,
 // die Minuten kommen vom Server (gueltig_min, F16).
@@ -61,19 +61,21 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
   const uhrRef = useRef<HTMLDivElement>(null);
   const hinweisRef = useRef<HTMLDivElement>(null);
   const endeRef = useRef<HTMLParagraphElement>(null);
+  // Ein Versuch je Wunsch: Fehlt das Ziel nach dem nächsten Zeichnen, verfällt der Wunsch (springt nicht später irgendwohin)
   useEffect(() => {
     if (!fokus) return;
-    const el = { frei: freiRef, uhr: uhrRef, hinweis: hinweisRef, ende: endeRef }[fokus].current;
-    if (el) { el.focus(); setFokus(null); }
+    ({ frei: freiRef, uhr: uhrRef, hinweis: hinweisRef, ende: endeRef }[fokus].current?.focus());
+    setFokus(null);
   });
-  // Stiller Wechsel (Kern lädt nach, ohne 409): Ändert sich bei einem offenen Ticket, was freigegeben würde, klappt der Befehl auf und
-  // ein Hinweis erscheint – vor dem ersten Zeichnen des neuen Inhalts (Layout-Effekt). Freigegeben wird erst mit einem neuen Tipp.
-  // Den Fokus nimmt ein Wechsel im Hintergrund nicht weg; der Hinweis wird angesagt (role="alert").
-  const gesehen = useRef(e);
-  useLayoutEffect(() => {
-    const alt = gesehen.current; gesehen.current = e;
-    if (e.ticket?.zustand === 'offen' && ticketGeaendert(alt, e)) { setBefehlOffen(true); setHinweis((h) => h ?? TEXT_TICKET_NEU); }
-  }, [e]);
+  // Wechsel des Inhalts eines offenen Tickets (409 oder still beim Nachladen; ticketNeuZuPruefen): Tipp-Sperre (1,5 s Ruhe, auch nach
+  // dem Aufbau), Befehl aufgeklappt, Hinweis bei jedem Wechsel neu eingesetzt und angesagt – vor dem ersten Zeichnen (Layout-Effekt).
+  // Freigegeben wird erst mit einem neuen Tipp. Den Fokus nimmt ein Wechsel im Hintergrund nicht weg.
+  const sperre = useTippSperre(e, ticketNeuZuPruefen, { abAufbau: true });
+  useLayoutEffect(() => { if (sperre.wechsel) setBefehlOffen(true); }, [sperre.wechsel]);
+  // Stand der Wechsel bei der letzten eigenen Aktion: danach gilt der Hinweis „geändert“ als gelesen
+  const [quittiert, setQuittiert] = useState(0);
+  // Tipp in der Sperre nach dem Aufbau (ohne Wechsel): Zeile zeigen, bis die Sperre endet
+  const [abgewiesen, setAbgewiesen] = useState(false);
   const [, setTakt] = useState(0);
   const frei = t?.zustand === 'freigegeben';
   useEffect(() => {
@@ -85,7 +87,7 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
 
   const fid = passkeyName(navigator.userAgent, navigator.maxTouchPoints);
   const abgebrochenText = ABGEBROCHEN.replace('Face ID', fid);
-  const neu = () => { setFehler(null); setAbgebrochen(false); setHinweis(null); setUnklar(null); };
+  const neu = () => { setFehler(null); setAbgebrochen(false); setHinweis(null); setUnklar(null); setAbgewiesen(false); setQuittiert(sperre.wechsel); };
   const sage = (text: string) => setAnsage((a) => ({ text, n: a.n + 1 }));
   /** Abgelehnter Schritt: ruhiger Abbruch, unklarer Ausgang, Hinweis über dem aktuellen Stand oder Fehlerzeile (nachTicketFehler) */
   const folge = (f: TicketFolge, sonst: () => void) => {
@@ -99,6 +101,7 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
 
   const freigeben = async () => {
     if (phase !== 'ruhe') return;
+    if (!sperre.darfTippen()) { setAbgewiesen(true); return; } // Inhalt gerade neu: dieser Tipp galt womöglich dem alten
     neu(); setPhase('passkey');
     let gesendet = false; // Unterschrift unterwegs: ohne Antwort ist der Ausgang unklar
     try {
@@ -140,7 +143,8 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
   const zeilen = kompakt ? ticketKurzAngaben(t) : ticketAngaben(t);
   // Kompakt unter „Details“: was oben nicht steht (ohne Aktion und ohne den gezeigten Commit)
   const mehr = kompakt ? ticketMehrAngaben(t) : [];
-  const warnung = hinweis ?? (unklar !== null ? ticketUnklar(takt > unklar, t.zustand) : null);
+  const neuerInhalt = offen && sperre.wechsel > quittiert;
+  const warnung = hinweis ?? (unklar !== null ? ticketUnklar(takt > unklar, t.zustand) : null) ?? (neuerInhalt ? TEXT_TICKET_NEU : null);
   const aufklappen = (ev: { currentTarget: HTMLDetailsElement }) => setBefehlOffen(ev.currentTarget.open);
   const fragt = [e.von.sitzung_name, agentName(k, e.von.agent), rel(e.erstellt)].filter(Boolean).join(' · ');
   const chips: Record<string, ReactNode> = {
@@ -184,15 +188,16 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
       <div className="tk__loch" aria-hidden="true" />
       <div className="tk__unten">
         <p className="sr-only" role="status" aria-live="polite">{ansage.text}{ansage.n % 2 ? '\u00a0' : ''}</p>
-        {warnung && <div ref={hinweisRef} tabIndex={-1} className="zust zust--warn" role="alert"><Icon name="alert" size={18} /><div className="zust__t"><b>{warnung}</b></div></div>}
+        {warnung && <div key={'h' + sperre.wechsel} ref={hinweisRef} tabIndex={-1} className="zust zust--warn" role="alert"><Icon name="alert" size={18} /><div className="zust__t"><b>{warnung}</b></div></div>}
         {offen && !darf && <NurLesen was="Freigeben" />}
         {offen && darf && !ablehnenOffen && (
           <>
             {abgebrochen && <p className="tk__hinweis"><Icon name="info" size={16} />{abgebrochenText}</p>}
             {fehler && <FehlerZeile f={fehler} />}
+            {sperre.gesperrt && (neuerInhalt || abgewiesen) && <p className="tk__hinweis"><Icon name="info" size={16} />Bitte erst prüfen, dann freigeben.</p>}
             <div className="tk__knoepfe">
               <button type="button" className="btn btn-secondary" onClick={() => { neu(); setPhase('ablehnen'); }} disabled={laeuft}>Ablehnen</button>
-              <button ref={freiRef} type="button" className="btn btn-primary tk__frei" onClick={() => void freigeben()} aria-busy={laeuft} disabled={laeuft}>
+              <button ref={freiRef} type="button" className="btn btn-primary tk__frei" onClick={() => void freigeben()} aria-busy={laeuft} disabled={laeuft} aria-disabled={sperre.gesperrt && neuerInhalt || undefined}>
                 {laeuft ? <><span className="zust__spin zust__spin--dunkel" aria-hidden="true" />{fid} …</> : <><Icon name="faceid" size={20} />Freigeben ({fid})</>}
               </button>
             </div>
