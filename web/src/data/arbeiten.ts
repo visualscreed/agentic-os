@@ -79,10 +79,16 @@ export function nachGeaendert(entwurf: { option: string | null; text: string }, 
 export const TIPP_SPERRE_MS = 1500;
 /** Darf ein Tipp jetzt zählen? `stabilSeit` = Zeit des letzten Inhaltswechsels (ms; -Infinity = nie). */
 export const tippFrei = (stabilSeit: number, jetzt: number, ms = TIPP_SPERRE_MS): boolean => jetzt - stabilSeit >= ms;
-/** Wechsel einer Frage für die Tipp-Sperre im Antwortfeld: Titel, Text oder Optionen (Kennung, Beschriftung, Beschreibung). */
-export function frageGeaendert(alt: Pick<InboxEintrag, 'titel' | 'frage' | 'optionen'>, neu: Pick<InboxEintrag, 'titel' | 'frage' | 'optionen'>): boolean {
-  const o = (e: Pick<InboxEintrag, 'optionen'>) => JSON.stringify(e.optionen.map((x) => [x.id, x.label, x.beschreibung ?? '']));
-  return alt.titel !== neu.titel || alt.frage !== neu.frage || o(alt) !== o(neu);
+/** Wechsel einer Frage für die Tipp-Sperre im Antwortfeld: Titel, Text, Optionen (Kennung, Beschriftung, Beschreibung), Empfehlung
+ *  (Option und Grund) oder Anhänge (Name, Datei, Artefakt, Art). */
+type FrageInhalt = Pick<InboxEintrag, 'titel' | 'frage' | 'optionen'> & Partial<Pick<InboxEintrag, 'empfehlung' | 'anhaenge'>>;
+export function frageGeaendert(alt: FrageInhalt, neu: FrageInhalt): boolean {
+  const inhalt = (e: FrageInhalt) => JSON.stringify([
+    e.titel, e.frage, e.optionen.map((x) => [x.id, x.label, x.beschreibung ?? '']),
+    e.empfehlung ? [e.empfehlung.option ?? null, e.empfehlung.grund ?? ''] : null,
+    (e.anhaenge ?? []).map((a) => [a.name, a.datei ?? null, a.artefakt ?? null, a.art ?? null]),
+  ]);
+  return inhalt(alt) !== inhalt(neu);
 }
 
 /** Eingabe vor dem Senden: ohne Wahl ist Text Pflicht, mit Wahl optional; höchstens MAX_ZEICHEN. */
@@ -215,12 +221,13 @@ export function ticketMehrAngaben(t: Pick<Ticket, 'aktion' | 'angaben'>): Angabe
 }
 /** Hinweis, wenn sich der Inhalt eines offenen Tickets ändert, während die Karte zu sehen ist (ohne 409). */
 export const TEXT_TICKET_NEU = 'Das Ticket hat sich geändert. Bitte prüfe Befehl und Angaben neu.';
-/** Hat sich geändert, was freigegeben würde – Befehl, Aktion, Projekt oder Angaben? Version, Titel und Zustand zählen nicht. */
+/** Hat sich geändert, was freigegeben würde – Befehl, Aktion, Projekt, Angaben oder der Titel der Karte (`kurz`)?
+ *  Version, Titel des Eintrags und Zustand zählen nicht. */
 export function ticketGeaendert(alt: Pick<InboxEintrag, 'projekt' | 'ticket'>, neu: Pick<InboxEintrag, 'projekt' | 'ticket'>): boolean {
   const a = alt.ticket, b = neu.ticket;
   if (!a || !b) return !!a !== !!b;
   const angaben = (t: Ticket) => JSON.stringify((t.angaben ?? []).map((x) => [x.k, x.v, !!x.mono]));
-  return a.befehl !== b.befehl || a.aktion !== b.aktion || alt.projekt !== neu.projekt || angaben(a) !== angaben(b);
+  return a.befehl !== b.befehl || a.aktion !== b.aktion || a.kurz !== b.kurz || alt.projekt !== neu.projekt || angaben(a) !== angaben(b);
 }
 /** Zählt für die Tipp-Sperre: Ein offenes Ticket hat neuen Inhalt (ticketGeaendert). */
 export const ticketNeuZuPruefen = (alt: Pick<InboxEintrag, 'projekt' | 'ticket'>, neu: Pick<InboxEintrag, 'projekt' | 'ticket'>): boolean =>

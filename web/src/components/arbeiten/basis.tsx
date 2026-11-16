@@ -23,7 +23,8 @@ export function useSchreiben(): { darf: boolean; url: string | null; sprache: bo
 /** Tipp-Sperre für den Hauptknopf (tippFrei, TIPP_SPERRE_MS): Ändert sich der angezeigte Inhalt (`geaendert(alt, neu)`, eine feste
  *  Funktion außerhalb der Komponente), zählt ein Tipp erst nach TIPP_SPERRE_MS Ruhe. Der Wechsel wird vor dem ersten Zeichnen erkannt
  *  (Layout-Effekt). `abAufbau`: auch direkt nach dem Aufbau sperren (eine Karte erscheint unter dem Finger, z. B. nach „Weiter zur nächsten“).
- *  `darfTippen()` prüft der Handler selbst; `gesperrt` und `wechsel` (Zahl der Wechsel seit dem Aufbau) dienen der Anzeige. */
+ *  `darfTippen()` prüft der Handler selbst; `gesperrt` und `wechsel` (Zahl der Wechsel seit dem Aufbau) dienen der Anzeige;
+ *  `neuStart()` beginnt die Sperre von vorn. */
 export function useTippSperre<T>(wert: T, geaendert: (alt: T, neu: T) => boolean, { abAufbau = false }: { abAufbau?: boolean } = {}) {
   const [stand, setStand] = useState(() => ({ seit: abAufbau ? Date.now() : -Infinity, wechsel: 0 }));
   const vorher = useRef(wert);
@@ -39,7 +40,9 @@ export function useTippSperre<T>(wert: T, geaendert: (alt: T, neu: T) => boolean
     const id = setTimeout(() => weck((x) => x + 1), rest);
     return () => clearTimeout(id);
   }, [stand.seit]);
-  return { gesperrt: !tippFrei(stand.seit, Date.now()), wechsel: stand.wechsel, darfTippen: () => tippFrei(stand.seit, Date.now()) };
+  /** Sperre neu starten (der Inhalt war z. B. hinter dem Systemdialog verdeckt). Mit `seitWechsel`: nur, wenn es seitdem einen Wechsel gab. */
+  const neuStart = (seitWechsel?: number) => setStand((s) => (seitWechsel === undefined || s.wechsel > seitWechsel ? { ...s, seit: Date.now() } : s));
+  return { gesperrt: !tippFrei(stand.seit, Date.now()), wechsel: stand.wechsel, darfTippen: () => tippFrei(stand.seit, Date.now()), neuStart };
 }
 
 /** Anzeigename und Marke des Ziels: 'hq' oder Projekt-Slug */

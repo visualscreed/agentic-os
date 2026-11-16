@@ -612,3 +612,28 @@ test('Tipp-Sperre in Ticket-Karte und Antwortfeld: Handler prüft selbst, aria-d
   assert.match(an, /aria-disabled=\{sperre\.gesperrt \|\| undefined\}/);
   assert.match(an, /Bitte erst prüfen, dann senden\./);
 });
+
+// ---------- Aufgabe 12, Fix-Runde 3 ----------
+test('Wechsel zählt auch: Titel des Tickets (kurz); Anhänge und Empfehlung einer Frage', () => {
+  const alt = { ...freigabe('t1'), ticket: ticket('offen') };
+  assert.equal(W.ticketGeaendert(alt, { ...alt, ticket: { ...alt.ticket, kurz: 'Etwas ganz anderes ausrollen' } }), true, 'kurz');
+  assert.equal(W.ticketNeuZuPruefen(alt, { ...alt, ticket: { ...alt.ticket, kurz: 'Anders' } }), true);
+  const f = frage('f1', { empfehlung: { option: 'a', grund: 'Kleiner' }, anhaenge: [{ name: 'plan.pdf', datei: 'd1', artefakt: 'a1', art: 'pdf' }] });
+  assert.equal(W.frageGeaendert(f, { ...f, empfehlung: { option: 'b', grund: 'Kleiner' } }), true, 'empfohlene Option');
+  assert.equal(W.frageGeaendert(f, { ...f, empfehlung: { option: 'a', grund: 'Größer' } }), true, 'Grund der Empfehlung');
+  assert.equal(W.frageGeaendert(f, { ...f, empfehlung: null }), true, 'Empfehlung weg');
+  assert.equal(W.frageGeaendert(f, { ...f, anhaenge: [] }), true, 'Anhang weg');
+  assert.equal(W.frageGeaendert(f, { ...f, anhaenge: [{ name: 'plan-neu.pdf', datei: 'd2', artefakt: 'a1', art: 'pdf' }] }), true, 'anderer Anhang');
+  assert.equal(W.frageGeaendert(f, { ...f, empfehlung: { option: 'a', grund: 'Kleiner' }, anhaenge: [{ name: 'plan.pdf', datei: 'd1', artefakt: 'a1', art: 'pdf' }] }), false, 'gleich als neue Objekte');
+});
+test('Hinweis-Element bleibt stabil (Fokus nach 409), nur der Inhalt wird neu eingesetzt; Sperre startet nach 409 und Abbruch neu', () => {
+  const tk = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Ticket.tsx'), 'utf8');
+  const huelle = /<div[^>]*ref=\{hinweisRef\}[^>]*>/.exec(tk)?.[0] ?? '';
+  assert.ok(huelle, 'Hinweis mit ref');
+  assert.doesNotMatch(huelle, /key=/, 'kein wechselnder key am fokussierbaren Hinweis');
+  assert.match(tk, /<b key=\{'h' \+ sperre\.wechsel\}>\{warnung\}<\/b>/, 'Inhalt wird bei jedem Wechsel neu eingesetzt (neue Ansage)');
+  assert.match(tk, /if \(f\.pruefen\) \{[^}]*sperre\.neuStart\(\)/, 'nach 409 ticket_geaendert');
+  assert.match(tk, /f\.art === 'abgebrochen'\) \{[^}]*sperre\.neuStart\(wechselBeimTipp\)/, 'nach Abbruch, wenn sich seit dem Tipp etwas geändert hat');
+  const b = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/basis.tsx'), 'utf8');
+  assert.match(b, /neuStart/);
+});

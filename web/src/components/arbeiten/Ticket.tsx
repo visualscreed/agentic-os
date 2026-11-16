@@ -90,11 +90,12 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
   const neu = () => { setFehler(null); setAbgebrochen(false); setHinweis(null); setUnklar(null); setAbgewiesen(false); setQuittiert(sperre.wechsel); };
   const sage = (text: string) => setAnsage((a) => ({ text, n: a.n + 1 }));
   /** Abgelehnter Schritt: ruhiger Abbruch, unklarer Ausgang, Hinweis über dem aktuellen Stand oder Fehlerzeile (nachTicketFehler) */
-  const folge = (f: TicketFolge, sonst: () => void) => {
-    if (f.art === 'abgebrochen') { setAbgebrochen(true); sage(abgebrochenText); setFokus('frei'); }
+  // Kam während des Systemdialogs neuer Inhalt, lief die Sperre verdeckt ab: nach 409 und Abbruch beginnt sie neu.
+  const folge = (f: TicketFolge, sonst: () => void, wechselBeimTipp = sperre.wechsel) => {
+    if (f.art === 'abgebrochen') { setAbgebrochen(true); sage(abgebrochenText); setFokus('frei'); sperre.neuStart(wechselBeimTipp); }
     else if (f.art === 'unklar') { setUnklar(taktJetzt.current); setFokus('hinweis'); neuLaden(); }
     else if (f.art === 'stand') {
-      setVomServer(f.eintrag); setHinweis(f.hinweis); if (f.pruefen) setBefehlOffen(true);
+      setVomServer(f.eintrag); setHinweis(f.hinweis); if (f.pruefen) { setBefehlOffen(true); sperre.neuStart(); }
       setGrund(''); setPhase('ruhe'); setFokus('hinweis'); neuLaden();
     } else { setFehler(f.fehler); sonst(); }
   };
@@ -103,6 +104,7 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
     if (phase !== 'ruhe') return;
     if (!sperre.darfTippen()) { setAbgewiesen(true); return; } // Inhalt gerade neu: dieser Tipp galt womöglich dem alten
     neu(); setPhase('passkey');
+    const wechselBeimTipp = sperre.wechsel;
     let gesendet = false; // Unterschrift unterwegs: ohne Antwort ist der Ausgang unklar
     try {
       // Challenge zur Karte, wie sie gerade angezeigt wird; lautet das Ticket inzwischen anders, antwortet der Server 409 ticket_geaendert
@@ -113,7 +115,7 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
       setVomServer(r.eintrag ?? null);
       setPhase('ruhe'); sage(ticketAnsage('freigabe', r.eintrag?.ticket)); setFokus('uhr');
       neuLaden();
-    } catch (x) { setPhase('ruhe'); folge(nachTicketFehler(x, 'freigabe', fid, { gesendet }), () => setFokus('frei')); }
+    } catch (x) { setPhase('ruhe'); folge(nachTicketFehler(x, 'freigabe', fid, { gesendet }), () => setFokus('frei'), wechselBeimTipp); }
   };
   const ablehnen = async () => {
     if (phase === 'sendet') return;
@@ -188,7 +190,8 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
       <div className="tk__loch" aria-hidden="true" />
       <div className="tk__unten">
         <p className="sr-only" role="status" aria-live="polite">{ansage.text}{ansage.n % 2 ? '\u00a0' : ''}</p>
-        {warnung && <div key={'h' + sperre.wechsel} ref={hinweisRef} tabIndex={-1} className="zust zust--warn" role="alert"><Icon name="alert" size={18} /><div className="zust__t"><b>{warnung}</b></div></div>}
+        {/* Hülle bleibt stabil (Fokus bleibt nach 409 darauf); der Text wird bei jedem Wechsel neu eingesetzt und damit neu angesagt */}
+        {warnung && <div ref={hinweisRef} tabIndex={-1} className="zust zust--warn" role="alert"><Icon name="alert" size={18} /><div className="zust__t"><b key={'h' + sperre.wechsel}>{warnung}</b></div></div>}
         {offen && !darf && <NurLesen was="Freigeben" />}
         {offen && darf && !ablehnenOffen && (
           <>
