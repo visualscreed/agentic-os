@@ -373,10 +373,51 @@ test('Aufnahme: Zeit „0:07“ bzw. ab 1:45 „noch N s“, Pegel aus RMS, Text
   assert.equal(W.mitSprache('', ' Prüf bitte die Vorschau '), 'Prüf bitte die Vorschau');
   assert.equal(W.mitSprache('Ja, Variante A.  ', 'Und bitte größer.'), 'Ja, Variante A. Und bitte größer.');
   assert.equal(W.mitSprache('Ja', '  '), 'Ja');
-  assert.equal(W.mitSprache('x'.repeat(590), 'y'.repeat(50)).length, W.MAX_ZEICHEN);
+  // Nie still gekürzt: der volle Text kommt ins Feld, das Feld zeigt „zu lang“, Senden erst nach dem Kürzen
+  assert.equal(W.mitSprache('x'.repeat(590), 'y'.repeat(50)).length, 641);
+  assert.equal(W.pruefeEingabe({ option: null, text: W.mitSprache('x'.repeat(590), 'y'.repeat(50)) }), 'zu_lang');
+  assert.deepEqual(W.zeichenRest(100), null);
+  assert.deepEqual(W.zeichenRest(501), { text: 'noch 99 Zeichen', knapp: false, zuLang: false });
+  assert.deepEqual(W.zeichenRest(590), { text: 'noch 10 Zeichen', knapp: true, zuLang: false });
+  assert.deepEqual(W.zeichenRest(600), { text: 'noch 0 Zeichen', knapp: true, zuLang: false });
+  assert.deepEqual(W.zeichenRest(641), { text: '41 Zeichen zu viel – bitte kürzen', knapp: true, zuLang: true });
   assert.equal(W.AUFNAHME_FEHLER.erlaubnis, 'Mikrofon nicht erlaubt. Erlaube es in den Einstellungen deines Geräts für diese Seite, oder tippe den Text.');
   assert.equal(W.AUFNAHME_FEHLER.leer, 'Nichts verstanden. Bitte noch einmal und etwas näher am Mikrofon sprechen.');
   assert.equal(W.AUFNAHME_FEHLER.umwandeln, 'Umwandeln hat nicht geklappt. Der Ton ist gelöscht. Bitte noch einmal aufnehmen oder tippen.');
+});
+
+test('Aufnahme-Fehler: klare Texte je Ursache (Erlaubnis, kein Mikrofon, belegt, Browser, unterbrochen, zu oft, Umwandeln)', () => {
+  const F = W.AUFNAHME_FEHLER;
+  assert.equal(W.aufnahmeFehlerVon('NotAllowedError'), F.erlaubnis);
+  assert.equal(W.aufnahmeFehlerVon('SecurityError'), F.erlaubnis);
+  assert.equal(W.aufnahmeFehlerVon('NotFoundError'), 'Kein Mikrofon gefunden. Schließ eines an oder tippe den Text.');
+  assert.equal(W.aufnahmeFehlerVon('OverconstrainedError'), F.kein_mikrofon);
+  assert.equal(W.aufnahmeFehlerVon('NotReadableError'), 'Das Mikrofon ist gerade belegt oder gestört. Bitte noch einmal versuchen oder tippen.');
+  assert.equal(W.aufnahmeFehlerVon('AbortError'), F.belegt);
+  assert.equal(W.aufnahmeFehlerVon('fehlt'), 'Dieser Browser kann hier keinen Ton aufnehmen. Bitte tippe den Text.');
+  assert.equal(W.aufnahmeFehlerVon('irgendwas'), F.erlaubnis);
+  assert.equal(F.unterbrochen, 'Die Aufnahme wurde unterbrochen. Der Ton ist verworfen. Bitte noch einmal aufnehmen oder tippen.');
+  assert.equal(W.umwandelnFehlerVon({ status: 429, code: 'zu_oft' }), 'Gerade läuft noch eine Umwandlung, oder es waren zu viele Aufnahmen in kurzer Zeit. Bitte kurz warten und noch einmal aufnehmen.');
+  assert.equal(W.umwandelnFehlerVon({ status: 500, code: 'umwandeln' }), F.umwandeln);
+  assert.equal(W.umwandelnFehlerVon(new TypeError('Failed to fetch')), F.umwandeln);
+});
+
+test('Senden ist während Aufnahme und Umwandeln gesperrt; Aufnahme, die von selbst endet, geht in einen klaren Zustand zurück', () => {
+  const basis = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/basis.tsx'), 'utf8');
+  assert.match(basis, /useEffect\(\(\) => \{ onAufnahme\?\.\(leiste\); \}, \[leiste, onAufnahme\]\);/);
+  for (const [datei, n] of [['Antwort.tsx', 1], ['Auftrag.tsx', 1], ['Ticket.tsx', 1]]) {
+    const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten', datei), 'utf8');
+    assert.equal((s.match(/onAufnahme=\{setAufnahme\}/g) || []).length, n, datei);
+    assert.match(s, /if \(aufnahme\) return;/, datei);
+    assert.match(s, /aria-disabled=\{[^}]*aufnahme[^}]*\}/, datei);
+  }
+  const sp = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Sprache.tsx'), 'utf8');
+  assert.match(sp, /\.onended = unterbrochen/);
+  assert.match(sp, /rec\.onstop = unterbrochen/);
+  assert.match(sp, /rec\.onerror = unterbrochen/);
+  assert.match(sp, /setFehler\(AUFNAHME_FEHLER\.unterbrochen\)/);
+  assert.match(sp, /umwandelnFehlerVon\(e\)/);
+  assert.match(sp, /aufnahmeFehlerVon\(/);
 });
 
 test('Schreib-Client: Sprache schickt den Ton roh mit seinem eigenen Inhaltstyp', async () => {
@@ -664,8 +705,8 @@ test('Tipp-Sperre in Ticket-Karte und Antwortfeld: Handler prüft selbst, aria-d
   assert.match(tk, /Bitte erst prüfen, dann freigeben\./);
   const an = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Antwort.tsx'), 'utf8');
   assert.match(an, /useTippSperre\(e, frageGeaendert\)/);
-  assert.match(an, /if \(sendet\) return;\s*if \(!sperre\.darfTippen\(\)\)/);
-  assert.match(an, /aria-disabled=\{sperre\.gesperrt \|\| undefined\}/);
+  assert.match(an, /if \(sendet\) return;\s*if \(aufnahme\) return;\s*if \(!sperre\.darfTippen\(\)\)/);
+  assert.match(an, /aria-disabled=\{sperre\.gesperrt \|\| aufnahme \|\| undefined\}/);
   assert.match(an, /Bitte erst prüfen, dann senden\./);
 });
 

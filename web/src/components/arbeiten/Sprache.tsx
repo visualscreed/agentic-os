@@ -2,10 +2,11 @@
 // ins Feld – nie selbst gesendet. getUserMedia (Echo- und Rauschunterdrückung) + MediaRecorder im ersten Format aus aufnahmeTyp
 // (iOS audio/mp4, sonst audio/webm;codecs=opus), Pegel über AnalyserNode (RMS alle 70 ms, 28 Balken), höchstens 120 s (dann
 // automatisch „Fertig“). „Fertig“ gibt die Mikrofon-Spur sofort frei (iOS zeigt sonst den roten Balken weiter); „Abbrechen“ und das
-// Verlassen der Seite (pagehide) stoppen und verwerfen den Ton im Browser. Werte und Texte: data/arbeiten.ts (rein, getestet).
+// Verlassen der Seite (pagehide) stoppen und verwerfen den Ton im Browser. Endet die Aufnahme von selbst (Spur weg: Anruf, Kopfhörer,
+// Erlaubnis entzogen; Recorder-Fehler), geht die Leiste mit „Die Aufnahme wurde unterbrochen …“ zurück. Werte und Texte: data/arbeiten.ts.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { istAbbruch, schreiben } from '../../api/client';
-import { AUFNAHME_FEHLER, AUFNAHME_MAX_BYTES, AUFNAHME_MAX_S, PEGEL_BALKEN, PEGEL_TAKT_MS, aufnahmeTyp, aufnahmeZeit, minSek, pegelAus } from '../../data/arbeiten';
+import { AUFNAHME_FEHLER, AUFNAHME_MAX_BYTES, AUFNAHME_MAX_S, PEGEL_BALKEN, PEGEL_TAKT_MS, aufnahmeFehlerVon, aufnahmeTyp, aufnahmeZeit, minSek, pegelAus, umwandelnFehlerVon } from '../../data/arbeiten';
 import { Icon } from '../Icon';
 
 export type AufnahmeZustand = 'bereit' | 'fragt' | 'nimmt_auf' | 'wandelt';
@@ -27,7 +28,7 @@ export function useAufnahme({ onText }: { onText: (t: string) => void }): Aufnah
   const freigeben = useCallback(() => {
     const l = lauf.current;
     l.uhren.forEach((u) => clearInterval(u)); l.uhren = [];
-    l.strom?.getTracks().forEach((t) => t.stop()); l.strom = null;
+    l.strom?.getTracks().forEach((t) => { t.onended = null; t.stop(); }); l.strom = null;
     if (l.ctx) { void l.ctx.close().catch(() => {}); l.ctx = null; }
   }, []);
 
@@ -35,7 +36,7 @@ export function useAufnahme({ onText }: { onText: (t: string) => void }): Aufnah
   const abbrechen = useCallback(() => {
     const l = lauf.current; l.nr++;
     if (l.rec) {
-      l.rec.ondataavailable = null; l.rec.onstop = null;
+      l.rec.ondataavailable = null; l.rec.onstop = null; l.rec.onerror = null;
       if (l.rec.state !== 'inactive') { try { l.rec.stop(); } catch { /* schon gestoppt */ } }
       l.rec = null;
     }
@@ -58,7 +59,7 @@ export function useAufnahme({ onText }: { onText: (t: string) => void }): Aufnah
       const t = typeof r.text === 'string' ? r.text.trim() : '';
       if (t) textRef.current(t); else setFehler(AUFNAHME_FEHLER.leer);
     } catch (e) {
-      if (nr === l.nr && !istAbbruch(e)) setFehler(AUFNAHME_FEHLER.umwandeln);
+      if (nr === l.nr && !istAbbruch(e)) setFehler(umwandelnFehlerVon(e));
     } finally {
       clearInterval(uhr);
       if (nr === l.nr) { l.uhren = l.uhren.filter((u) => u !== uhr); l.netz = null; setZustand('bereit'); setSek(0); }
@@ -69,6 +70,7 @@ export function useAufnahme({ onText }: { onText: (t: string) => void }): Aufnah
     const l = lauf.current; const rec = l.rec;
     if (!rec || rec.state === 'inactive') return;
     const nr = l.nr;
+    rec.onerror = null;
     rec.onstop = () => {
       const ton = new Blob(l.teile, { type: rec.mimeType || l.typ || 'audio/webm' });
       l.teile = []; if (l.rec === rec) l.rec = null;
@@ -90,11 +92,11 @@ export function useAufnahme({ onText }: { onText: (t: string) => void }): Aufnah
     try { ctx = typeof AudioContext === 'function' ? new AudioContext() : null; } catch { ctx = null; }
     let strom: MediaStream;
     try {
-      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== 'function') throw new Error('fehlt');
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== 'function') throw Object.assign(new Error('fehlt'), { name: 'fehlt' });
       strom = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    } catch {
+    } catch (e) {
       void ctx?.close().catch(() => {});
-      if (nr === l.nr) { setZustand('bereit'); setFehler(AUFNAHME_FEHLER.erlaubnis); }
+      if (nr === l.nr) { setZustand('bereit'); setFehler(aufnahmeFehlerVon((e as { name?: string } | null)?.name)); }
       return;
     }
     if (nr !== l.nr) { strom.getTracks().forEach((t) => t.stop()); void ctx?.close().catch(() => {}); return; } // abgebrochen, während das System fragte
@@ -102,9 +104,15 @@ export function useAufnahme({ onText }: { onText: (t: string) => void }): Aufnah
     const typ = aufnahmeTyp((t) => MediaRecorder.isTypeSupported(t));
     let rec: MediaRecorder;
     try { rec = typ ? new MediaRecorder(strom, { mimeType: typ }) : new MediaRecorder(strom); }
-    catch { freigeben(); setZustand('bereit'); setFehler(AUFNAHME_FEHLER.umwandeln); return; }
+    catch { freigeben(); setZustand('bereit'); setFehler(AUFNAHME_FEHLER.browser); return; }
     l.rec = rec; l.typ = typ; l.teile = [];
     rec.ondataavailable = (e) => { if (e.data && e.data.size) l.teile.push(e.data); };
+    // Endet die Aufnahme von selbst (nicht über „Fertig“ oder „Abbrechen“): verwerfen und sagen, was passiert ist.
+    // „Fertig“ ersetzt onstop, „Abbrechen“ entfernt beide; track.stop() aus freigeben() löst „ended“ nicht aus.
+    const unterbrochen = () => { if (nr !== l.nr) return; abbrechen(); setFehler(AUFNAHME_FEHLER.unterbrochen); };
+    rec.onstop = unterbrochen;
+    rec.onerror = unterbrochen;
+    strom.getAudioTracks().forEach((t) => { t.onended = unterbrochen; });
     rec.start();
     if (ctx) {
       try {
@@ -126,7 +134,7 @@ export function useAufnahme({ onText }: { onText: (t: string) => void }): Aufnah
       setSek(s);
       if (s >= AUFNAHME_MAX_S) fertigRef.current();
     }, 250));
-  }, [freigeben]);
+  }, [freigeben, abbrechen]);
 
   // Seite verlassen während Aufnahme oder Umwandeln: stoppen und verwerfen; beim Abbau ebenso.
   useEffect(() => {

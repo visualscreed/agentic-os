@@ -79,6 +79,8 @@ export function erstelleApp(config, opts = {}) {
     pruefwerte: s.inboxPruefwerte, ticketSchluessel: pruefSchluessel(config, zustand), marke: (id) => markeZeit(config.home, id), jetzt: uhr(),
   });
   // Sprache (Aufgabe 14): nur mit schreiben.sprache. opts.spracheZeitlimitMs: nur Tests (Zeitlimit der Umwandlung).
+  // Beim Start immer leeren: Endete ein früherer Lauf mitten im Umwandeln (Neustart, Absturz), lägen Ton und Rohdaten sonst für immer da.
+  zustand.loesche('sprache');
   const sprache = config.schreiben.sprache ? erstelleSprache({
     config, kind, zustand, log, register: () => { try { return leseRegister(config.register); } catch { return null; } },
     ...(opts.spracheZeitlimitMs ? { zeitlimit_ms: opts.spracheZeitlimitMs } : {}),
@@ -126,13 +128,19 @@ export function erstelleApp(config, opts = {}) {
   }
   const cookie = (wert, sek) => `${cookieName}=${wert}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${sek}`;
 
+  // JSON-Körper sind klein: höchstens 30 s zum Hochladen (das Zeitlimit des Dienstes ist wegen des Tons länger). opts.jsonZeitlimitMs: nur Tests.
+  const JSON_MS = opts.jsonZeitlimitMs || 30000;
   function leseJson(req, max = 64 * 1024) {
     return new Promise((ok, fehler) => {
       if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) return fehler(Object.assign(new Error('typ'), { status: 415 }));
+      const uhr0 = setTimeout(() => fehler(Object.assign(new Error('zeit'), { status: 408 })), JSON_MS);
+      uhr0.unref();
+      req.on('close', () => clearTimeout(uhr0));
       const teile = []; let n = 0;
       // Zu große Eingaben werden nicht gesammelt; die Antwort 413 geht trotzdem sauber hinaus. Ab 1 MB wird die Verbindung getrennt.
       req.on('data', (d) => { n += d.length; if (n > 1024 * 1024) req.destroy(); else if (n <= max) teile.push(d); });
       req.on('end', () => {
+        clearTimeout(uhr0);
         if (n > max) return fehler(Object.assign(new Error('gross'), { status: 413 }));
         try { const j = JSON.parse(Buffer.concat(teile).toString('utf8') || '{}'); ok(j && typeof j === 'object' && !Array.isArray(j) ? j : {}); } catch { fehler(Object.assign(new Error('json'), { status: 400 })); }
       });
@@ -543,7 +551,9 @@ export function erstelleApp(config, opts = {}) {
       if (!res.headersSent) sendeJson(req, res, 500, { fehler: 'intern' }); else res.destroy();
     });
   });
-  server.requestTimeout = 30000; server.headersTimeout = 10000; server.maxHeadersCount = 60;
+  // Ganze Anfrage: höchstens 130 s – ein Ton von 2 min (bis 5 MB) braucht über eine langsame Leitung länger als 30 s; JSON-Körper begrenzt
+  // leseJson selbst auf 30 s, Kopfzeilen bleiben bei 10 s.
+  server.requestTimeout = 130000; server.headersTimeout = 10000; server.maxHeadersCount = 60;
 
   let takt = null;
   return {

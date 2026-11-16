@@ -5,7 +5,9 @@
 // nicht in --allowedTools: Mit --permission-prompts none geht es nur durch das allow des Hooks – ein stummer oder
 // abgestürzter Hook lässt nichts durch (Review 6). Die Botschaft nennt nur Kennung und Slug (F17).
 // Zustellung: gespeichert → angekommen (tool_result von SendMessage mit "success":true) | nicht_erreicht (Fehler, kein Ziel,
-// oder nach zustellMs ohne Bestätigung; ein späterer Erfolg setzt noch „angekommen“).
+// oder nach zustellMs ohne Bestätigung; ein späterer Erfolg setzt noch „angekommen“). Die zustellMs zählen erst ab dem echten Start
+// des Laufs (beimStart): Wartet der Bote hinter einem schweren Lauf (Spracherkennung), bleibt es bei „gespeichert“.
+// Solange ein Lauf für eine Kennung wartet oder läuft (laeuft), gibt es keinen zweiten (erneut → false).
 // Grenzen: höchstens 60 Anstöße je Stunde, höchstens 10 wartende schwere Läufe. Protokoll nur Anlass, Ergebnis, Code,
 // Dauer und Kosten – nie Kennung, Text, Sitzungsliste oder Sitzungsnamen.
 import crypto from 'node:crypto';
@@ -68,12 +70,13 @@ function kostenVon(aus) {
 
 /**
  * abh: { config, kind, zustellung, register: () => register, log, uhr, zustellMs = 45000, laufMs = 90000, zustand? }.
- * Liefert { wecke(id, slug, anlass), erneut(id): boolean }.
+ * Liefert { wecke(id, slug, anlass), erneut(id): boolean, laeuft(id): boolean }.
  */
 export function erstelleBote({ config, kind, zustellung, register, log = null, uhr = () => Date.now(), zustellMs = 45000, laufMs = 90000, zustand = null }) {
   const z = zustand || erstelleZustand(config.zustand);
   const starts = []; // Zeitpunkte der Anstöße der letzten Stunde
   const versuch = new Map(); // Kennung → Nummer des jüngsten Versuchs (ältere Zeitgeber und Fehlschläge zählen nicht mehr)
+  const aktiv = new Map(); // Kennung → Zahl wartender oder laufender Läufe
 
   /** Setzt den Status, wenn es den Eintrag gibt und sein Status in `nurAus` steht. */
   function setze(id, status, nurAus) {
@@ -99,8 +102,12 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
   async function lauf(id, slug, anlass, nr) {
     const text = botschaft(id, slug, anlass);
     const name = crypto.randomBytes(8).toString('hex');
-    const uhrwerk = setTimeout(() => { if (versuch.get(id) === nr) setze(id, 'nicht_erreicht', ['gespeichert']); }, zustellMs);
-    uhrwerk.unref();
+    let uhrwerk = null;
+    // Die Uhr startet erst, wenn claude wirklich läuft – nicht schon beim Einreihen hinter einem schweren Lauf.
+    const beimStart = () => {
+      uhrwerk = setTimeout(() => { if (versuch.get(id) === nr) setze(id, 'nicht_erreicht', ['gespeichert']); }, zustellMs);
+      uhrwerk.unref();
+    };
     try {
       const einstellungen = path.join(z.ordnerFuer('bote'), 'settings.json');
       const ort = z.ordnerFuer(`bote/${name}`);
@@ -116,7 +123,7 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
         '-p', auftrag, '--tools', 'ListAgents,SendMessage', '--allowedTools', 'ListAgents', '--permission-prompts', 'none',
         '--setting-sources', 'project', '--settings', einstellungen, '--strict-mcp-config', '--no-session-persistence',
         '--max-budget-usd', '0.2', '--output-format', 'stream-json', '--verbose', ...(modell ? ['--model', modell] : []),
-      ], { cwd: ort, env, zeitlimit_ms: laufMs, schwer: true });
+      ], { cwd: ort, env, zeitlimit_ms: laufMs, schwer: true, beimStart });
       const ok = zugestellt(r.aus);
       if (ok) setze(id, 'angekommen', ['gespeichert', 'nicht_erreicht']);
       else if (versuch.get(id) === nr) setze(id, 'nicht_erreicht', ['gespeichert']);
@@ -125,7 +132,8 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
       if (versuch.get(id) === nr) setze(id, 'nicht_erreicht', ['gespeichert']);
       log?.warn('bote_fehler', { anlass, grund: (err && (err.code || err.name)) || 'unbekannt' });
     } finally {
-      clearTimeout(uhrwerk);
+      if (uhrwerk) clearTimeout(uhrwerk);
+      const n = (aktiv.get(id) || 1) - 1; if (n > 0) aktiv.set(id, n); else aktiv.delete(id);
       try { z.loesche(`bote/${name}`); } catch { /* Aufräumen darf nie stören */ }
     }
   }
@@ -134,6 +142,7 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
     starts.push(uhr());
     const nr = (versuch.get(id) || 0) + 1;
     versuch.set(id, nr);
+    aktiv.set(id, (aktiv.get(id) || 0) + 1);
     lauf(id, slug, anlass, nr);
   }
 
@@ -151,12 +160,14 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
     /** Neuer Anstoß, nur bei Status „nicht_erreicht“ und innerhalb der Grenzen. true = Lauf gestartet. */
     erneut(id) {
       const e = typeof id === 'string' ? zustellung.hole(id) : null;
-      if (!e || e.status !== 'nicht_erreicht') return false;
+      if (!e || e.status !== 'nicht_erreicht' || aktiv.has(id)) return false;
       const h = hindernis(id, e.slug, e.anlass);
       if (h) { log?.warn(h, { anlass: istAnlass(e.anlass) ? e.anlass : null }); return false; }
       zustellung.setze(id, { status: 'gespeichert', sitzung: e.sitzung, slug: e.slug, anlass: e.anlass });
       starte(id, e.slug, e.anlass);
       return true;
     },
+    /** Wartet oder läuft für diese Kennung gerade ein Bote? */
+    laeuft: (id) => aktiv.has(id),
   };
 }

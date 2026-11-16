@@ -51,6 +51,8 @@ export function PlusKnopf({ art, ziel: slug, form = art === 'hq' ? 'rund' : 'gla
  *  Der Entwurf liegt je Ziel im App-Zustand (leseEntwurf/setzeEntwurf) und übersteht das Schließen von Blatt oder Fokus-Ebene. */
 export function AuftragFeld({ ziel, ruf, onZu, autoFocus = false }: { ziel: string; ruf: number; onZu: () => void; autoFocus?: boolean }) {
   const { darf, sprache } = useSchreiben();
+  // Während Aufnahme oder Umwandeln wird nicht gesendet (der Text kommt erst noch zum Prüfen ins Feld)
+  const [aufnahme, setAufnahme] = useState(false);
   const { neuLaden } = useDaten();
   const { leseEntwurf, setzeEntwurf } = useApp();
   const k = useKern();
@@ -79,9 +81,10 @@ export function AuftragFeld({ ziel, ruf, onZu, autoFocus = false }: { ziel: stri
 
   const senden = async () => {
     if (sendet) return;
+    if (aufnahme) return;
     const pruefung = pruefeEingabe({ option: null, text });
     if (pruefung === 'leer') { setLeer(true); return; }
-    if (pruefung) return; // zu lang: das Feld nimmt nicht mehr als MAX_ZEICHEN an
+    if (pruefung) return; // zu lang (nur nach dem Umwandeln möglich): das Feld sagt „N Zeichen zu viel – bitte kürzen“
     setFehler(null); setLeer(false); setVerwerfen(false); setPhase('sendet');
     try { const r = await schreiben.auftrag({ ziel, text: text.trim() }); setGesendet(r.eintrag); setTextZustand(''); setzeEntwurf(ziel, ''); neuLaden(); }
     catch (x) { setFehler(fehlerText(x)); }
@@ -111,7 +114,7 @@ export function AuftragFeld({ ziel, ruf, onZu, autoFocus = false }: { ziel: stri
   return (
     <section ref={huelle} className="auftr" data-ziel={ziel} aria-label="Aufgabe anstoßen" onKeyDown={taste}>
       <div className="auftr__kopf"><ZielKapsel ziel={ziel} vorsatz="Aufgabe an" /><button type="button" className="auftr__x" onClick={onZu} aria-label="Abbrechen"><Icon name="x" size={18} /></button></div>
-      <KurzFeld key={runde} label="Was soll passieren?" wert={text} setWert={(t) => { setText(t); setLeer(false); }} platzhalter={sprache ? 'Kurz schreiben oder sprechen' : 'Kurz schreiben'} kompakt gesperrt={sendet}
+      <KurzFeld key={runde} label="Was soll passieren?" wert={text} setWert={(t) => { setText(t); setLeer(false); }} platzhalter={sprache ? 'Kurz schreiben oder sprechen' : 'Kurz schreiben'} kompakt gesperrt={sendet} onAufnahme={setAufnahme}
         autoFocus={autoFocus || runde > 0} onEnter={() => void senden()} />
       {leer && <p className="antw__leer" role="alert"><Icon name="info" size={16} />{sprache ? 'Schreib oder sprich zuerst, was passieren soll.' : 'Schreib zuerst, was passieren soll.'}</p>}
       {fehler && <FehlerZeile f={fehler} onErneut={() => void senden()} />}
@@ -128,7 +131,7 @@ export function AuftragFeld({ ziel, ruf, onZu, autoFocus = false }: { ziel: stri
       )}
       <div className="antw__fuss">
         <span className="antw__ziel">Geht in die Inbox und weckt {ziel === 'hq' ? 'das HQ' : 'den Reiter'}</span>
-        <button type="button" className="btn btn-primary antw__senden" onClick={() => void senden()} disabled={sendet} aria-busy={sendet}>
+        <button type="button" className="btn btn-primary antw__senden" onClick={() => void senden()} disabled={sendet} aria-busy={sendet} aria-disabled={aufnahme || undefined}>
           {sendet ? <><span className="zust__spin zust__spin--dunkel" aria-hidden="true" />Wird gesendet …</> : <><Icon name="send" size={18} />Auftrag senden</>}
         </button>
       </div>

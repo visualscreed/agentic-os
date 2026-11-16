@@ -122,6 +122,6 @@ test('Sprache (Aufgabe 14): ffmpeg und Python startet nur sprache.mjs über das 
   assert.deepEqual([...py.matchAll(/^(?:import|from) (\S+)/gm)].map((m) => m[1]).sort(), ['faster_whisper', 'numpy', 'sys']);
   assert.ok(!/open\(|tofile|urllib|requests|socket|subprocess|os\.system|download_root/.test(py), 'kein Schreiben, kein Netz, keine Programme');
   assert.match(py, /WhisperModel\(modell, device='cpu', compute_type='int8', cpu_threads=2\)/);
-  assert.match(py, /language='de', initial_prompt=woerter or None/);
+  assert.match(py, /language='de', initial_prompt=woerter or None, vad_filter=True/);
   for (const v of [/\/home\//, /tristan/i, /beispielshop/i, /mtr[- ]tours/i, /beispielfirma/i]) assert.ok(!v.test(py), `whisper.py enthält ${v}`);
 });

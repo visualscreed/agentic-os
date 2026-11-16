@@ -70,6 +70,8 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
   e: InboxEintrag; kompakt?: boolean; autoFocus?: boolean; onGesendet?: (warnung: string | null) => void;
 }) {
   const { darf, sprache } = useSchreiben();
+  // Während Aufnahme oder Umwandeln wird nicht gesendet (der Text kommt erst noch zum Prüfen ins Feld)
+  const [aufnahme, setAufnahme] = useState(false);
   const { neuLaden } = useDaten();
   const gid = useId();
   // Eintrag aus der Antwort des Servers (Erfolg oder 409): gilt, bis der Kern mindestens so neu ist.
@@ -102,10 +104,11 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
 
   const senden = async () => {
     if (sendet) return;
+    if (aufnahme) return;
     if (!sperre.darfTippen()) return; // Frage gerade neu: dieser Tipp galt womöglich der alten
     const pruefung = pruefeEingabe({ option: gilt, text });
     if (pruefung === 'leer') { setLeer(true); return; }
-    if (pruefung) return; // zu lang: das Feld nimmt nicht mehr als MAX_ZEICHEN an
+    if (pruefung) return; // zu lang (nur nach dem Umwandeln möglich): das Feld sagt „N Zeichen zu viel – bitte kürzen“
     const t = text.trim();
     setLeer(false); setFehler(null); setWarnung(null); setPhase('sendet');
     try {
@@ -154,13 +157,13 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
         </div>
       )}
       <KurzFeld label={opts.length ? 'Eigene Antwort (optional)' : info ? 'Rückfrage oder Notiz' : 'Antworttext'} wert={text} setWert={(s) => { setText(s); setLeer(false); }}
-        platzhalter={opts.length ? 'z. B. „Ja, aber erst nach dem Test“' : sprache ? 'Kurz schreiben oder sprechen' : 'Kurz schreiben'} kompakt={kompakt} onEnter={() => void senden()} autoFocus={autoFocus} />
+        platzhalter={opts.length ? 'z. B. „Ja, aber erst nach dem Test“' : sprache ? 'Kurz schreiben oder sprechen' : 'Kurz schreiben'} kompakt={kompakt} onEnter={() => void senden()} autoFocus={autoFocus} onAufnahme={setAufnahme} />
       {leer && <p className="antw__leer" role="alert"><Icon name="info" size={16} />{opts.length ? 'Wähle eine Option oder schreib eine kurze Antwort.' : sprache ? 'Schreib oder sprich zuerst eine kurze Antwort.' : 'Schreib zuerst eine kurze Antwort.'}</p>}
       {fehler && <FehlerZeile f={fehler} onErneut={() => void senden()} />}
       {sperre.gesperrt && <p className="antw__leer"><Icon name="info" size={16} />Bitte erst prüfen, dann senden.</p>}
       <div className="antw__fuss">
         {kompakt && <span className="antw__ziel">Weckt <b>{ziel}</b></span>}
-        <button type="button" className="btn btn-primary antw__senden" onClick={() => void senden()} aria-busy={sendet} disabled={sendet} aria-disabled={sperre.gesperrt || undefined}>
+        <button type="button" className="btn btn-primary antw__senden" onClick={() => void senden()} aria-busy={sendet} disabled={sendet} aria-disabled={sperre.gesperrt || aufnahme || undefined}>
           {sendet ? <><span className="zust__spin zust__spin--dunkel" aria-hidden="true" />Wird gesendet …</> : <><Icon name="send" size={18} />Antwort senden</>}
         </button>
       </div>

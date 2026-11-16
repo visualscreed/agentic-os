@@ -8,6 +8,9 @@
 // - falsche Aufrufe (Zeitlimit fehlt, `eingabe` weder Text noch Buffer) werfen vor dem Start – es entsteht kein Kind;
 // - `schwer: true` reiht ein: höchstens ein schwerer Prozess gleichzeitig (Bote, Spracherkennung); `wartend()` zählt,
 //   wie viele schwere Läufe noch nicht begonnen haben;
+// - `signal` (AbortSignal, optional): Abbruch von außen (z. B. das Gerät legt auf). Läuft das Kind, endet die Gruppe wie beim Zeitlimit;
+//   wartet ein schwerer Lauf noch, löst er sofort auf (abgebrochen) und startet nie; schon abgebrochen → kein Kind;
+// - `beimStart` (optional): Rückruf, sobald das Kind wirklich gestartet ist (nach der Wartezeit in der Schlange);
 // - Protokoll nur Basisname des Programms, Code und Dauer – nie Argumente, Umgebung oder Ausgabe.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -34,7 +37,7 @@ function pruefe({ zeitlimit_ms, eingabe }) {
 }
 
 /** Signal an die Prozessgruppe des Kindes (eigene Gruppe durch detached); ist sie schon weg, an das Kind selbst. */
-function signal(kind, sig) {
+function sendeSignal(kind, sig) {
   try { process.kill(-kind.pid, sig); } catch { try { kind.kill(sig); } catch { /* schon beendet */ } }
 }
 
@@ -42,7 +45,11 @@ export function erstelleKind({ log }) {
   let schwereKette = Promise.resolve();
   let wartend = 0;
 
-  function lauf(programm, args, { cwd, env, eingabe, zeitlimit_ms, max_ausgabe }) {
+  /** Ergebnis eines Laufs, der nie gestartet ist (vorher abgebrochen). */
+  const nieGestartet = () => ({ code: null, aus: '', fehler: '', ms: 0, abgebrochen: true });
+
+  function lauf(programm, args, { cwd, env, eingabe, zeitlimit_ms, max_ausgabe, signal = null, beimStart = null }) {
+    if (signal?.aborted) return Promise.resolve(nieGestartet());
     return new Promise((ok) => {
       const t0 = Date.now();
       const max = positiv(max_ausgabe) && max_ausgabe !== Infinity ? max_ausgabe : MAX_AUSGABE;
@@ -57,6 +64,7 @@ export function erstelleKind({ log }) {
         fertig = true;
         for (const u of uhren) clearTimeout(u);
         if (kind) { kind.stdout?.destroy(); kind.stderr?.destroy(); kind.stdin?.destroy(); }
+        signal?.removeEventListener('abort', stoppe);
         const ms = Date.now() - t0;
         const c = abgebrochen || startFehler ? null : code;
         (abgebrochen || startFehler ? log.warn : log.info)('kindprozess', { programm: path.basename(programm), code: c, ms });
@@ -71,6 +79,7 @@ export function erstelleKind({ log }) {
         return ende(null);
       }
       kind.on('error', (err) => { if (kind.pid === undefined) { startFehler = (err && err.code) || 'start'; ende(null); } });
+      if (kind.pid !== undefined && typeof beimStart === 'function') { try { beimStart(); } catch { /* Rückruf darf nie stören */ } }
       kind.stdout.on('data', (d) => aus.nimm(d));
       kind.stderr.on('data', (d) => fehler.nimm(d));
       kind.stdin.on('error', () => {}); // Kind hat stdin schon zu (EPIPE): unerheblich
@@ -80,14 +89,19 @@ export function erstelleKind({ log }) {
       kind.on('close', (code) => ende(code));
       kind.on('exit', (code) => spaeter(() => ende(code), SCHLUSS_MS));
 
-      spaeter(() => {
-        abgebrochen = true;
-        signal(kind, 'SIGTERM');
+      // Zeitlimit oder Abbruch von außen: SIGTERM an die Gruppe, nach der Nachfrist SIGKILL (nur einmal)
+      let gestoppt = false;
+      function stoppe() {
+        if (gestoppt || fertig) return;
+        gestoppt = true; abgebrochen = true;
+        sendeSignal(kind, 'SIGTERM');
         spaeter(() => {
-          signal(kind, 'SIGKILL');
+          sendeSignal(kind, 'SIGKILL');
           spaeter(() => ende(null), SCHLUSS_MS); // letzte Sicherung: auflösen, auch wenn kein Ereignis mehr kommt
         }, NACHFRIST_MS);
-      }, zeitlimit_ms);
+      }
+      spaeter(stoppe, zeitlimit_ms);
+      if (signal) signal.addEventListener('abort', stoppe, { once: true });
     });
   }
 
@@ -99,11 +113,21 @@ export function erstelleKind({ log }) {
     fuehreAus(programm, args, opts = {}) {
       pruefe(opts);
       if (!opts.schwer) return lauf(programm, args, opts);
-      // Warteschlange: der nächste schwere Lauf startet, sobald der vorige aufgelöst hat – auch nach Fehler oder Zeitlimit.
+      // Warteschlange: der nächste schwere Lauf startet, sobald der vorige aufgelöst hat – auch nach Fehler, Zeitlimit oder Abbruch.
+      // Ein wartender Lauf, der abgebrochen wird, löst sofort auf und wird übersprungen (er hält niemanden auf).
+      const { signal } = opts;
       wartend++;
-      const p = schwereKette.then(() => { wartend--; return lauf(programm, args, opts); });
-      schwereKette = p.then(() => {}, () => {});
-      return p;
+      let dran = false; let weg = false;
+      return new Promise((ok) => {
+        const aufgeben = () => { if (dran || weg) return; weg = true; wartend--; ok(nieGestartet()); };
+        if (signal?.aborted) aufgeben(); else signal?.addEventListener('abort', aufgeben, { once: true });
+        const p = schwereKette.then(() => {
+          if (weg) return undefined;
+          dran = true; wartend--; signal?.removeEventListener('abort', aufgeben);
+          return lauf(programm, args, opts).then(ok);
+        });
+        schwereKette = p.then(() => {}, () => {});
+      });
     },
     /** Anzahl schwerer Läufe in der Warteschlange, die noch nicht begonnen haben. */
     wartend: () => wartend,

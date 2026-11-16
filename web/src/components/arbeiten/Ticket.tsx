@@ -48,6 +48,8 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
   const [grund, setGrund] = useState('');
   const [fehler, setFehler] = useState<SendeFehler | null>(null);
   const [abgebrochen, setAbgebrochen] = useState(false);
+  // Während Aufnahme oder Umwandeln im Feld „Grund“ wird die Ablehnung nicht gesendet
+  const [aufnahme, setAufnahme] = useState(false);
   const [hinweis, setHinweis] = useState<string | null>(null);
   // Netzfehler nach dem Senden der Unterschrift: Takt beim Fehler (ticketUnklar), sonst null
   const [unklar, setUnklar] = useState<number | null>(null);
@@ -119,6 +121,7 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
   };
   const ablehnen = async () => {
     if (phase === 'sendet') return;
+    if (aufnahme) return;
     neu(); setPhase('sendet');
     try {
       const r = await schreiben.ticketAblehnung(e.id, grund.trim());
@@ -209,11 +212,11 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
         )}
         {offen && darf && ablehnenOffen && (
           <div className="tk__ablehnen">
-            <KurzFeld label="Grund (optional)" wert={grund} setWert={setGrund} platzhalter="z. B. „Erst nach dem Test am Handy“" kompakt onEnter={() => void ablehnen()} autoFocus gesperrt={phase === 'sendet'} />
+            <KurzFeld label="Grund (optional)" wert={grund} setWert={setGrund} platzhalter="z. B. „Erst nach dem Test am Handy“" kompakt onEnter={() => void ablehnen()} autoFocus gesperrt={phase === 'sendet'} onAufnahme={setAufnahme} />
             {fehler && <FehlerZeile f={fehler} onErneut={() => void ablehnen()} />}
             <div className="tk__knoepfe">
               <button type="button" className="btn btn-secondary" onClick={() => { setFehler(null); setPhase('ruhe'); }} disabled={phase === 'sendet'}>Zurück</button>
-              <button type="button" className="btn btn-glass tk__abl" onClick={() => void ablehnen()} aria-busy={phase === 'sendet'} disabled={phase === 'sendet'}>{phase === 'sendet' ? 'Wird gesendet …' : 'Ablehnung senden'}</button>
+              <button type="button" className="btn btn-glass tk__abl" onClick={() => void ablehnen()} aria-busy={phase === 'sendet'} disabled={phase === 'sendet'} aria-disabled={aufnahme || undefined}>{phase === 'sendet' ? 'Wird gesendet …' : 'Ablehnung senden'}</button>
             </div>
           </div>
         )}

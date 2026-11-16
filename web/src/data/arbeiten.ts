@@ -338,12 +338,29 @@ export function aufnahmeTyp(unterstuetzt: (t: string) => boolean): string | null
   for (const t of AUFNAHME_TYPEN) { try { if (unterstuetzt(t)) return t; } catch { /* nächstes Format */ } }
   return null;
 }
-/** Fehlertexte der Aufnahme (SPEC 5, wörtlich) */
+/** Fehlertexte der Aufnahme: erlaubnis, leer, umwandeln wörtlich SPEC 5; die übrigen ergänzt (Review Aufgabe 14), damit kein Fall einen
+ *  falschen Grund nennt (kein Mikrofon ≠ nicht erlaubt; „zu oft“ ≠ Umwandeln gescheitert). */
 export const AUFNAHME_FEHLER = {
   erlaubnis: 'Mikrofon nicht erlaubt. Erlaube es in den Einstellungen deines Geräts für diese Seite, oder tippe den Text.',
   leer: 'Nichts verstanden. Bitte noch einmal und etwas näher am Mikrofon sprechen.',
   umwandeln: 'Umwandeln hat nicht geklappt. Der Ton ist gelöscht. Bitte noch einmal aufnehmen oder tippen.',
+  kein_mikrofon: 'Kein Mikrofon gefunden. Schließ eines an oder tippe den Text.',
+  belegt: 'Das Mikrofon ist gerade belegt oder gestört. Bitte noch einmal versuchen oder tippen.',
+  browser: 'Dieser Browser kann hier keinen Ton aufnehmen. Bitte tippe den Text.',
+  unterbrochen: 'Die Aufnahme wurde unterbrochen. Der Ton ist verworfen. Bitte noch einmal aufnehmen oder tippen.',
+  zu_oft: 'Gerade läuft noch eine Umwandlung, oder es waren zu viele Aufnahmen in kurzer Zeit. Bitte kurz warten und noch einmal aufnehmen.',
 } as const;
+/** Fehler beim Öffnen des Mikrofons (Name der DOMException von getUserMedia, „fehlt“ = Browser ohne getUserMedia/MediaRecorder) → Text. */
+export function aufnahmeFehlerVon(name: string | null | undefined): string {
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return AUFNAHME_FEHLER.kein_mikrofon;
+  if (name === 'NotReadableError' || name === 'AbortError') return AUFNAHME_FEHLER.belegt;
+  if (name === 'fehlt' || name === 'NotSupportedError') return AUFNAHME_FEHLER.browser;
+  return AUFNAHME_FEHLER.erlaubnis;
+}
+/** Fehler beim Umwandeln (ApiFehler des Servers oder Netz) → Text; 429 zu_oft hat einen eigenen Text, alles andere „Umwandeln …“. */
+export function umwandelnFehlerVon(e: unknown): string {
+  return statusVon(e) === 429 || codeVon(e) === 'zu_oft' ? AUFNAHME_FEHLER.zu_oft : AUFNAHME_FEHLER.umwandeln;
+}
 /** Sekunden als „m:ss“ (Umwandeln: „0:04“). */
 export const minSek = (sek: number): string => { const s = Math.max(0, Math.floor(sek)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 /** Zeit der Aufnahme: „0:07“, ab 1:45 „noch 15 s“ (knapp). */
@@ -354,10 +371,18 @@ export function aufnahmeZeit(sek: number): { text: string; knapp: boolean } {
 }
 /** Höhe eines Pegel-Balkens (0,04 bis 1) aus dem RMS der letzten Messung (Wurzel, damit leise Sprache sichtbar ist). */
 export const pegelAus = (rms: number): number => (Number.isFinite(rms) && rms > 0 ? Math.min(1, Math.max(0.04, Math.sqrt(rms) * 2)) : 0.04);
-/** Umgewandelten Text an das Feld hängen (mit Leerzeichen), höchstens MAX_ZEICHEN – der Text wird geprüft, nie selbst gesendet. */
+/** Umgewandelten Text an das Feld hängen (mit Leerzeichen). Nie still gekürzt: Ist er länger als MAX_ZEICHEN, zeigt das Feld „zu lang“
+ *  (zeichenRest) und Senden geht erst nach dem Kürzen (pruefeEingabe). Der Text wird geprüft, nie selbst gesendet. */
 export function mitSprache(alt: string, neu: string): string {
   const n = neu.trim();
   if (!n) return alt;
   const a = alt.trimEnd();
-  return (a ? `${a} ${n}` : n).slice(0, MAX_ZEICHEN);
+  return a ? `${a} ${n}` : n;
+}
+/** Zeichen-Zeile unter dem Kurzfeld: ab 500 Zeichen „noch N Zeichen“, ab 580 knapp (Bernstein); über MAX_ZEICHEN „N Zeichen zu viel“. */
+export function zeichenRest(laenge: number): { text: string; knapp: boolean; zuLang: boolean } | null {
+  const rest = MAX_ZEICHEN - laenge;
+  if (rest >= 100) return null;
+  if (rest < 0) return { text: `${-rest} Zeichen zu viel – bitte kürzen`, knapp: true, zuLang: true };
+  return { text: `noch ${rest} Zeichen`, knapp: rest < 20, zuLang: false };
 }

@@ -141,7 +141,8 @@ export function erstelleSchreibRouten(abh) {
     if (!(await leseKoerper(req, res, hilfen))) return;
     const e = zustellung.hole(m[1]);
     if (!e) return hilfen.sendeJson(req, res, 404, { fehler: 'nicht_gefunden' });
-    if (e.status !== 'nicht_erreicht') return hilfen.sendeJson(req, res, 409, { fehler: 'nicht_noetig' });
+    // Wartet oder läuft noch ein Bote (die 45-s-Uhr ist abgelaufen, der Lauf aber nicht zu Ende): kein zweites Wecken.
+    if (e.status !== 'nicht_erreicht' || (typeof bote.laeuft === 'function' && bote.laeuft(m[1]))) return hilfen.sendeJson(req, res, 409, { fehler: 'nicht_noetig' });
     // Grenze (60 je Stunde), volle Warteschlange oder Ziel nicht mehr erlaubt: kein neuer Lauf.
     if (!bote.erneut(m[1])) return hilfen.sendeJson(req, res, 409, { fehler: 'nicht_moeglich' });
     return hilfen.sendeJson(req, res, 200, { ok: true });
@@ -151,7 +152,8 @@ export function erstelleSchreibRouten(abh) {
    * POST /api/sprache (Körper = Ton, Content-Type audio/webm|mp4|ogg|mpeg, auch mit Parametern) → 200 { text, dauer_ms }
    * (leerer Text = nichts verstanden). Reihenfolge nach dem Tor: 403 sprache_aus · 415 inhaltstyp · 413 zu_gross / 400 eingabe
    * (nach Content-Length, vor dem Zählen) · 429 zu_oft (schon eine Umwandlung dieser Sitzung, dann 6 je Minute) · Körper lesen ·
-   * 500 umwandeln. Der Text wird nicht gespeichert und nicht protokolliert; er geht nur in dieser Antwort zurück.
+   * 500 umwandeln. Der Text wird nicht gespeichert und nicht protokolliert; er geht nur in dieser Antwort zurück. Bricht das Gerät ab
+   * (Verbindung zu), endet die Umwandlung sofort (Protokoll „abgebrochen“), die Sitzung ist wieder frei.
    */
   async function spracheWeg(req, res, m, hilfen, ctx) {
     if (!sprache) return hilfen.sendeJson(req, res, 403, { fehler: 'sprache_aus' });
@@ -169,8 +171,14 @@ export function erstelleSchreibRouten(abh) {
       let ton;
       try { ton = await hilfen.leseRoh(req, MAX_TON); } catch (err) { return hilfen.sendeJson(req, res, err.status === 413 ? 413 : 400, { fehler: err.status === 413 ? 'zu_gross' : 'eingabe' }); }
       if (!ton.length) return hilfen.sendeJson(req, res, 400, { fehler: 'eingabe' });
+      // Geht die Verbindung vor der Antwort zu (Gerät bricht ab), wird die Umwandlung beendet – sie hielte sonst Boten und Rechner auf.
+      const abbruch = new AbortController();
+      const zu = () => { if (!res.writableEnded) abbruch.abort(); };
+      res.on('close', zu);
       let r;
-      try { r = await sprache.wandle(ton, mime); } catch { return hilfen.sendeJson(req, res, 500, { fehler: 'umwandeln' }); }
+      try { r = await sprache.wandle(ton, mime, { signal: abbruch.signal }); }
+      catch { return abbruch.signal.aborted ? undefined : hilfen.sendeJson(req, res, 500, { fehler: 'umwandeln' }); }
+      finally { res.off('close', zu); }
       return hilfen.sendeJson(req, res, 200, { text: r.text, dauer_ms: r.dauer_ms });
     } finally { spracheLaeuft.delete(sid); }
   }

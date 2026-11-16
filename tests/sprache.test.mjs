@@ -8,7 +8,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { neuesHeim, neuesHq, aufraeumen, REPO } from './hilfen.mjs';
-import { testConfig, starteApp, schreibeOberflaeche } from './fixture.mjs';
+import { testConfig, starteApp, schreibeOberflaeche, LOGIN } from './fixture.mjs';
+import { wortliste } from '../server/sprache.mjs';
+import { grundKopfzeilen } from '../server/http/kopfzeilen.mjs';
 
 let heim, config, a, b, c, d, cookie, cookieB, cookieC, cookieD, configD;
 const bin = (...t) => path.join(heim, 'bin', ...t);
@@ -41,7 +43,7 @@ before(async () => {
   c = await starteApp(testConfig(heim, null, { schreiben: { aktiv: true, claude: bin('claude') }, zustand: z('c') }));
   // wie a, aber mit kurzem Zeitlimit für die Umwandlung (300 ms), eigener Zustand
   configD = testConfig(heim, null, { schreiben: { aktiv: true, claude: bin('claude'), sprache }, zustand: z('d') });
-  d = await starteApp(configD, { spracheZeitlimitMs: 300 });
+  d = await starteApp(configD, { spracheZeitlimitMs: 300, jsonZeitlimitMs: 300 });
   for (const inst of [a, b, c, d]) cookies.set(inst, (await inst.richteEin()).cookie);
   [cookie, cookieB, cookieC, cookieD] = [a, b, c, d].map((x) => cookies.get(x));
 });
@@ -144,4 +146,77 @@ test('Körper ohne Content-Length: über 5 MB 413, über 10 MB getrennt; abgebro
   await new Promise((ok) => setTimeout(ok, 100));
   const danach = await a.hole('/api/sprache', { als: neu, methode: 'POST', roh: Buffer.alloc(10, 1), kopf: { 'content-type': 'audio/mp4' } });
   assert.equal(danach.status, 200, 'Sitzung nicht mehr „laufend“');
+});
+
+// ───────────── Fix-Runde 1 (Review Aufgabe 14) ─────────────
+async function warteBis(f, ms = 5000) {
+  const bis = Date.now() + ms;
+  while (!f()) { if (Date.now() > bis) throw new Error('Zeit abgelaufen beim Warten'); await new Promise((ok) => setTimeout(ok, 20)); }
+}
+
+test('Neustart: Reste in <zustand>/sprache aus einem abgebrochenen Lauf werden beim Start gelöscht', async () => {
+  const z = path.join(heim, '.local/share/agentic-os', 'e');
+  fs.mkdirSync(path.join(z, 'sprache'), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(z, 'sprache', 'abc.bin'), 'ton'); fs.writeFileSync(path.join(z, 'sprache', 'abc.f32'), 'roh');
+  const e = await starteApp(testConfig(heim, null, { schreiben: { aktiv: true, claude: bin('claude') }, zustand: z }));
+  try {
+    assert.deepEqual(fs.existsSync(path.join(z, 'sprache')) ? fs.readdirSync(path.join(z, 'sprache')) : [], [], 'auch ohne schreiben.sprache');
+  } finally { await e.stopp(); }
+});
+
+test('Abbruch durch das Gerät: Umwandlung endet sofort (Prozess beendet), Dateien gelöscht, Protokoll „abgebrochen“, Sitzung frei', async () => {
+  setzeModus('langsam');
+  const neu = (await a.richteEin()).cookie;
+  const vorher = a.log.filter((x) => x.ereignis === 'sprache').length;
+  const ac = new AbortController();
+  const t0 = Date.now();
+  const anfrage = fetch(a.basis + '/api/sprache', { method: 'POST', signal: ac.signal, body: Buffer.alloc(10, 1),
+    headers: { 'tailscale-user-login': LOGIN, cookie: neu, origin: config.auth.origin, 'content-type': 'audio/mp4' } }).catch((e) => e.name);
+  await warteBis(() => protokoll().some((x) => x.programm === 'python'));
+  ac.abort();
+  assert.equal(await anfrage, 'AbortError');
+  await warteBis(() => a.log.filter((x) => x.ereignis === 'sprache').length > vorher);
+  const z = a.log.filter((x) => x.ereignis === 'sprache').at(-1);
+  assert.equal(z.ergebnis, 'abgebrochen');
+  assert.ok(Date.now() - t0 < 1800, `endet vor dem langsamen Whisper (2 s): ${Date.now() - t0} ms`);
+  assert.deepEqual(fs.readdirSync(path.join(config.zustand, 'sprache')), []);
+  setzeModus('ok');
+  const r = await a.hole('/api/sprache', { als: neu, methode: 'POST', roh: Buffer.alloc(10, 1), kopf: { 'content-type': 'audio/mp4' } });
+  assert.deepEqual([r.status, r.json.text], [200, 'Prüf bitte die Vorschau'], 'Sitzung nicht mehr „laufend“');
+});
+
+test('Wortliste: Steuerzeichen (auch NUL) werden Leerzeichen; bei Überlänge bleiben die Register-Namen, und zwar am Ende (Whisper kürzt vorn)', () => {
+  const reg = { projekte: [{ slug: 'alpha', name: 'AL\u0000PHA' }, { slug: 'beta', name: 'Be\u0007ta\nReisen' }, { slug: 'finanzen', name: 'Geheim' }] };
+  const w = wortliste(reg, ['Kalender', 'X\u001fY']);
+  assert.ok(!/[\u0000-\u001f\u007f]/.test(w), JSON.stringify(w));
+  assert.ok(!w.includes('Geheim'));
+  assert.ok(w.endsWith('HQ, AL PHA, Be ta Reisen'), w);
+  assert.ok(w.startsWith('Kalender, X Y'), w);
+  const viele = Array.from({ length: 300 }, (_, i) => `Wort${i}`);
+  const lang = wortliste(reg, viele);
+  assert.ok(lang.length <= 600, String(lang.length));
+  assert.ok(lang.endsWith('HQ, AL PHA, Be ta Reisen'), lang.slice(-60));
+  assert.ok(lang.startsWith('Wort0, Wort1'), 'Wörter der Konfiguration in ihrer Reihenfolge, so viele Platz haben');
+});
+
+test('Permissions-Policy: Cloudflare-Instanz nie mit Mikrofon (auch mit Sprache im Block)', () => {
+  const sprache = { python: '/x/python', ffmpeg: '/x/ffmpeg', modell: 'small', woerter: [] };
+  const cf = testConfig(heim, null, { auth: { quelle: 'cloudflare-access', rp_id: 'cockpit.test.example', origin: 'https://cockpit.test.example',
+    cloudflare: { team_domain: 'https://testteam.cloudflareaccess.com', aud: ['a'.repeat(64)], emails: ['inhaber@example.com'] } }, schreiben: { aktiv: false, sprache } });
+  assert.match(grundKopfzeilen(cf)['Permissions-Policy'], /microphone=\(\)/);
+  // selbst wenn der Schalter an wäre (Konfigurationsfehler, hier von Hand gebaut): Laufzeit-Sperre über schreibenErlaubt
+  const erzwungen = { ...cf, auth: { ...cf.auth }, schreiben: { ...cf.schreiben, aktiv: true } };
+  assert.match(grundKopfzeilen(erzwungen)['Permissions-Policy'], /microphone=\(\)/);
+});
+
+test('Upload-Zeit: /api/sprache darf mindestens 120 s hochladen; JSON-Körper bleiben kurz (Instanz d: 300 ms)', async () => {
+  assert.ok(a.app.server.requestTimeout >= 120000, String(a.app.server.requestTimeout));
+  const e = await d.richteEin();
+  let schiebe;
+  const koerper = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"ziel":"hq",')); schiebe = () => { c.enqueue(new TextEncoder().encode('"text":"x"}')); c.close(); }; } });
+  const anfrage = fetch(d.basis + '/api/auftrag', { method: 'POST', duplex: 'half', body: koerper,
+    headers: { 'tailscale-user-login': LOGIN, cookie: e.cookie, origin: configD.auth.origin, 'content-type': 'application/json' } });
+  await new Promise((ok) => setTimeout(ok, 700)); try { schiebe(); } catch { /* Verbindung schon zu */ }
+  const r = await anfrage.then((x) => x.status, () => 'getrennt');
+  assert.ok(r === 408 || r === 'getrennt', String(r));
 });

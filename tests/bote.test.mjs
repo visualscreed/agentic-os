@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { erstelleBote, zugestellt } from '../server/schreiben/bote.mjs';
+import { erstelleBote, zugestellt, boteEinstellungen } from '../server/schreiben/bote.mjs';
+import { erstelleKind } from '../server/kind.mjs';
 import { erstelleZustellung } from '../server/schreiben/zustellung.mjs';
 import { erstelleZustand } from '../server/zustand.mjs';
 import { neuesHeim, neuesHq, aufraeumen, git, commit, inboxKommando, liesEintrag, zufall, REPO } from './hilfen.mjs';
@@ -317,6 +318,36 @@ test('45 s ohne Bestätigung → nicht_erreicht; später Erfolg → angekommen',
   const id = await antworteAlpha('ok', l, cookieL);
   await warteBis(() => zv(id, l)?.status === 'nicht_erreicht');
   await warteBis(() => zv(id, l)?.status === 'angekommen');
+});
+
+test('Fix 14: 45-s-Uhr erst ab dem echten Start – Wartezeit hinter einem schweren Lauf (z. B. Whisper) zählt nicht', async () => {
+  setzeModus('ok');
+  const kind = erstelleKind({ log: logVon([]) });
+  const z = neuerZustand(); z.schreibeRoh('bote/settings.json', JSON.stringify(boteEinstellungen()));
+  const zu = erstelleZustellung({ zustand: z });
+  const b = erstelleBote({ config, kind, zustellung: zu, zustand: z, register: () => reg, zustellMs: 300 });
+  const block = kind.fuehreAus(process.execPath, ['-e', 'setTimeout(()=>{},1200)'], { env: {}, zeitlimit_ms: 5000, schwer: true });
+  const id = '20261115-130000_alpha_warte';
+  zu.setze(id, { status: 'gespeichert', sitzung: 'ALPHA', slug: 'alpha', anlass: 'antwort' });
+  b.wecke(id, 'alpha', 'antwort');
+  await new Promise((ok) => setTimeout(ok, 800));
+  assert.equal(zu.hole(id).status, 'gespeichert', 'wartet nur – nicht „nicht erreicht“');
+  assert.equal(b.laeuft(id), true);
+  assert.equal(b.erneut(id), false, 'kein zweiter Lauf');
+  await block;
+  await warteBis(() => zu.hole(id).status === 'angekommen');
+  assert.equal(b.laeuft(id), false);
+  assert.equal(protokoll().filter((x) => x.art === 'start').length, 1);
+});
+
+test('Fix 14: erneut, während der Lauf noch läuft (Uhr schon abgelaufen) → 409 nicht_noetig, kein zweiter Lauf', async () => {
+  setzeModus('langsam');                           // Instanz l: boteZustellMs = 200, falscher claude braucht 600 ms
+  const id = await antworteAlpha('noch einmal', l, cookieL);
+  await warteBis(() => zv(id, l)?.status === 'nicht_erreicht');
+  const r = await l.hole(`/api/zustellung/${id}/erneut`, { als: cookieL, methode: 'POST', json: {} });
+  assert.deepEqual([r.status, r.json.fehler], [409, 'nicht_noetig']);
+  await warteBis(() => zv(id, l)?.status === 'angekommen');
+  assert.equal(protokoll().filter((x) => x.art === 'start').length, 1);
 });
 
 test('Protokoll des Boten: nie Benutzertext, nie die Sitzungsliste, nie fremde Sitzungsnamen', () => {

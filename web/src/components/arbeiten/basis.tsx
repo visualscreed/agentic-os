@@ -5,7 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { useDaten, useKern } from '../../data/Daten';
 import type { Zustellung } from '../../api/typen';
 import { projektName } from '../../data/ableitungen';
-import { MAX_ZEICHEN, TIPP_SPERRE_MS, WACHE_MAX_MS, WACHE_TAKT_MS, beobachtet, mitSprache, nochmalMoeglich, tippFrei, zustellText, type SendeFehler } from '../../data/arbeiten';
+import { MAX_ZEICHEN, TIPP_SPERRE_MS, WACHE_MAX_MS, WACHE_TAKT_MS, beobachtet, mitSprache, nochmalMoeglich, tippFrei, zeichenRest, zustellText, type SendeFehler } from '../../data/arbeiten';
 import { time } from '../../lib/time';
 import { Icon } from '../Icon';
 import { ProjektMark } from '../ProjektMark';
@@ -133,10 +133,12 @@ export function ZustellWache() {
  *  ab 580 in Bernstein. ⌘/Strg + Enter sendet (onEnter).
  *  Mikrofon (SPEC 5) rechts im Feld nur, wenn die Instanz Sprache hat (useSchreiben().sprache) und `mitMic` nicht aus ist: Während der
  *  Aufnahme steht die AufnahmeLeiste an Stelle des Feldes; der umgewandelte Text wird angehängt (mitSprache), der Rand wird Bernstein
- *  mit „Aus Sprache umgewandelt · bitte prüfen“, bis zur ersten Änderung oder zum Senden. Gesendet wird nie von selbst. */
-export function KurzFeld({ label, wert, setWert, platzhalter, kompakt = false, onEnter, autoFocus = false, hinweis, gesperrt = false, mitMic = true }: {
+ *  mit „Aus Sprache umgewandelt · bitte prüfen“, bis zur ersten Änderung oder zum Senden. Gesendet wird nie von selbst.
+ *  `onAufnahme(laeuft)`: meldet, ob gerade aufgenommen bzw. umgewandelt wird – der Aufrufer sperrt so lange das Senden.
+ *  Ist der Text länger als MAX_ZEICHEN (nur nach dem Umwandeln möglich), steht „N Zeichen zu viel – bitte kürzen“ darunter. */
+export function KurzFeld({ label, wert, setWert, platzhalter, kompakt = false, onEnter, autoFocus = false, hinweis, gesperrt = false, mitMic = true, onAufnahme }: {
   label: string; wert: string; setWert: (s: string) => void; platzhalter: string; kompakt?: boolean;
-  onEnter?: () => void; autoFocus?: boolean; hinweis?: ReactNode; gesperrt?: boolean; mitMic?: boolean;
+  onEnter?: () => void; autoFocus?: boolean; hinweis?: ReactNode; gesperrt?: boolean; mitMic?: boolean; onAufnahme?: (laeuft: boolean) => void;
 }) {
   const id = useId();
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -151,9 +153,10 @@ export function KurzFeld({ label, wert, setWert, platzhalter, kompakt = false, o
   useEffect(() => { if (gesperrt) setGesprochen(null); }, [gesperrt]);
   const ausSprache = gesprochen !== null && gesprochen === wert;
   const leiste = a.zustand !== 'bereit';
+  useEffect(() => { onAufnahme?.(leiste); }, [leiste, onAufnahme]);
   useEffect(() => { const el = ta.current; if (!el) return; el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, kompakt ? 120 : 148) + 'px'; }, [wert, kompakt, leiste]);
   useEffect(() => { if (autoFocus) ta.current?.focus({ preventScroll: true }); }, [autoFocus]);
-  const rest = MAX_ZEICHEN - wert.length;
+  const rest = zeichenRest(wert.length);
   return (
     <div className={`kfeld${kompakt ? ' kfeld--kompakt' : ''}${ausSprache ? ' kfeld--sprache' : ''}`} data-aufnahme={a.zustand}>
       <label className="kfeld__label" htmlFor={id}>{label}</label>
@@ -166,10 +169,10 @@ export function KurzFeld({ label, wert, setWert, platzhalter, kompakt = false, o
         </div>
       )}
       {a.fehler && !leiste && <p className="kfeld__fehler" role="alert"><Icon name="alert" size={16} />{a.fehler}</p>}
-      {!leiste && (ausSprache || rest < 100 || hinweis) && (
+      {!leiste && (ausSprache || rest || hinweis) && (
         <p className="kfeld__fuss">
           {ausSprache ? <span className="kfeld__sprache"><Icon name="mic" size={14} />Aus Sprache umgewandelt · bitte prüfen</span> : hinweis ? <span>{hinweis}</span> : <span />}
-          {rest < 100 && <span className={`kfeld__rest${rest < 20 ? ' is-knapp' : ''}`}>noch {rest} Zeichen</span>}
+          {rest && <span className={`kfeld__rest${rest.knapp ? ' is-knapp' : ''}`} role={rest.zuLang ? 'alert' : undefined}>{rest.text}</span>}
         </p>
       )}
     </div>

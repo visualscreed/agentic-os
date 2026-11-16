@@ -134,6 +134,41 @@ test('Kindprozess-Tor: keine Shell, eigene Umgebung, Zeitlimit, schwere Prozesse
   delete process.env.GEHEIM;
 });
 
+test('Kindprozess-Tor: Abbruch-Signal beendet den laufenden Prozess, überspringt wartende schwere Läufe; beimStart erst beim echten Start', async () => {
+  const k = erstelleKind({ log });
+  // laufender Prozess: Abbruch nach 200 ms → Gruppe beendet, Versprechen löst auf
+  const ac = new AbortController(); setTimeout(() => ac.abort(), 200);
+  const lauf = await k.fuehreAus(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { cwd: heim, env: {}, zeitlimit_ms: 10000, signal: ac.signal });
+  assert.deepEqual([lauf.abgebrochen, lauf.code], [true, null]);
+  assert.ok(lauf.ms < 1500, `ms ${lauf.ms}`);
+  // schon abgebrochen: kein Kind
+  const marke = path.join(heim, 'abbruch-marke');
+  const vorab = AbortSignal.abort();
+  const nie = await k.fuehreAus(process.execPath, ['-e', `require('node:fs').writeFileSync(${JSON.stringify(marke)}, 'x')`], { cwd: heim, env: {}, zeitlimit_ms: 5000, signal: vorab });
+  assert.equal(nie.abgebrochen, true);
+  // schwer: B wartet hinter A und wird abgebrochen → löst sofort auf, startet nie; C läuft nach A; beimStart von C erst nach A
+  const starts = [];
+  const t0 = Date.now();
+  const A = k.fuehreAus(process.execPath, ['-e', 'setTimeout(()=>{},600)'], { cwd: heim, env: {}, zeitlimit_ms: 5000, schwer: true, beimStart: () => starts.push(['A', Date.now() - t0]) });
+  const acB = new AbortController();
+  const B = k.fuehreAus(process.execPath, ['-e', `require('node:fs').writeFileSync(${JSON.stringify(marke)}, 'x')`], { cwd: heim, env: {}, zeitlimit_ms: 5000, schwer: true, signal: acB.signal, beimStart: () => starts.push(['B', Date.now() - t0]) });
+  const C = k.fuehreAus(process.execPath, ['-e', 'console.log("c")'], { cwd: heim, env: {}, zeitlimit_ms: 5000, schwer: true, beimStart: () => starts.push(['C', Date.now() - t0]) });
+  await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(k.wartend(), 2, 'B und C warten hinter A');
+  setTimeout(() => acB.abort(), 50);
+  const b = await B;
+  assert.ok(Date.now() - t0 < 500, 'B löst beim Abbruch auf, nicht erst nach A');
+  assert.deepEqual([b.abgebrochen, b.code], [true, null]);
+  assert.equal(k.wartend(), 1);
+  const [a, c] = await Promise.all([A, C]);
+  assert.deepEqual([a.code, c.aus.trim()], [0, 'c']);
+  assert.deepEqual(starts.map((x) => x[0]), ['A', 'C']);
+  assert.ok(starts[1][1] >= 550, `C startet erst nach A: ${starts[1][1]} ms`);
+  await new Promise((ok) => setTimeout(ok, 200));
+  assert.ok(!fs.existsSync(marke), 'abgebrochene Läufe starten nie');
+  assert.equal(k.wartend(), 0);
+});
+
 test('Kindprozess-Tor: stdin wird immer geschlossen (Kind liest bis EOF und endet vor dem Zeitlimit)', async () => {
   const k = erstelleKind({ log });
   const LIES = "let d='';process.stdin.on('data',(x)=>{d+=x}).on('end',()=>console.log('ende',d.length))";

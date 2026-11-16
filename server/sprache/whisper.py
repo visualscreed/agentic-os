@@ -18,7 +18,8 @@ def main():
         sys.stdout.write('\n')
         return
     m = WhisperModel(modell, device='cpu', compute_type='int8', cpu_threads=2)
-    teile, _ = m.transcribe(ton, language='de', initial_prompt=woerter or None)
+    # vad_filter: Stille und Rauschen ohne Sprache fallen weg (sonst „hört“ Whisper dort Wörter)
+    teile, _ = m.transcribe(ton, language='de', initial_prompt=woerter or None, vad_filter=True)
     text = ' '.join(t.text.strip() for t in teile).strip()
     sys.stdout.reconfigure(encoding='utf-8')
     sys.stdout.write(text + '\n')
