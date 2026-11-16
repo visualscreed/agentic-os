@@ -75,6 +75,26 @@ const merke = (name, ok, wert) => { pruef.push({ name, ok, wert }); console.log(
 const taps = new Map(); // Selektor → kleinste Breite/Höhe (390)
 const blurMax = { 390: 0, 1440: 0 }; const blurD1k = new Set(); const bilder = []; const konsoleFehler = [];
 const zusatz = new Set();
+const einmal = new Set(); // Prüfung nur in der ersten Variante eines Zustands
+const zuerst = (name) => (einmal.has(name) ? false : (einmal.add(name), true));
+const gesperrt = []; // Abschluss 5 (S4): Kontrast der Beschriftung gesperrter D1k-Knöpfe je Variante
+
+/** Abschluss 5 (S4): gesperrter Knopf – Deckkraft, pointer-events, Kontrast Beschriftung/Fläche (beide deckend, über eine 1×1-Leinwand nach sRGB). */
+async function knopfKontrast(page, sel, wo, v) {
+  const r = await page.evaluate((s) => {
+    const b = [...document.querySelectorAll(s)].filter((x) => x.getClientRects().length).pop(); if (!b) return null;
+    const cs = getComputedStyle(b);
+    const rgba = (c) => { const cv = document.createElement('canvas'); cv.width = cv.height = 1; const x = cv.getContext('2d'); x.clearRect(0, 0, 1, 1); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data]; };
+    const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    const lum = ([r, g, bl]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(bl);
+    const f = rgba(cs.backgroundColor), t = rgba(cs.color); const a = lum(f), c = lum(t);
+    return { aria: b.getAttribute('aria-disabled'), op: cs.opacity, pe: cs.pointerEvents, deckend: f[3] === 255, k: (Math.max(a, c) + 0.05) / (Math.min(a, c) + 0.05) };
+  }, sel);
+  if (r) gesperrt.push({ wo: `${v.w}${v.hell ? ' hell' : ' dunkel'} ${wo}`, ...r });
+  return r;
+}
+/** Abschluss 5 (S3): senkrechte Lage eines Elements (Seite, nicht Fenster). */
+const lageY = (page, sel) => page.evaluate((s) => { const e = [...document.querySelectorAll(s)].filter((x) => x.getClientRects().length).pop(); return e ? Math.round(e.getBoundingClientRect().top + scrollY) : null; }, sel);
 
 // ───────────── Hilfen ─────────────
 const variante = (w, h, hell) => ({ w, h, hell, breit: w >= 900, datei: `${w}_`, suffix: hell ? '-hell' : '' });
@@ -181,8 +201,9 @@ async function messe(page, name, v) {
     const els = []; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let n;
     while ((n = w.nextNode())) {
       const t = n.textContent.trim(); if (!t) continue; const e = n.parentElement; if (!e.closest(D) || e.closest('.sr-only')) continue;
-      // WCAG 1.4.3: inaktive Bedienelemente haben keine Kontrast-Vorgabe (gesperrter Knopf während der Tipp-Sperre bzw. des Sendens)
-      if (e.closest('[aria-disabled="true"], :disabled')) continue;
+      // WCAG 1.4.3: inaktive Bedienelemente haben keine Kontrast-Vorgabe (Knopf während des Sendens, gesperrte D1j-Knöpfe). Gesperrte
+      // D1k-Knöpfe (Tipp-Sperre, Aufnahme) zählen seit Abschluss 5 (S4) doch: ihre Beschriftung soll ≥ 4,5 : 1 haben.
+      if (e.closest(':disabled') || (e.closest('[aria-disabled="true"]') && !e.closest('.antw__senden, .tk__knoepfe .btn'))) continue;
       const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || cs.display === 'none') continue;
       const rg = document.createRange(); rg.selectNodeContents(n); const r = rg.getBoundingClientRect();
       if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
@@ -307,10 +328,11 @@ async function bereich1() {
     const t409 = Date.now();
     // Zustand lesen und im selben Zug erneut tippen (gleich nach dem Wechsel zählt kein Tipp)
     const st = await page.evaluate(() => {
-      const z = { text: document.querySelector('.antw .kfeld__ta')?.value, sperre: [...document.querySelectorAll('.antw .antw__leer')].map((x) => x.textContent).join(' | '), aria: document.querySelector('.antw .antw__senden')?.getAttribute('aria-disabled'), fokus: document.activeElement?.className || document.activeElement?.tagName, warn: document.querySelector('.antw .zust--warn')?.textContent, wahl: document.querySelector('.antw .wahl__o.is-an .wahl__l')?.textContent };
+      const z = { reihe: [...(document.querySelector('.antw .antw__fuss')?.parentElement?.children || [])].map((x) => x.className.split(' ')[0]).filter((c) => /antw__fuss|sperrzeile|antw__info/.test(c)).join(' → '), text: document.querySelector('.antw .kfeld__ta')?.value, sperre: [...document.querySelectorAll('.antw .sperrzeile')].map((x) => x.textContent).join(' | '), aria: document.querySelector('.antw .antw__senden')?.getAttribute('aria-disabled'), fokus: document.activeElement?.className || document.activeElement?.tagName, warn: document.querySelector('.antw .zust--warn')?.textContent, wahl: document.querySelector('.antw .wahl__o.is-an .wahl__l')?.textContent };
       document.querySelector('.antw .antw__senden')?.click(); return z;
     });
     await schlaf(300); const sofort = posts.length;
+    const k4 = await knopfKontrast(page, '.antw .antw__senden', 'Antwort senden (Tipp-Sperre)', v); const yGesperrt = await lageY(page, '.antw .antw__senden');
     await zeige(page, '.antw');
     if (!geaendertGeprueft) {
       geaendertGeprueft = true;
@@ -319,6 +341,9 @@ async function bereich1() {
       await schlaf(1700);
       const frei = await page.evaluate(() => document.querySelector('.antw .antw__senden')?.getAttribute('aria-disabled'));
       merke('Tipp-Sperre endet nach 1,5 s (Antwort)', frei === null, `aria-disabled nach 1,7 s: ${frei}`);
+      const yFrei = await lageY(page, '.antw .antw__senden'); const zeileWeg = await page.evaluate(() => !document.querySelector('.antw .sperrzeile'));
+      merke('S3: Sperr-Zeile unter „Antwort senden“, Knopf bewegt sich nicht', yGesperrt === yFrei && zeileWeg && /sperrzeile/.test(st.reihe || ''), `Knopf oben bei ${yGesperrt} px gesperrt, ${yFrei} px frei; Reihenfolge „${st.reihe}“`);
+      merke('S4: gesperrter Knopf „Antwort senden“ nimmt Tipps an (weist ab), Deckkraft 1', !!k4 && k4.aria === 'true' && k4.pe === 'auto' && k4.op === '1' && sofort === 1, k4 ? `pointer-events ${k4.pe}, opacity ${k4.op}, Tipp abgewiesen (POSTs ${sofort})` : 'Knopf fehlt');
       merke('Fokus nach 409 frage_geaendert (Antwort)', true, `liegt auf „${st.fokus}“ (nur festgehalten, keine Vorgabe im Brief)`);
     }
     await page.unroute('**/api/kern', kernSpaet); await page.waitForFunction(() => document.querySelector('.antw .wahl')?.textContent.includes('Variante C'), null, { timeout: 10000 }); await zeige(page, '.antw');
@@ -408,7 +433,15 @@ async function bereich6() {
   }
   await zustand('ergebnis', { pfad: () => `/inbox/${auftraege.ergebnis}`, lauf: async (page) => { await page.waitForSelector('.bezug'); await zeige(page, '.bezug'); } });
   await zustand('auftrag', { pfad: () => `/inbox/${auftraege.erledigt}`, lauf: async (page) => { await page.waitForSelector('.auftr-d'); } });
-  await zustand('auftrag-laeuft', { pfad: () => `/inbox/${auftraege.laeuft}`, lauf: async (page) => { await page.waitForSelector('.auftr-d__laeuft'); } });
+  await zustand('auftrag-laeuft', { pfad: () => `/inbox/${auftraege.laeuft}`, lauf: async (page) => {
+    await page.waitForSelector('.auftr-d__laeuft');
+    if (zuerst('B1-echt')) {
+      const t = await page.evaluate(() => ({ von: [...document.querySelectorAll('.detail__meta dt')].find((x) => x.textContent === 'Von')?.nextElementSibling?.textContent, verlauf: document.querySelector('.tl')?.textContent,
+        chips: [...document.querySelectorAll('.detail__eyebrow .chip')].map((x) => x.textContent).join(' / ') }));
+      merke('B1/K5: echter Auftrag – „dir, aus dem Cockpit“, Verlauf „Läuft · Du“, Chip „Läuft“', t.von === 'dir, aus dem Cockpit' && /Läuft · Du/.test(t.verlauf || '') && /Läuft/.test(t.chips),
+        `Von „${t.von}“, Verlauf „${(t.verlauf || '').slice(0, 40)}“, Chips „${t.chips}“`);
+    }
+  } });
   await zustand('auftraege', { pfad: '/inbox?status=auftraege', lauf: async (page) => { await page.waitForSelector('.list .row'); } });
   // Projekt Hofladen Sonnberg: zwei offene Fragen und ein laufender Auftrag (über POST /api/auftrag; kein Reiter → „nicht erreicht“)
   let projGeprueft = false;
@@ -429,7 +462,15 @@ async function bereich6() {
       merke('Projekt-Arbeitsteil: „2 warten auf dich“, „1 weitere in der Inbox“, „Unterwegs“ mit dem Auftrag', /2 warten auf dich/.test(t.kopf || '') && /1 weitere in der Inbox/.test(t.mehr || '') && /Footer/.test(t.unterw || ''), `„${t.kopf}“ · „${t.mehr}“ · „${(t.unterw || '').slice(0, 90)}“`);
     }
   } });
-  await zustand('auftrag-ohne-nachweis', { extra: true, pfad: () => `/inbox/${auftraege.ohne}`, lauf: async (page) => { await page.waitForSelector('.auftr-d'); } });
+  await zustand('auftrag-ohne-nachweis', { extra: true, pfad: () => `/inbox/${auftraege.ohne}`, lauf: async (page) => {
+    await page.waitForSelector('.auftr-d');
+    if (zuerst('B1')) {
+      const t = await page.evaluate(() => ({ von: [...document.querySelectorAll('.detail__meta dt')].find((x) => x.textContent === 'Von')?.nextElementSibling?.textContent, verlauf: document.querySelector('.tl')?.textContent,
+        chips: [...document.querySelectorAll('.detail__eyebrow .chip')].map((x) => x.textContent).join(' / '), alles: document.querySelector('.detail')?.textContent }));
+      merke('B1: Auftrag ohne Nachweis – weder „Du“ noch „dir“ als Absender', t.von === 'unbestätigt' && /Läuft · unbestätigt/.test(t.verlauf || '') && !/· Du\b|\bdir\b/.test(t.alles || '') && /Ohne Cockpit-Nachweis/.test(t.chips),
+        `Von „${t.von}“, Verlauf „${(t.verlauf || '').slice(0, 60)}“, Chips „${t.chips}“`);
+    }
+  } });
 }
 
 // ───────────── Bereich 5: Nur lesen (ohne offenes Ticket) ─────────────
@@ -476,7 +517,13 @@ async function bereich4() {
     try { await passkeyImBrowser(q.page, s); await q.page.waitForSelector('.tk__frei'); await schlaf(1600); await klick(q.page, '.tk__frei'); await q.page.waitForSelector('.tk__uhr', { timeout: 15000 }); }
     finally { await q.ctx.close(); }
     await warteZustellung(s, tk.frei, 'angekommen'); return {};
-  }, pfad: () => `/inbox/${tk.frei}`, lauf: async (page) => { await page.waitForSelector('.tk__uhr'); await zeige(page, '.tk'); } });
+  }, pfad: () => `/inbox/${tk.frei}`, lauf: async (page, v) => {
+    await page.waitForSelector('.tk__uhr'); await zeige(page, '.tk');
+    const r = await page.evaluate(() => { const a = getComputedStyle(document.querySelector('.tk__uhr-t b > span')); const z = getComputedStyle(document.querySelector('.tk__uhr-t > span'));
+      const soll = getComputedStyle(document.documentElement).getPropertyValue('--s-arbeitet-ink').trim(); const p = document.createElement('i'); p.style.color = soll; document.body.append(p); const c = getComputedStyle(p).color; p.remove();
+      return { fs: a.fontSize, fw: a.fontWeight, farbe: a.color, cyan: c, zfs: z.fontSize, text: document.querySelector('.tk__uhr-t b > span').textContent }; });
+    if (zuerst('S2' + v.hell)) merke(`S2: Restzeit 16/650 in Cyan (${v.hell ? 'hell' : 'dunkel'})`, r.fs === '16px' && +r.fw >= 650 && r.farbe === r.cyan && r.zfs === '13px', `„${r.text}“ ${r.fs}/${r.fw} ${r.farbe} (Soll ${r.cyan}); Zusatz ${r.zfs}`);
+  } });
   await zustand('ticket-ausgefuehrt', { vorAlle: async () => {
     if (tk.aus) return {};
     tk.aus = phase2Ticket(s.heim, { titel: 'Push Nordlicht Studio: Zweig kalender?', befehl: 'git push origin kalender', aktion: 'push', commit: '5be21c0 · Kalender-Test' }); await alle();
@@ -516,7 +563,7 @@ async function bereich4() {
       const ch = []; page.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/challenge')) ch.push(r.url()); });
       await klick(page, '.tk__frei'); await page.waitForSelector('.tk .zust--warn');
       const st = await page.evaluate(() => {
-        const z = { fokus: !!document.activeElement?.closest('.tk .zust--warn'), warn: document.querySelector('.tk .zust--warn')?.textContent, offen: document.querySelector('.tk__befehl')?.open, befehl: document.querySelector('.tk__befehl code')?.textContent, sperre: document.querySelector('.tk .tk__hinweis')?.textContent, aria: document.querySelector('.tk__frei')?.getAttribute('aria-disabled') };
+        const z = { fokus: !!document.activeElement?.closest('.tk .zust--warn'), warn: document.querySelector('.tk .zust--warn')?.textContent, offen: document.querySelector('.tk__befehl')?.open, befehl: document.querySelector('.tk__befehl code')?.textContent, sperre: document.querySelector('.tk .sperrzeile')?.textContent, aria: document.querySelector('.tk__frei')?.getAttribute('aria-disabled') };
         document.querySelector('.tk__frei')?.click(); return z; // gleich nach dem 409 noch einmal tippen
       });
       await schlaf(300); const sofort = ch.length;
@@ -526,11 +573,18 @@ async function bereich4() {
         merke('Tipp-Sperre nach 409 (Ticket): Tipp sofort danach holt keine Challenge', sofort === 1, `Challenges ${sofort} (nur die erste)`);
         // Sobald die neue Fassung da ist: Zeile „Bitte erst prüfen …“ und gesperrter Knopf, 1,5 s lang
         await page.unroute('**/api/kern', kernSpaet); await page.waitForFunction(() => document.querySelector('.tk__befehl code')?.textContent.includes('--dir build'), null, { timeout: 10000 });
-        const neu = await page.evaluate(() => ({ sperre: document.querySelector('.tk .tk__hinweis')?.textContent, aria: document.querySelector('.tk__frei')?.getAttribute('aria-disabled'), warn: document.querySelector('.tk .zust--warn')?.textContent }));
+        const neu = await page.evaluate(() => ({ sperre: document.querySelector('.tk .sperrzeile')?.textContent, aria: document.querySelector('.tk__frei')?.getAttribute('aria-disabled'), warn: document.querySelector('.tk .zust--warn')?.textContent,
+          unter: (() => { const z = document.querySelector('.tk .sperrzeile'), k = document.querySelector('.tk .tk__knoepfe'); return !!z && !!k && z.getBoundingClientRect().top >= k.getBoundingClientRect().bottom; })() }));
+        const yGesperrt = await lageY(page, '.tk__frei'); await knopfKontrast(page, '.tk__frei', 'Freigeben (Tipp-Sperre)', v);
         merke('Ticket nach 409: neue Fassung mit Hinweis, Zeile „Bitte erst prüfen, dann freigeben.“ und gesperrtem Knopf', /Bitte erst prüfen, dann freigeben\./.test(neu.sperre || '') && neu.aria === 'true' && !!neu.warn, `Zeile „${neu.sperre}“, aria-disabled=${neu.aria}, Hinweis „${neu.warn}“`);
         await schlaf(1700);
         const frei = await page.evaluate(() => document.querySelector('.tk__frei')?.getAttribute('aria-disabled'));
         merke('Tipp-Sperre endet nach 1,5 s (Ticket)', frei === null, `aria-disabled nach 1,7 s: ${frei}`);
+        const yFrei = await lageY(page, '.tk__frei');
+        merke('S3: Sperr-Zeile unter der Knopfzeile des Tickets, Knopf bewegt sich nicht', neu.unter && yGesperrt === yFrei, `Zeile unter den Knöpfen: ${neu.unter}; Knopf oben bei ${yGesperrt} px gesperrt, ${yFrei} px frei`);
+      } else {
+        await page.unroute('**/api/kern', kernSpaet).catch(() => {}); await page.waitForFunction(() => document.querySelector('.tk__befehl code')?.textContent.includes('--dir build'), null, { timeout: 10000 });
+        await knopfKontrast(page, '.tk__frei', 'Freigeben (Tipp-Sperre)', v);
       }
       await page.unroute('**/api/kern', kernSpaet).catch(() => {}); await page.waitForFunction(() => document.querySelector('.tk__befehl code')?.textContent.includes('--dir build'), null, { timeout: 10000 }); await zeige(page, '.tk');
     } finally { schliesseTicket(x.id); }
@@ -547,11 +601,24 @@ async function bereich4() {
   await zustand('als-naechstes-ticket', { pfad: '/', lauf: async (page, v) => {
     await alsNaechstes(page, v); await page.waitForSelector('.next-halt > .tk');
     if (!v.breit && !v.hell) await kh1(page, 'Ticket');
+    if (!v.hell) { // S1: unter 340 px Kartenbreite untereinander (Ablehnen oben), sonst nebeneinander; kein Knopf ragt aus der Karte
+      const r = await page.evaluate(() => {
+        const karte = document.querySelector('.next-halt > .tk .tk__unten').getBoundingClientRect(); const b = [...document.querySelectorAll('.next-halt > .tk .tk__knoepfe .btn')].map((x) => x.getBoundingClientRect());
+        return { breite: Math.round(karte.width), innen: b.every((x) => x.left >= karte.left - 0.5 && x.right <= karte.right + 0.5), untereinander: b.length === 2 && b[1].top >= b[0].bottom, nebeneinander: b.length === 2 && Math.abs(b[0].top - b[1].top) < 1,
+          text: [...document.querySelectorAll('.next-halt > .tk .tk__knoepfe .btn')].map((x) => x.textContent.trim()).join(' / ') };
+      });
+      const soll = r.breite < 340 ? r.untereinander : r.nebeneinander;
+      merke(`S1: Ticket-Knöpfe in „Als Nächstes“ (${v.w})`, r.innen && soll, `Karte ${r.breite} px, ${r.untereinander ? 'untereinander' : 'nebeneinander'} („${r.text}“), alle in der Karte: ${r.innen}`);
+    }
     await zeige(page, '.next-halt');
   } });
   await zustand('inbox-liste', { pfad: '/inbox', lauf: async (page) => { await page.waitForSelector('.list .row'); } });
   await zustand('lesen-ticket', { inst: L, pfad: `/inbox/${tk.offen}`, lauf: async (page) => { await page.waitForSelector('.tk .nurlesen'); await zeige(page, '.tk'); } });
-  await zustand('lesen-ticket-unbekannt', { extra: true, inst: L0, pfad: () => `/inbox/${tk.frei}`, lauf: async (page) => { await page.waitForSelector('.tk--unbekannt'); await zeige(page, '.tk'); } });
+  await zustand('lesen-ticket-unbekannt', { extra: true, inst: L0, pfad: () => `/inbox/${tk.frei}`, lauf: async (page) => {
+    await page.waitForSelector('.tk--unbekannt'); await zeige(page, '.tk');
+    if (zuerst('K8')) { const a = await page.evaluate(() => { const x = document.querySelector('.tk__ende .nurlesen__a'); return x ? `${x.textContent} → ${x.getAttribute('href')}` : null; });
+      merke('K8: „Stand nur im Tailnet prüfbar“ mit „Im Tailnet öffnen ↗“', a === `Im Tailnet öffnen → ${TAILNET}`, a || 'kein Link'); }
+  } });
 }
 
 // ───────────── Bereich 3: Mikrofon (Aufgabe 14) ─────────────
@@ -569,7 +636,7 @@ async function fertigMitModus(page, wo, modus, warte) {
 }
 async function bereich3() {
   const frage = `/inbox/${d.oeffnungszeiten}`;
-  await zustand('mic-aufnahme', { gruppe: 'mikrofon', pfad: frage, lauf: async (page) => { await page.waitForSelector('.antw .kfeld__mic'); await nimmAuf(page, '.antw', 3200); await zeige(page, '.antw'); } });
+  await zustand('mic-aufnahme', { gruppe: 'mikrofon', pfad: frage, lauf: async (page, v) => { await page.waitForSelector('.antw .kfeld__mic'); await nimmAuf(page, '.antw', 3200); await zeige(page, '.antw'); await knopfKontrast(page, '.antw .antw__senden', 'Antwort senden (Aufnahme)', v); } });
   await zustand('mic-umwandeln', { gruppe: 'mikrofon', pfad: frage, lauf: async (page) => { await fertigMitModus(page, '.antw', 'haengt', '.antw .aufn--wandelt'); await schlaf(1100); await zeige(page, '.antw'); } });
   await zustand('mic-pruefen', { gruppe: 'mikrofon', pfad: frage, lauf: async (page) => {
     await tippe(page, '.antw .kfeld__ta', 'Dezember bis Februar: Freitag und Samstag.'); await fertigMitModus(page, '.antw', 'ok', '.antw .kfeld--sprache'); await zeige(page, '.antw');
@@ -577,6 +644,7 @@ async function bereich3() {
   await zustand('mic-fehler', { gruppe: 'mikrofon', pfad: frage, lauf: async (page) => { await fertigMitModus(page, '.antw', 'fehler', '.antw .kfeld__fehler'); await zeige(page, '.antw'); } });
   await zustand('mic-plus-aufnahme', { gruppe: 'mikrofon', pfad: '/', lauf: async (page, v) => {
     await plusHq(page, v, s); await nimmAuf(page, '.auftr[data-ziel="hq"]', 3200); if (!v.breit) await zeige(page, '#lay-next'); else await zeige(page, '.auftr[data-ziel="hq"]');
+    await knopfKontrast(page, '.auftr .antw__senden', 'Auftrag senden (Aufnahme)', v);
   } });
   s.spracheModus('ok');
   if (NUR.length && !NUR.includes('mikrofon') && !NUR.includes('pruefungen')) return;
@@ -627,6 +695,19 @@ async function bereich3() {
       merke('Abbrechen verwirft den Ton (Aufnahme: kein Upload; Umwandeln: kein Text), Spur frei', a1.spur === 'ended' && a1.posts === 0 && a1.feld === '' && a2.feld === '' && !a2.markiert,
         `Aufnahme: Spur ${a1.spur}, POSTs ${a1.posts}, Feld leer ${a1.feld === ''} · Umwandeln abgebrochen: 9 s später Feld leer ${a2.feld === ''}, markiert ${a2.markiert}`);
       merke('Seite verlassen (pagehide) stoppt und verwirft die Aufnahme', a3.spur && !a3.leiste, `alle Spuren beendet ${a3.spur}, Leiste weg ${!a3.leiste}`);
+    } finally { await q.ctx.close(); }
+  }
+  { // S4: Tipp auf „Antwort senden“ während der Aufnahme wird abgewiesen und zeigt „Erst die Aufnahme beenden.“ unter dem Knopf
+    const q = await pruefSeite(frage);
+    try {
+      await tippe(q.page, '.antw .kfeld__ta', 'Erst'); await nimmAuf(q.page, '.antw', 800);
+      await q.page.locator('.antw .antw__senden').click({ force: true }); await schlaf(200); // Playwright hält aria-disabled für „nicht bedienbar“; ein echter Tipp kommt an (pointer-events auto)
+      const r = await q.page.evaluate(() => { const z = document.querySelector('.antw .sperrzeile'); const b = document.querySelector('.antw .antw__senden');
+        return { zeile: z?.textContent, unter: !!z && z.getBoundingClientRect().top >= b.getBoundingClientRect().bottom, aria: b.getAttribute('aria-disabled') }; });
+      await klick(q.page, '.antw .aufn__ab'); await schlaf(200);
+      const weg = await q.page.evaluate(() => !document.querySelector('.antw .sperrzeile'));
+      merke('S4: Tipp während der Aufnahme – abgewiesen, Zeile „Erst die Aufnahme beenden.“ unter dem Knopf', r.zeile === 'Erst die Aufnahme beenden.' && r.unter && r.aria === 'true' && !q.posts.includes('/api/inbox') && !q.posts.some((x) => /antwort/.test(x)) && weg,
+        `Zeile „${r.zeile}“ unter dem Knopf ${r.unter}, aria-disabled ${r.aria}, POSTs: ${q.posts.join(', ') || 'keine'}, Zeile nach „Abbrechen“ weg ${weg}`);
     } finally { await q.ctx.close(); }
   }
   { // Höchstens 120 s: danach automatisch „Fertig“ (Uhr der Seite vorgespult)
@@ -777,6 +858,11 @@ if (bilder.length) {
   const zeile = (k.stdout || '').trim().split('\n').pop();
   let kz = null; try { kz = JSON.parse(zeile); } catch { /* unten */ }
   merke('Kontrast: 0 Texte unter Soll (D1k-Bausteine)', !!kz && kz.unter === 0, kz ? `${kz.ansichten} Ansichten, ${kz.texte} Texte, ${kz.unter} unter Soll, schlechtester ${kz.tiefst}` : `Auswertung fehlgeschlagen: ${(k.stderr || '').slice(-300)}`);
+  if (gesperrt.length) {
+    const schwach = gesperrt.filter((g) => !(g.k >= 4.5 && g.deckend && g.op === '1' && g.pe === 'auto' && g.aria === 'true'));
+    merke('S4: Beschriftung gesperrter D1k-Knöpfe ≥ 4,5 : 1 (Fläche gedämpft, Deckkraft 1, Tipps kommen an)', schwach.length === 0,
+      gesperrt.map((g) => `${g.wo} ${g.k.toFixed(2)} : 1${g.aria !== 'true' ? ' (nicht gesperrt!)' : ''}${g.deckend ? '' : ' (Fläche nicht deckend)'}`).join('; '));
+  }
   merke('Konsole ohne Fehler', konsoleFehler.length === 0, konsoleFehler.length ? konsoleFehler.slice(0, 3).join(' / ') : 'keine (abgebrochene Anfragen und 409 der Zustände ausgenommen)');
 }
 const ergebnis = { zeit: new Date().toISOString(), bilder: bilder.length, zusatz: [...zusatz], pruefungen: pruef, taps: Object.fromEntries([...taps].map(([sel, a]) => [sel, { w: Math.round(a.w), h: Math.round(a.h), wo: a.wo }])), unschaerfe: blurMax };
