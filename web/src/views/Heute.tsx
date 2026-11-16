@@ -16,6 +16,10 @@ import { ProjektMark } from '../components/ProjektMark';
 import { Banner, DueChip, Empty, InboxRow } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { MoodToggle, SysButton, SysLine } from '../components/Chrome';
+import { AntwortFeld, AntwortKachel, OptionenLesen } from '../components/arbeiten/Antwort';
+import { AuftragFeld, ErsatzFeld, ERSATZ_ID, PlusKnopf, UnterwegsListe, imAuftrag } from '../components/arbeiten/Auftrag';
+import { useSchreiben } from '../components/arbeiten/basis';
+import { auftragZiel, kannAntworten, naechsteKarte, weitereAnzahl } from '../data/arbeiten';
 import { frist, longDate, plural, rel, time } from '../lib/time';
 import { href } from '../lib/router';
 
@@ -42,12 +46,20 @@ function ProjektZeile({ l, an, onClick }: { l: ProjektLage; an: boolean; onClick
 export default function Heute() {
   const k = useKern();
   const { takt, veraltet } = useDaten();
-  const { fokusProjekt, setFokusProjekt, orbit3d, projektSheet, setProjektSheet, palette, buehneVerdeckt, setBuehneVerdeckt, inboxRuf } = useApp();
+  const { fokusProjekt, setFokusProjekt, orbit3d, projektSheet, setProjektSheet, palette, buehneVerdeckt, setBuehneVerdeckt, inboxRuf, auftrag, auftragAn, schliesseAuftrag } = useApp();
+  const { darf } = useSchreiben();
   void takt;
   const w = wartet(k);
   const over = ueberfaellig(k).length;
-  const naechste = w[0];
-  const rest = w.slice(1, 4);
+  // D1k: Die Karte, an der gerade gearbeitet wird, bleibt vorn (auch wenn sie nach dem Senden nicht mehr wartet), bis „Weiter“ getippt
+  // wird. Sonst verschwände sie mit dem Senden, und „Gesendet → Angekommen“ wäre nie zu sehen.
+  const [haltId, setHaltId] = useState<string | null>(null);
+  const [warnung, setWarnung] = useState<{ id: string; text: string } | null>(null);
+  const naechste = naechsteKarte(k, haltId);
+  const fertigGehalten = !!naechste && naechste.id === haltId && naechste.status !== 'offen';
+  const weiter = weitereAnzahl(k, haltId);
+  const halte = () => { if (!haltId && naechste) setHaltId(naechste.id); };
+  const rest = w.filter((e) => e.id !== naechste?.id).slice(0, 3);
   const zurKenntnis = infos(k);
   const neuAnzahl = k.neu.artefakte + k.neu.commits + k.neu.skills;
   const bis = time(k.neu.seit);
@@ -98,16 +110,39 @@ export default function Heute() {
     if (breit()) { halt(); art.current = 'pin'; setEbene('next'); window.setTimeout(() => document.getElementById('lay-next')?.focus({ preventScroll: true }), 60); }
     else document.getElementById('lay-next')?.scrollIntoView({ behavior: ruhig() ? 'auto' : 'smooth', block: 'start' });
   }, [inboxRuf]);
+  // D1k „+“ (SPEC 4.4, K7): HQ → Desktop pinnt die Ebene „Als Nächstes“, Handy scrollt dorthin; Projekt → Desktop mit 3D: Eingabe in der
+  // Fokus-Ebene, Handy oder 2D: Projekt-Blatt (am Handy wegen der Tastatur immer im Blatt). Danach Fokus ins Feld (140 ms); hält das
+  // Ersatzfeld den Fokus (iOS), geht er von dort weiter, sonst bleibt er, wo er ist.
+  const auftragN = useRef(0);
+  useEffect(() => {
+    if (!auftrag || auftrag.n === auftragN.current) return; auftragN.current = auftrag.n;
+    const ziel = auftrag.ziel;
+    if (ziel === 'hq') {
+      if (breit()) { halt(); art.current = 'pin'; setEbene('next'); }
+      else document.getElementById('lay-next')?.scrollIntoView({ behavior: ruhig() ? 'auto' : 'smooth', block: 'start' });
+    } else if (breit() && orbit3d) { if (fokusProjekt !== ziel) setFokusProjekt(ziel); }
+    else setProjektSheet(ziel);
+    const t = window.setTimeout(() => {
+      const feld = [...document.querySelectorAll<HTMLElement>('.auftr')].reverse().find((el) => el.dataset.ziel === ziel)?.querySelector<HTMLTextAreaElement>('.kfeld__ta');
+      if (feld) feld.focus({ preventScroll: !breit() });
+      else if (document.activeElement?.id === ERSATZ_ID) (document.activeElement as HTMLElement).blur();
+    }, 140);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auftrag]);
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (!breit() || palette) return;
-      if (e.key === 'Escape' && ebene) { e.stopImmediatePropagation(); schliessen(true); return; }
+      // Taste A (nur mit Schreibrecht): Aufgabe an das Projekt im Fokus bzw. im offenen Blatt, sonst ans HQ
+      if (darf && (e.key === 'a' || e.key === 'A') && !e.metaKey && !e.ctrlKey && !e.altKey && !tippt(e.target)) { e.preventDefault(); auftragAn(auftragZiel({ art: 'taste', fokus: (fokus ? fokusProjekt : null) ?? projektSheet })); return; }
+      // Esc in der Eingabe „Aufgabe an …“ behandelt die Eingabe selbst (mit Text: „Entwurf verwerfen?“)
+      if (e.key === 'Escape' && ebene && !imAuftrag(e.target)) { e.stopImmediatePropagation(); schliessen(true); return; }
       if (e.metaKey || e.ctrlKey || e.altKey || tippt(e.target) || fokus) return;
       const l = EBENE_TASTE[e.key.toLowerCase()]; if (l) { e.preventDefault(); umschalten(l, document.querySelector<HTMLElement>('.hdl--' + l)); }
     };
     window.addEventListener('keydown', on, true); return () => window.removeEventListener('keydown', on, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ebene, palette, fokus]);
+  }, [ebene, palette, fokus, darf, fokusProjekt, projektSheet]);
   const lauf = { onPointerEnter: () => halt(), onPointerLeave: (e: RPointerEvent) => weg(e) };
   const arten = ART_REIHE.filter((a) => objs.some((o) => o.art === a));
   // Zeile der Leiste: 3D richtet die Kamera auf das Projekt (Handy: zurück nach oben zur Bühne), 2D öffnet das Blatt
@@ -123,7 +158,7 @@ export default function Heute() {
       <section className="buehne" aria-label="Orbit: HQ und Projekte" onPointerDownCapture={() => { if (ebene && art.current === 'pin') schliessen(); }}>
         <OrbitSlot />
         <header className="kopf">
-          <div className="kopf__titel"><h1 className="kopf__h">Heute</h1><p className="kopf__d">{longDate()}</p></div>
+          <div className="kopf__titel"><h1 className="kopf__h">Heute</h1><p className="kopf__d">{longDate()}{!darf && <span className="kopf__lesen"><Icon name="lock" size={13} />Nur lesen</span>}</p></div>
           <div className="kopf__aktion"><MoodToggle /><SysButton /></div>
         </header>
         {fokus && <button type="button" className="zurueck" onClick={() => setFokusProjekt(null)}><Icon name="chev-left" size={18} /><span>Orbit</span></button>}
@@ -175,26 +210,40 @@ export default function Heute() {
               </div>
 
               {keineProjekte ? (
-                <section className="panel panel-next"><Empty title="Noch keine Projekte" text="Ein Agent trägt Projekte in das Register ein. Danach erscheinen hier Stand, Fragen und neue Dateien." icon="folder" tone="neutral" level={2} /></section>
+                <section className="panel panel-next">{auftrag?.ziel === 'hq' && <AuftragFeld key={auftrag.n} ziel="hq" onZu={schliesseAuftrag} autoFocus />}<Empty title="Noch keine Projekte" text="Ein Agent trägt Projekte in das Register ein. Danach erscheinen hier Stand, Fragen und neue Dateien." icon="folder" tone="neutral" level={2} /></section>
               ) : !naechste ? (
                 <section className="panel panel-next">
+                  {darf && <div className="panel__head panel__head--leise"><h2 className="panel__h">Als Nächstes</h2>{auftrag?.ziel !== 'hq' && <PlusKnopf art="hq" form="glas" className="panel__plus" />}</div>}
+                  {auftrag?.ziel === 'hq' && <AuftragFeld key={auftrag.n} ziel="hq" onZu={schliesseAuftrag} autoFocus />}
                   <Empty title="Nichts wartet auf dich" text="Alle Fragen und Freigaben sind beantwortet." icon="check" level={2} />
+                  <UnterwegsListe />
                   {zurKenntnis.length > 0 && <div className="list list--quiet">{zurKenntnis.slice(0, 3).map((e) => <KenntnisZeile key={e.id} id={e.id} titel={e.titel} meta={`Zur Kenntnis · ${projektName(k, e.projekt)} · ${rel(e.erstellt)}`} />)}</div>}
                 </section>
               ) : (
                 <section className="panel panel-next" aria-labelledby="w-t">
-                  <div className="panel__head"><h2 id="w-t" className="panel__h">Als Nächstes</h2><a className="sect__more" href={href('inbox')}>Inbox<Icon name="chev" size={16} /></a></div>
-                  <div className={`next${frist(naechste.frist)?.over ? ' next--over' : ''}`}>
-                    <div className="next__chips"><DueChip e={naechste} /></div>
-                    <h3 className="next__t"><a className="next__link" href={href('inbox', naechste.id)}>{naechste.titel}</a></h3>
-                    <p className="next__meta"><span className="agentdot" aria-hidden="true">{agentName(k, naechste.von.agent)[0]}</span>{agentName(k, naechste.von.agent)} · {projektName(k, naechste.projekt)} · {rel(naechste.erstellt)}</p>
-                    <div className="next__btns">
-                      <a className="btn btn-primary" href={href('inbox', naechste.id)}>Ansehen</a>
-                      {naechste.von.rc_session && <a className="btn btn-glass" href={'https://claude.ai/code/' + encodeURIComponent(naechste.von.rc_session)} target="_blank" rel="noopener noreferrer">In Claude öffnen<Icon name="ext" size={18} /></a>}
+                  <div className="panel__head"><h2 id="w-t" className="panel__h">Als Nächstes</h2><span className="panel__aktionen">{auftrag?.ziel !== 'hq' && <PlusKnopf art="hq" form="glas" className="panel__plus" />}<a className="sect__more" href={href('inbox')}>Inbox<Icon name="chev" size={16} /></a></span></div>
+                  {auftrag?.ziel === 'hq' && <AuftragFeld key={auftrag.n} ziel="hq" onZu={schliesseAuftrag} autoFocus />}
+                  {/* Erste Karte kompakt (K-H1): Titel als Link, Projekt, Empfehlung, Antwortfeld. Die ganze Karte ist kein Link mehr. */}
+                  <div className="next-halt" onPointerDownCapture={halte} onFocusCapture={halte} onClickCapture={halte}>
+                    <div className={`next next--antwort${naechste.status === 'offen' && frist(naechste.frist)?.over ? ' next--over' : ''}`}>
+                      {naechste.status === 'offen' && <div className="next__chips"><DueChip e={naechste} /></div>}
+                      <h3 className="next__t"><a className="next__link" href={href('inbox', naechste.id)}>{naechste.titel}</a></h3>
+                      <p className="next__meta"><span className="agentdot" aria-hidden="true">{agentName(k, naechste.von.agent)[0]}</span>{agentName(k, naechste.von.agent)} · {projektName(k, naechste.projekt)} · {rel(naechste.erstellt)}</p>
+                      {naechste.status === 'offen' && naechste.empfehlung?.grund && <p className="next__reco"><b>Empfehlung:</b> {naechste.empfehlung.grund}</p>}
+                      {/* Einmal-Ticket bis zur Freigabe im Cockpit (Aufgabe 12) nur lesend; Antwortfeld nur über kannAntworten (F12) */}
+                      {naechste.ticket ? <OptionenLesen e={naechste} kompakt />
+                        : kannAntworten(naechste) ? <AntwortFeld key={naechste.id} e={naechste} kompakt onGesendet={(t) => setWarnung(t ? { id: naechste.id, text: t } : null)} />
+                        : <AntwortKachel e={naechste} kompakt konflikt={warnung?.id === naechste.id ? warnung.text : null} />}
+                      <div className="next__links">
+                        <a href={href('inbox', naechste.id)}>{naechste.ticket ? 'Ganze Freigabe' : 'Ganze Frage'}<Icon name="chev" size={16} /></a>
+                        {naechste.von.rc_session && <a href={'https://claude.ai/code/' + encodeURIComponent(naechste.von.rc_session)} target="_blank" rel="noopener noreferrer">In Claude öffnen<Icon name="ext" size={14} /></a>}
+                      </div>
                     </div>
+                    {fertigGehalten && <button type="button" className="btn btn-glass next__weiter" onClick={() => { setHaltId(null); setWarnung(null); }}>{weiter ? `Weiter zur nächsten (${weiter})` : 'Fertig'}<Icon name="chev" size={18} /></button>}
                   </div>
                   {rest.length > 0 && <div className="list list--glass">{rest.map((e) => <InboxRow key={e.id} k={k} e={e} />)}</div>}
                   {w.length > 4 && <a className="more" href={href('inbox')}>Alle {w.length} Einträge in der Inbox<Icon name="chev" size={18} /></a>}
+                  <UnterwegsListe />
                   {zurKenntnis.length > 0 && <div className="list list--quiet">{zurKenntnis.slice(0, 3).map((e) => <KenntnisZeile key={e.id} id={e.id} titel={e.titel} meta={`Zur Kenntnis · ${projektName(k, e.projekt)} · ${rel(e.erstellt)}`} />)}</div>}
                 </section>
               )}
@@ -214,6 +263,7 @@ export default function Heute() {
         </div>
       </div>
       <ProjektSheet slug={projektSheet} onClose={() => setProjektSheet(null)} />
+      {darf && <ErsatzFeld />}
       <p className="sr-only" aria-live="polite">{naechste ? `Nächste Entscheidung: ${naechste.titel}` : ''}</p>
     </div>
   );

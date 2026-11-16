@@ -6,6 +6,8 @@ import type { ProjektLage } from '../api/typen';
 import { abzeichenSichtbar, bahn2d, bahnenVon, CY_2D, dichte2D, kurzName, pos2d, projVariablen, zeile } from '../data/projekte';
 import { Icon } from '../components/Icon';
 import { ProjektMark } from '../components/ProjektMark';
+import { PlusKnopf } from '../components/arbeiten/Auftrag';
+import { useSchreiben } from '../components/arbeiten/basis';
 
 /** Zahl am Kern: zählt beim ersten Erscheinen hoch (700 ms). Schreibt nur den Text dieses einen Elements, die Bühne wird dabei
  *  nicht neu aufgebaut (sonst kostet jedes Bild der Animation einen Durchlauf über alle Projekte). Ruhefassung: sofort der Endwert. */
@@ -32,6 +34,7 @@ const HQ_RING = { rx: 11, ry: 9.5 };
 interface Props { projekte: readonly ProjektLage[]; wartet: number; ueber: number; treffer: ReadonlySet<string>; aktiv: string | null; onProjekt: (slug: string) => void; onKern: () => void }
 
 export function Stage({ projekte, wartet, ueber, treffer, aktiv, onProjekt, onKern }: Props) {
+  const { darf } = useSchreiben();
   const ruhig = wartet === 0;
   const bahnen = bahnenVon(projekte);
   // 2D richtet sich nur nach der Menge (Regel der schmalen Bühne): Scheibe 58 px mit Zeile bis 6, 46 px ohne Zeile bis 10, darüber 36 px nur Marke
@@ -56,6 +59,9 @@ export function Stage({ projekte, wartet, ueber, treffer, aktiv, onProjekt, onKe
         {ueber > 0 && <span className="core__over" aria-hidden="true">{ueber} überfällig</span>}
         <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}. HQ: Inbox zeigen</span>
       </button>
+      {/* D1k (SPEC 4.1): „⊕“ am Rand des HQ-Kerns unten rechts, nur auf der schreibenden Instanz. Der Kasten hat Lage und Größe des Kerns
+          und lässt Klicks durch; nur der Knopf nimmt sie an. */}
+      {darf && <div className="core-plus-box"><PlusKnopf art="hq" className="core-plus" /></div>}
       {projekte.map((l) => {
         const p = pos2d(l.platz, bahnen);
         const oben = p.y < CY_2D - 18; // obere Hälfte: Name und Zeile über der Scheibe (sonst stoßen sie an den Kern)

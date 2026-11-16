@@ -1,14 +1,157 @@
-// D1k Ergebnis ↔ Auftrag (SPEC D1k Abschnitt 7): Bezug-Kasten am Ergebnis-Eintrag (Link zum Auftrag) und Detail eines Auftrags
-// (Ziel, Text, Zustellung, Link zum Ergebnis bzw. „Wird bearbeitet“). Der Rückweg ist ein Link in beide Richtungen, kein Verlauf.
-// „+“ Aufgabe (PlusKnopf, AuftragFeld) und „Unterwegs“ kommen mit der nächsten Aufgabe dazu.
+// D1k „+“ Aufgabe anstoßen und Ergebnis ↔ Auftrag (SPEC D1k Abschnitte 4 und 7):
+// - PlusKnopf: „⊕“ am HQ (Orbit 3D und 2D) bzw. Glas-Knopf „+ Aufgabe“ (Kopf „Als Nächstes“, Projektkopf). Das Ziel folgt fest aus dem Ort
+//   (auftragZiel, K3/K-H2); es gibt keine Auswahl. Nur auf der schreibenden Instanz.
+// - AuftragFeld: schmale Eingabe „Aufgabe an ● Ziel“. Kein Chat: Nach dem Senden wird sie zur Zustell-Zeile, der Auftrag steht danach
+//   unter „Unterwegs“, bis das Ergebnis als Inbox-Eintrag kommt. Esc mit Text fragt „Entwurf verwerfen?“.
+// - UnterwegsListe, ErgebnisBezug, AuftragDetail.
+// Das Mikrofon kommt mit der Sprachaufnahme (Aufgabe 14); bis dahin verspricht die Eingabe kein Sprechen.
+import { useEffect, useId, useRef, useState, type KeyboardEvent as RKeyboardEvent } from 'react';
 import type { InboxEintrag } from '../../api/typen';
 import { schreiben } from '../../api/client';
+import { useApp } from '../../app/AppContext';
 import { useDaten, useKern } from '../../data/Daten';
-import { byId } from '../../data/ableitungen';
-import { dayTime, rel } from '../../lib/time';
+import { byId, unterwegs } from '../../data/ableitungen';
+import { auftragZiel, fehlerText, pruefeEingabe, type SendeFehler } from '../../data/arbeiten';
+import { dayTime, rel, time } from '../../lib/time';
 import { href } from '../../lib/router';
 import { Icon } from '../Icon';
-import { ZielKapsel, ZielMarke, ZustellZeile, useSchreiben } from './basis';
+import { FehlerZeile, KurzFeld, ZielKapsel, ZielMarke, ZustellZeile, useSchreiben, useZiel } from './basis';
+
+/** Unsichtbares Ersatzfeld (SPEC 4.4): iOS öffnet die Tastatur nur im selben Tippen. Der Plus-Knopf fokussiert es sofort, „Heute“ reicht
+ *  den Fokus an das echte Feld weiter, sobald Ebene bzw. Blatt stehen. Liegt einmal in „Heute“. */
+export const ERSATZ_ID = 'auftrag-ersatz';
+export function ErsatzFeld() {
+  return <input id={ERSATZ_ID} className="sr-only" type="text" inputMode="text" tabIndex={-1} aria-hidden="true" autoComplete="off" />;
+}
+const beruehrung = () => matchMedia('(pointer: coarse)').matches;
+
+/** Liegt das Ereignis in einer Auftrag-Eingabe? Dann behandelt die Eingabe Esc selbst („Entwurf verwerfen?“), nicht Ebene oder Blatt. */
+export const imAuftrag = (t: EventTarget | null) => t instanceof Element && !!t.closest('.auftr');
+
+/** Plus-Knopf. `art`: 'hq' = Aufgabe ans HQ, 'projekt' = Aufgabe an das Projekt `ziel` (Projekt-Slug). `form`: 'rund' = „⊕“ an der
+ *  HQ-Kapsel bzw. am Kern (Standard bei 'hq'), 'glas' = Glas-Knopf „+ Aufgabe“ (Standard bei 'projekt'). Ohne Schreibrecht: nichts. */
+export function PlusKnopf({ art, ziel: slug, form = art === 'hq' ? 'rund' : 'glas', className = '', tabIndex }: {
+  art: 'hq' | 'projekt'; ziel?: string; form?: 'rund' | 'glas'; className?: string; tabIndex?: number;
+}) {
+  const { darf } = useSchreiben();
+  const { auftragAn } = useApp();
+  const ziel = auftragZiel(art === 'projekt' ? { art: 'projekt', slug: slug ?? '' } : { art: 'hq' });
+  const { name } = useZiel(ziel);
+  if (!darf) return null; // nur lesen: kein toter Knopf
+  if (!ziel) return null;
+  const an = ziel === 'hq' ? 'ans HQ' : `an ${name}`;
+  const los = () => { if (beruehrung()) document.getElementById(ERSATZ_ID)?.focus({ preventScroll: true }); auftragAn(ziel); };
+  if (form === 'rund') return <button type="button" className={`plus-hq ${className}`.trim()} onClick={los} aria-label={`Aufgabe ${an}`} aria-keyshortcuts="A" title={`Aufgabe ${an} (A)`} tabIndex={tabIndex}><Icon name="plus" size={20} /></button>;
+  return <button type="button" className={`btn btn-glass plus-projekt ${className}`.trim()} onClick={los} aria-keyshortcuts="A" tabIndex={tabIndex}><Icon name="plus" size={18} />Aufgabe<span className="sr-only"> {an}</span></button>;
+}
+
+/** Eingabe für einen Auftrag. Das Ziel steht fest (kommt vom Ort, an dem „+“ getippt wurde). */
+export function AuftragFeld({ ziel, onZu, autoFocus = false }: { ziel: string; onZu: () => void; autoFocus?: boolean }) {
+  const { darf } = useSchreiben();
+  const { neuLaden } = useDaten();
+  const k = useKern();
+  const [text, setText] = useState('');
+  const [phase, setPhase] = useState<'entwurf' | 'sendet'>('entwurf');
+  const [fehler, setFehler] = useState<SendeFehler | null>(null);
+  const [leer, setLeer] = useState(false);
+  const [gesendet, setGesendet] = useState<InboxEintrag | null>(null);
+  const [verwerfen, setVerwerfen] = useState(false);
+  const [runde, setRunde] = useState(0);
+  const nein = useRef<HTMLButtonElement>(null);
+  const huelle = useRef<HTMLElement>(null);
+  useEffect(() => { if (verwerfen) nein.current?.focus(); }, [verwerfen]);
+  if (!darf) return null;
+  const sendet = phase === 'sendet';
+  // Eintrag aus dem Kern (Zustellung wird nachgeladen), bis dahin die Antwort des Servers
+  const e = gesendet ? byId(k, gesendet.id) ?? gesendet : null;
+
+  const senden = async () => {
+    if (sendet) return;
+    const pruefung = pruefeEingabe({ option: null, text });
+    if (pruefung === 'leer') { setLeer(true); return; }
+    if (pruefung) return; // zu lang: das Feld nimmt nicht mehr als MAX_ZEICHEN an
+    setFehler(null); setLeer(false); setVerwerfen(false); setPhase('sendet');
+    try { const r = await schreiben.auftrag({ ziel, text: text.trim() }); setGesendet(r.eintrag); neuLaden(); }
+    catch (x) { setFehler(fehlerText(x)); }
+    finally { setPhase('entwurf'); }
+  };
+  const zurueckInsFeld = () => window.setTimeout(() => huelle.current?.querySelector<HTMLTextAreaElement>('.kfeld__ta')?.focus(), 0);
+  // Esc: ohne Text (oder nach dem Senden) schließen, mit Text erst fragen; Esc in der Frage heißt „Nein“
+  const taste = (ev: RKeyboardEvent) => {
+    if (ev.key !== 'Escape') return;
+    ev.preventDefault(); ev.stopPropagation();
+    if (verwerfen) { setVerwerfen(false); zurueckInsFeld(); return; }
+    if (!gesendet && text.trim()) { setVerwerfen(true); return; }
+    onZu();
+  };
+
+  if (e) {
+    return (
+      <section ref={huelle} className="auftr auftr--fertig" data-ziel={ziel} aria-label="Auftrag gesendet" onKeyDown={taste}>
+        <div className="auftr__kopf"><ZielKapsel ziel={ziel} vorsatz="Auftrag an" /><button type="button" className="auftr__x" onClick={onZu} aria-label="Schließen"><Icon name="x" size={18} /></button></div>
+        <p className="auftr__zitat">{e.frage}</p>
+        {e.zustellung && <ZustellZeile z={e.zustellung} kurz onErneut={() => { void schreiben.erneut(e.id).then(neuLaden, neuLaden); }} />}
+        <p className="auftr__weiter">Das Ergebnis kommt als Eintrag in die Inbox. <a href={href('inbox', e.id)}>Auftrag ansehen<Icon name="chev" size={14} /></a></p>
+        <button type="button" className="btn btn-glass auftr__neu" onClick={() => { setGesendet(null); setText(''); setRunde((n) => n + 1); }}><Icon name="plus" size={18} />Weitere Aufgabe</button>
+      </section>
+    );
+  }
+  return (
+    <section ref={huelle} className="auftr" data-ziel={ziel} aria-label="Aufgabe anstoßen" onKeyDown={taste}>
+      <div className="auftr__kopf"><ZielKapsel ziel={ziel} vorsatz="Aufgabe an" /><button type="button" className="auftr__x" onClick={onZu} aria-label="Abbrechen"><Icon name="x" size={18} /></button></div>
+      <KurzFeld key={runde} label="Was soll passieren?" wert={text} setWert={(t) => { setText(t); setLeer(false); }} platzhalter="Kurz schreiben" kompakt gesperrt={sendet}
+        autoFocus={autoFocus || runde > 0} onEnter={() => void senden()} />
+      {leer && <p className="antw__leer" role="alert"><Icon name="info" size={16} />Schreib zuerst, was passieren soll.</p>}
+      {fehler && <FehlerZeile f={fehler} onErneut={() => void senden()} />}
+      {verwerfen && (
+        <div className="zust zust--warn" role="alert">
+          <Icon name="alert" size={18} />
+          <div className="zust__t"><b>Entwurf verwerfen?</b>
+            <span className="zust__aktionen">
+              <button type="button" className="btn btn-glass zust__btn" onClick={onZu}>Ja, verwerfen</button>
+              <button ref={nein} type="button" className="btn btn-glass zust__btn" onClick={() => { setVerwerfen(false); zurueckInsFeld(); }}>Nein</button>
+            </span>
+          </div>
+        </div>
+      )}
+      <div className="antw__fuss">
+        <span className="antw__ziel">Geht in die Inbox und weckt {ziel === 'hq' ? 'das HQ' : 'den Reiter'}</span>
+        <button type="button" className="btn btn-primary antw__senden" onClick={() => void senden()} disabled={sendet} aria-busy={sendet}>
+          {sendet ? <><span className="zust__spin zust__spin--dunkel" aria-hidden="true" />Wird gesendet …</> : <><Icon name="send" size={18} />Auftrag senden</>}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** Eine Zeile „Unterwegs“: Auftrag oder freigegebenes Ticket, Ziel-Marke, Text (eine Zeile), Zustand */
+function UnterwegsZeile({ e }: { e: InboxEintrag }) {
+  const z = e.zustellung;
+  const st = e.ticket ? `Ticket freigegeben${e.ticket.gueltig_bis ? ` · gültig bis ${time(e.ticket.gueltig_bis)}` : ''}`
+    : z?.status === 'angekommen' ? `angekommen ${time(z.zeit)} · arbeitet`
+    : z?.status === 'nicht_erreicht' ? 'nicht erreicht · wird beim nächsten Start gelesen'
+    : z ? 'wird zugestellt …' : 'arbeitet';
+  return (
+    <a className={`unterw__z${z?.status === 'nicht_erreicht' ? ' is-warn' : ''}`} href={href('inbox', e.id)}>
+      <ZielMarke ziel={e.projekt} size={28} />
+      <span className="unterw__b"><span className="unterw__t">{e.ticket ? e.ticket.kurz : e.frage}</span><span className="unterw__m">{st}</span></span>
+      <Icon name="chev" size={16} />
+    </a>
+  );
+}
+/** „Unterwegs“: laufende Aufträge und freigegebene Tickets (höchstens `max`), optional nur für ein Ziel. Verschwindet, wenn nichts läuft. */
+export function UnterwegsListe({ ziel, max = 3 }: { ziel?: string; max?: number }) {
+  const k = useKern();
+  const hid = useId();
+  const liste = unterwegs(k, ziel);
+  if (!liste.length) return null;
+  return (
+    <section className="unterw" aria-labelledby={hid}>
+      <h3 className="unterw__h" id={hid}>Unterwegs<span className="mono">{liste.length}</span></h3>
+      <div className="unterw__l">{liste.slice(0, max).map((e) => <UnterwegsZeile key={e.id} e={e} />)}</div>
+    </section>
+  );
+}
 
 /** Ergebnis-Eintrag (`bezug` = Kennung des Auftrags): Kasten „Ergebnis zu deinem Auftrag vom …“ mit dem Auftragstext, Link zurück */
 export function ErgebnisBezug({ e }: { e: InboxEintrag }) {

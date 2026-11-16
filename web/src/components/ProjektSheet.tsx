@@ -10,6 +10,9 @@ import { href } from '../lib/router';
 import { Chip } from './ui';
 import { Icon } from './Icon';
 import { ProjektMark } from './ProjektMark';
+import { ERSATZ_ID, PlusKnopf, imAuftrag } from './arbeiten/Auftrag';
+import { ProjektArbeit } from './arbeiten/ProjektArbeit';
+import { useSchreiben } from './arbeiten/basis';
 
 const Abschnitte = lazy(() => import('../views/Projekte').then((m) => ({ default: m.ProjektAbschnitte })));
 
@@ -18,9 +21,11 @@ const zahlen = (l: ProjektLage | undefined, neu: number) =>
   `${!l || !l.offen ? 'nichts offen' : `${l.offen} offen${l.ueberfaellig ? ` · ${l.ueberfaellig} überfällig` : ''}`}${neu ? ` · ${neu} neu` : ''}`;
 
 /** Kopf eines Projekts (Blatt und Fokus-Ebene): Marke in der 2D-Scheibe, Name, Status-Chip, Zahlen, rechts `children` (X).
- *  „Vorschau öffnen ↗“ als ruhiger Glas-Knopf nur, wenn im Stand eine Vorschau-Adresse steht. */
+ *  Aktionszeile (D1k, K6): „+ Aufgabe“ an genau dieses Projekt (nur schreibende Instanz) und „Vorschau öffnen ↗“ als ruhiger
+ *  Glas-Knopf, wenn im Stand eine Vorschau-Adresse steht. */
 export function ProjektKopf({ p, l, neu, size, idName, children }: { p: Projekt; l: ProjektLage | undefined; neu: number; size: number; idName: string; children?: ReactNode }) {
   const k = useKern();
+  const { darf } = useSchreiben();
   const live = vorschauVon(k, p.slug);
   const [sl, sk] = STATUS_CHIP[p.status] ?? [p.status, ''];
   return (
@@ -33,7 +38,12 @@ export function ProjektKopf({ p, l, neu, size, idName, children }: { p: Projekt;
         </div>
         {children}
       </header>
-      {live && <div className="fokus__aktionen"><a className="btn btn-glass fokus__vorschau" href={live} target="_blank" rel="noopener noreferrer">Vorschau öffnen<Icon name="ext" size={16} /></a></div>}
+      {(live || darf) && (
+        <div className="fokus__aktionen">
+          <PlusKnopf ziel={p.slug} art="projekt" />
+          {live && <a className="btn btn-glass fokus__vorschau" href={live} target="_blank" rel="noopener noreferrer">Vorschau öffnen<Icon name="ext" size={16} /></a>}
+        </div>
+      )}
     </>
   );
 }
@@ -52,9 +62,13 @@ export function ProjektSheet({ slug, onClose }: { slug: string | null; onClose: 
 
   useEffect(() => {
     if (!offen) { setShown(false); return; }
-    opener.current = document.activeElement;
-    const id = requestAnimationFrame(() => requestAnimationFrame(() => { setShown(true); closeBtn.current?.focus(); }));
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); schliessen.current(); } };
+    // D1k: Öffnet das Blatt über „+ Aufgabe“, hält das Ersatzfeld den Fokus (iOS-Tastatur) und gibt ihn an die Eingabe weiter:
+    // dann weder den Schließen-Knopf fokussieren noch später ins unsichtbare Ersatzfeld zurückkehren.
+    const ersatz = document.activeElement?.id === ERSATZ_ID;
+    opener.current = ersatz ? null : document.activeElement;
+    const id = requestAnimationFrame(() => requestAnimationFrame(() => { setShown(true); if (document.activeElement?.id !== ERSATZ_ID && !imAuftrag(document.activeElement)) closeBtn.current?.focus(); }));
+    // Esc in der Eingabe „Aufgabe an …“ behandelt die Eingabe selbst (mit Text: „Entwurf verwerfen?“)
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !imAuftrag(e.target)) { e.stopImmediatePropagation(); schliessen.current(); } };
     document.addEventListener('keydown', key, true);
     return () => { cancelAnimationFrame(id); document.removeEventListener('keydown', key, true); (opener.current as HTMLElement | null)?.focus?.(); };
   }, [offen, slug]);
@@ -80,6 +94,7 @@ export function ProjektSheet({ slug, onClose }: { slug: string | null; onClose: 
           <button ref={closeBtn} type="button" className="sheet__close" onClick={onClose} aria-label="Schließen"><Icon name="x" /></button>
         </ProjektKopf>
         <div className="sheet__body fokus__inhalt">
+          <ProjektArbeit slug={p.slug} mitAuftrag />
           <Suspense fallback={<p className="muted">Lädt …</p>}><Abschnitte k={k} p={p} dichter idSuffix={ABSCHNITT_SUFFIX.blatt} /></Suspense>
           <a className="fokus__seite" href={href('projekte', p.slug)} onClick={onClose}>Projektseite öffnen<Icon name="chev" size={16} /></a>
         </div>

@@ -484,7 +484,7 @@ const UEBERDECKUNG = `(() => { const q = (e) => { const b = e.getBoundingClientR
   const huelle = innerWidth < 900 ? '.kopf__titel, .kopf__aktion, .griff, .dock__search, .nav' : '.nav, .topbar__search, .kopf__titel, .mood, .topbar .sysbtn, .kopf .sysbtn, .hdl, .panel-projekte, .panel-next, .fokus, .omini, .zurueck';
   document.querySelectorAll(huelle).forEach((e, i) => { if (sicht(e)) k.push({ id: 'huelle' + i, art: (e.className.toString().split(' ')[0] || e.tagName), r: q(e) }); });
   document.querySelectorAll('.o3tag--projekt').forEach((e) => { const p = e.querySelector('.o3tag__pill'); if (p && getComputedStyle(p).visibility !== 'hidden' && p.getClientRects().length) k.push({ id: e.dataset.id, art: 'etikett', r: q(p) }); const z = e.querySelector('.o3tag__badge'); if (z) k.push({ id: e.dataset.id, art: 'abzeichen', r: q(z) }); });
-  const h = document.querySelector('.o3core--hq .o3core__label'); if (h) k.push({ id: 'hq', art: 'hq-kapsel', r: q(h) });
+  const h = document.querySelector('.o3core-w .o3hq'); if (h) k.push({ id: 'hq', art: 'hq-kapsel', r: q(h) });
   const s = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
   const paare = []; for (let i = 0; i < k.length; i++) for (let j = i + 1; j < k.length; j++) { if (k[i].id === k[j].id || (k[i].art !== 'etikett' && k[j].art !== 'etikett')) continue; const f = s(k[i].r, k[j].r); if (f > 1) paare.push({ a: k[i].id + '/' + k[i].art, b: k[j].id + '/' + k[j].art, px2: Math.round(f) }); }
   return { kaesten: k.length, etiketten: k.filter((x) => x.art === 'etikett').length, ueberdeckungen: paare }; })()`;

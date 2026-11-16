@@ -1,8 +1,9 @@
 // D1k „Im Cockpit arbeiten“ – reine UI-Logik (ohne React, ohne Netz), geprüft in tests/arbeiten.test.mjs (F10):
 // Ziel von „+“, wer antworten darf, Eingabe prüfen, Fehler- und Konflikt-Texte, Zustell-Zeile, Restzeit, Gerätename, Zustell-Wache.
 // Texte nach SPEC D1k 3.3 und 15.2 (Du-Form).
-import type { InboxEintrag, Zustellung } from '../api/typen';
+import type { InboxEintrag, Kern, Zustellung } from '../api/typen';
 import { time } from '../lib/time.ts';
+import { wartet } from './ableitungen.ts';
 
 /** Kurzfeld: höchstens so viele Zeichen (SPEC 3.2, gleicher Wert im Server) */
 export const MAX_ZEICHEN = 600;
@@ -18,6 +19,19 @@ export function auftragZiel(ort: AuftragOrt): string {
 
 /** F12: Antwortfeld nur bei offenen Fragen, Freigaben und Infos ohne Ticket; Aufträge bekommen keine Antwort. */
 export const kannAntworten = (e: InboxEintrag): boolean => e.status === 'offen' && !e.ticket && e.art !== 'auftrag';
+
+/** „Als Nächstes“ bzw. „Wartet auf dich“ im Projekt (optional nur dieses Projekt): erste Karte. Die Karte, die gerade bearbeitet wird
+ *  (`gehalten`), bleibt vorn, auch wenn sie nach dem Senden nicht mehr wartet – bis „Weiter zur nächsten“; sonst die erste aus `wartet`
+ *  (offenes Ticket vor Überfälligem). Aufträge stehen hier nie, auch nicht gehalten. */
+export function naechsteKarte(k: Kern, gehalten: string | null, projekt?: string): InboxEintrag | null {
+  const h = gehalten ? k.inbox.find((e) => e.id === gehalten && e.art !== 'auftrag' && (!projekt || e.projekt === projekt)) : undefined;
+  return h ?? wartet(k).find((e) => !projekt || e.projekt === projekt) ?? null;
+}
+/** Wie viele warten außer der ersten Karte („Weiter zur nächsten (N)“, „N weitere in der Inbox“) */
+export function weitereAnzahl(k: Kern, gehalten: string | null, projekt?: string): number {
+  const erste = naechsteKarte(k, gehalten, projekt);
+  return wartet(k).filter((e) => e.id !== erste?.id && (!projekt || e.projekt === projekt)).length;
+}
 
 /** Inbox-Segmente (SPEC 7): Offen · Aufträge · Beantwortet · Erledigt. Aufträge stehen in jedem Status nur unter „Aufträge“
  *  (sie warten nie auf den Nutzer); „Erledigt“ umfasst auch Zurückgezogenes. */
@@ -53,7 +67,7 @@ export function pruefeEingabe({ option, text }: { option: string | null; text: s
 }
 
 /** Fehler beim Senden (nichts gespeichert bzw. nichts freigegeben). Der Text im Feld bleibt stehen. */
-export type SendeFehlerArt = 'netz' | 'geheimnis' | 'gesperrt' | 'zu_oft' | 'nur_lesen' | 'geaendert' | 'abgebrochen' | 'passkey' | 'sonst';
+export type SendeFehlerArt = 'netz' | 'geheimnis' | 'gesperrt' | 'ziel' | 'zu_oft' | 'nur_lesen' | 'geaendert' | 'abgebrochen' | 'passkey' | 'sonst';
 export interface SendeFehler { art: SendeFehlerArt; text: string }
 
 const codeVon = (e: unknown) => { const c = (e as { code?: unknown } | null)?.code; return typeof c === 'string' ? c : ''; };
@@ -67,6 +81,8 @@ export function fehlerText(e: unknown, geraet = 'Passkey'): SendeFehler {
   const code = codeVon(e);
   if (code === 'geheimnis') return { art: 'geheimnis', text: 'Nicht gesendet: Der Text sieht aus wie ein Passwort oder Schlüssel. Bitte ohne ihn senden.' };
   if (code === 'gesperrt') return { art: 'gesperrt', text: 'Nicht gesendet: Der Text enthält ein gesperrtes Thema.' };
+  // Auftrag an ein Ziel, das der Server nicht annimmt (nicht im Register oder gesperrt, etwa die Finanz-Sitzung): kein zweiter Versuch
+  if (code === 'ziel') return { art: 'ziel', text: 'Nicht gesendet: An dieses Ziel kann das Cockpit keine Aufträge schicken. Dein Text ist noch da.' };
   if (code === 'zu_oft' || statusVon(e) === 429) return { art: 'zu_oft', text: 'Nicht gesendet: zu viele Anfragen. Bitte in einer halben Minute erneut senden.' };
   if (code === 'nur_lesen') return { art: 'nur_lesen', text: 'Nicht gesendet: Diese Adresse ist nur zum Lesen. Antworten geht nur über Tailscale.' };
   if (code === 'frage_geaendert') return { art: 'geaendert', text: TEXT_FRAGE_GEAENDERT };

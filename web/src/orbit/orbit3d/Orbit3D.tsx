@@ -11,6 +11,8 @@ import { abzeichenSichtbar, dichte, imUhrzeigersinn, kurzName, nurMarke, projekt
 import { useKern } from '../../data/Daten';
 import { urheberVon } from '../../config/identitaeten';
 import { ProjektMark } from '../../components/ProjektMark';
+import { PlusKnopf } from '../../components/arbeiten/Auftrag';
+import { useSchreiben } from '../../components/arbeiten/basis';
 import { Zaehler } from '../Stage';
 import type { OrbitProps } from '../schnittstelle';
 import { OrbitScene, type LabelPos, type SceneProjekt, type Tier, type Tokens } from './scene';
@@ -70,6 +72,7 @@ interface Props extends OrbitProps {
 
 export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier, onReady, onFallback, onZuLangsam }: Props) {
   const { palette } = useApp();
+  const { darf } = useSchreiben();
   const hqIdt = urheberVon(useKern().agenten, 'hq'); // HQ-Kreisel in der Mitte und Farbe des HQ-Rings (Mandanten-Farbe, sonst Standard-Satz)
   const hqRef = useRef(hqIdt); hqRef.current = hqIdt;
   const lage = daten.projekte; const wartet = daten.wartet; const ueber = daten.ueberfaellig;
@@ -182,7 +185,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
       if (!core || !basis.length) { if (lageD.current.size) lageD.current = new Map(); }
       else if (jetzt - kollT.current > UEBERDECKUNG_MS) {
         kollT.current = jetzt; const hb = h.getBoundingClientRect(); const fest: Hindernis[] = [];
-        const hq = tags.current.get('core')?.querySelector('.o3core__label'); if (hq && !fok) fest.push(relativ(hq.getBoundingClientRect(), hb));
+        const hq = tags.current.get('core')?.querySelector('.o3hq'); if (hq && !fok) fest.push(relativ(hq.getBoundingClientRect(), hb));
         h.querySelectorAll<HTMLElement>('.o3tag--projekt .o3tag__badge').forEach((b) => { fest.push({ ...relativ(b.getBoundingClientRect(), hb), id: b.closest<HTMLElement>('.o3tag')?.dataset.id }); });
         // Handy: Rahmen = freier Bereich (Kopfzeile, Griff, Suche und Navigation liegen außerhalb); Desktop: ganze Bühne, die Hülle als Hindernis
         if (mobil) lageD.current = ordneEtiketten(basis, gegen, fest, frei.current ?? { l: 0, t: 0, r: W, b: H }, AUSRUECKEN_MAX.handy);
@@ -301,12 +304,19 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
     <div className={`o3${lage.length > 10 ? ' o3--viele' : ''}${lage.length > KAPSELN_GLAS_MAX ? ' o3--kapseln-dicht' : ''}${ueber ? ' o3--dringend' : ''}${ruhig ? ' o3--ruhig' : ''}${fokusProjekt ? ' is-focus' : ''}`} data-dichte={d} data-menge={lage.length} ref={host} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { st.current = null; host.current?.classList.remove('is-drag'); }} onPointerLeave={onLeave} onWheel={onWheel} data-tier={tierNow}>
       <canvas ref={canvas} className="o3__canvas" aria-hidden="true" />
       <div className="o3__layer" role="group" aria-label="HQ und Projekte, Lage auf einen Blick">
-        <button type="button" ref={setTag('core')} className={`o3core o3core--hq${ruhig ? ' o3core--ruhig' : ''}`} onClick={aktionen.oeffneInbox} tabIndex={fokusProjekt ? -1 : 0}>
-          <span className="o3core__num">{ruhig ? <svg viewBox="0 0 24 24" width="40" height="40" className="ic" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg> : <Zaehler ziel={wartet} />}</span>
-          {/* eine Kapsel unter den Ringen des HQ-Kreisels (SPEC 2, J3): „HQ“ + Text, „N überfällig“ in derselben Zeile */}
-          <span className="o3core__label"><b className="o3core__hq">HQ</b>{ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}{ueber > 0 && <span className="o3core__over" aria-hidden="true">{ueber === 1 ? '1 überfällig' : `${ueber} überfällig`}</span>}</span>
-          <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}. HQ: Inbox zeigen</span>
-        </button>
+        {/* D1k (SPEC 4.1): HQ als Gruppe (Tag 'core'): Perle mit Zahl (öffnet „Als Nächstes“) und darunter die geteilte Kapsel
+            „HQ warten auf dich │ ⊕“. Der linke Teil wirkt wie die Perle (für Screenreader doppelt, daher verborgen), „⊕“ öffnet die
+            Eingabe „Aufgabe an HQ“ (nur auf der schreibenden Instanz). Die Kapsel ist Hindernis für die Etiketten. */}
+        <div ref={setTag('core')} className="o3core-w">
+          <button type="button" className={`o3core o3core--hq${ruhig ? ' o3core--ruhig' : ''}`} onClick={aktionen.oeffneInbox} tabIndex={fokusProjekt ? -1 : 0}>
+            <span className="o3core__num">{ruhig ? <svg viewBox="0 0 24 24" width="40" height="40" className="ic" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg> : <Zaehler ziel={wartet} />}</span>
+            <span className="sr-only"> HQ {ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}{ueber ? `, ${ueber} überfällig` : ''}. HQ: Inbox zeigen</span>
+          </button>
+          <span className={`o3hq${darf ? ' o3hq--plus' : ''}`}>
+            <span className="o3core__label o3hq__l" aria-hidden="true" onClick={aktionen.oeffneInbox}><b className="o3core__hq">HQ</b>{ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}{ueber > 0 && <span className="o3core__over">{ueber === 1 ? '1 überfällig' : `${ueber} überfällig`}</span>}</span>
+            <PlusKnopf art="hq" className="o3hq__plus" tabIndex={fokusProjekt ? -1 : 0} />
+          </span>
+        </div>
         {lage.map((l) => { const u = uebersichtProjekt(punkte, l.slug, nMax); const nm = nurMarke(l, lage.length, d, fokusProjekt); return (
           <button key={l.slug} ref={setTag(l.slug)} type="button" style={projVariablen(l) as CSSProperties} className={`o3tag o3tag--projekt orb--${l.zustand}${l.ueberfaellig ? ' orb--ueber' : ''}${l.gedaempft ? ' o3tag--ged' : ''}${nm ? ' o3tag--z' : ''}${fokusProjekt === l.slug ? ' is-on' : ''}${fokusProjekt && fokusProjekt !== l.slug ? ' is-dim' : ''}`} data-id={l.slug} data-bahn={l.platz.bahn} onClick={(e) => projektClick(e, l.slug)} aria-pressed={fokusProjekt === l.slug}>
             <span className="o3tag__hit" aria-hidden="true">{abzeichenSichtbar(l, d, nm) && <span className="o3tag__badge">{l.offen}</span>}</span>

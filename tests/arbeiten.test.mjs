@@ -336,3 +336,60 @@ test('Bis zur Sprachaufnahme (Aufgabe 14) verspricht das Antwortfeld kein Sprech
   const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Antwort.tsx'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
   assert.ok(!/sprechen|sprich/i.test(s), 'kein „sprechen“/„sprich“ im Antwortfeld');
 });
+
+// ---------- Aufgabe 11: „+“ Aufgabe, „Als Nächstes“, Projekt ----------
+test('Als Nächstes: Ticket vorn, gehaltene Karte bleibt bis „Weiter“, Aufträge nie', () => {
+  const k = kernMit([frage('f1', { frist: vorStunden(2) }), { ...freigabe('t1'), ticket: ticketOffen }, frage('f2'), auftrag('a1')]);
+  assert.equal(W.naechsteKarte(k, null).id, 't1');
+  const k2 = kernMit(k.inbox.map((e) => (e.id === 't1' ? { ...e, status: 'beantwortet' } : e)));
+  assert.equal(W.naechsteKarte(k2, 't1').id, 't1');
+  assert.equal(W.weitereAnzahl(k2, 't1'), 2);
+  assert.equal(W.naechsteKarte(k2, null).id, 'f1');
+  assert.equal(W.naechsteKarte(kernMit([auftrag('a1')]), null), null);
+});
+test('K-H2 im Code: ProjektKopf übergibt das eigene Projekt als Ziel; alle Wege zu „+“ über auftragZiel; Taste A nur mit Schreibrecht', () => {
+  const s = fs.readFileSync(path.join(WEB, 'src/components/ProjektSheet.tsx'), 'utf8');
+  assert.match(s, /<PlusKnopf[^>]*ziel=\{p\.slug\}[^>]*art="projekt"/);
+  for (const f of ['views/Heute.tsx', 'components/ProjektSheet.tsx', 'components/arbeiten/Auftrag.tsx', 'orbit/Stage.tsx', 'orbit/orbit3d/Orbit3D.tsx'])
+    for (const m of fs.readFileSync(path.join(WEB, 'src', f), 'utf8').matchAll(/auftragAn\(([^)]*)\)/g)) assert.match(m[1], /^auftragZiel\(|^ziel$/, `${f}: ${m[0]}`);
+  assert.match(fs.readFileSync(path.join(WEB, 'src/views/Heute.tsx'), 'utf8'), /darf\s*&&[^;\n]*key === 'a'|key === 'a'[^;\n]*&&\s*darf/);
+});
+test('F12: Heute und ProjektArbeit zeigen das Antwortfeld nur über kannAntworten', () => {
+  for (const f of ['views/Heute.tsx', 'components/arbeiten/ProjektArbeit.tsx'])
+    assert.match(fs.readFileSync(path.join(WEB, 'src', f), 'utf8'), /kannAntworten\(/, f);
+});
+test('Projekt: Zähler „warten auf dich“ nur über wartet – ein offener Auftrag oder eine Info erhöht ihn nicht; gehaltene Karte nur aus diesem Projekt', () => {
+  const k = kernMit([frage('f1'), auftrag('a1'), info('i1'), frage('b1', { projekt: 'beta' }), { ...frage('f2'), status: 'beantwortet' }]);
+  assert.deepEqual(A.offenFuer(k, 'alpha').map((e) => e.id), ['f1']);
+  assert.equal(W.naechsteKarte(k, null, 'alpha').id, 'f1');
+  assert.equal(W.weitereAnzahl(k, null, 'alpha'), 0);
+  assert.equal(W.naechsteKarte(k, 'f2', 'alpha').id, 'f2', 'gehaltene, inzwischen beantwortete Karte bleibt');
+  assert.equal(W.weitereAnzahl(k, 'f2', 'alpha'), 1);
+  assert.equal(W.naechsteKarte(k, 'b1', 'alpha').id, 'f1', 'Karte eines anderen Projekts wird nicht gehalten');
+  assert.equal(W.naechsteKarte(k, 'a1', 'alpha').id, 'f1', 'ein Auftrag wird nie gehalten');
+  assert.equal(W.naechsteKarte(k, 'weg', null).id, 'f1', 'verschwundene Karte: zurück zur ersten wartenden');
+  assert.equal(W.naechsteKarte(kernMit([auftrag('a1'), info('i1')]), null, 'alpha'), null);
+  // ProjektArbeit ersetzt den Hinweis „N Fragen warten“ der Fokus-Ebene, gezählt wird über offenFuer (wartet) bzw. naechsteKarte
+  const fk = fs.readFileSync(path.join(WEB, 'src/components/FokusKarte.tsx'), 'utf8');
+  assert.doesNotMatch(fk, /Fragen warten|fokus__offen|e\.art !== 'info'/);
+  assert.match(fk, /<ProjektArbeit slug=\{p\.slug\}/);
+  const pa = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/ProjektArbeit.tsx'), 'utf8');
+  assert.match(pa, /offenFuer\(k, slug\)/); assert.match(pa, /naechsteKarte\(k, halt, slug\)/);
+  assert.match(fs.readFileSync(path.join(WEB, 'src/components/ProjektSheet.tsx'), 'utf8'), /<ProjektArbeit slug=\{p\.slug\} mitAuftrag \/>/);
+});
+test('Auftrag an ein gesperrtes oder unbekanntes Ziel (400 ziel): eigener Text, kein „Erneut senden“', () => {
+  const f = W.fehlerText({ status: 400, code: 'ziel' });
+  assert.equal(f.text, 'Nicht gesendet: An dieses Ziel kann das Cockpit keine Aufträge schicken. Dein Text ist noch da.');
+  assert.equal(W.nochmalMoeglich(f), false);
+});
+test('Nur lesen: kein „+“, keine Taste A, Kapsel „Nur lesen“; bis Aufgabe 14 kein Mikrofon und kein „sprechen“ in der Eingabe', () => {
+  const au = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Auftrag.tsx'), 'utf8');
+  assert.match(au, /export function PlusKnopf[\s\S]*?if \(!darf\) return null;/, 'PlusKnopf ohne Schreibrecht: nichts');
+  assert.ok(!/sprechen|sprich|mitMic|Sprache/i.test(au.replace(/^\s*\/\/.*$/gm, '').replace(/^\s*\/\*\*?[\s\S]*?\*\//gm, '')), 'kein Mikrofon, kein „sprechen“');
+  const h = fs.readFileSync(path.join(WEB, 'src/views/Heute.tsx'), 'utf8');
+  assert.match(h, /\{!darf && <span className="kopf__lesen"><Icon name="lock" size=\{13\} \/>Nur lesen<\/span>\}/);
+  const o3 = fs.readFileSync(path.join(WEB, 'src/orbit/orbit3d/Orbit3D.tsx'), 'utf8');
+  assert.match(o3, /querySelector\('\.o3hq'\)/, 'die HQ-Kapsel mit „+“ ist Hindernis für die Etiketten');
+  assert.match(o3, /<PlusKnopf art="hq"/);
+  assert.match(fs.readFileSync(path.join(WEB, 'src/orbit/Stage.tsx'), 'utf8'), /darf && <div className="core-plus-box"><PlusKnopf art="hq" className="core-plus" \/><\/div>/);
+});

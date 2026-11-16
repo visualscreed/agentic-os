@@ -7,10 +7,10 @@ import { useApp } from '../app/AppContext';
 import { useKern } from '../data/Daten';
 import { FAECHER_MAX_PROJEKT, fokusObjekteProjekt, type ProjektObj } from '../data/orbit-projekte';
 import { ABSCHNITT_SUFFIX, projVariablen } from '../data/projekte';
-import { frist } from '../lib/time';
 import { href } from '../lib/router';
 import { Icon } from './Icon';
 import { ProjektKopf } from './ProjektSheet';
+import { ProjektArbeit } from './arbeiten/ProjektArbeit';
 
 const Abschnitte = lazy(() => import('../views/Projekte').then((m) => ({ default: m.ProjektAbschnitte })));
 
@@ -23,16 +23,17 @@ export function FokusKarte({ objs }: { objs: ProjektObj[] }) {
   if (!p || !l) return null;
   // Punkte des Projekts wie im Fächer der Szene (neueste zuerst, Art-Filter, höchstens 8): nur diese Zeilen sind mit einem Punkt verbunden
   const punkte = fokusObjekteProjekt(objs, fokusProjekt, orbitKinds, FAECHER_MAX_PROJEKT);
-  const offene = k.inbox.filter((e) => e.projekt === fokusProjekt && e.status === 'offen' && e.art !== 'info');
-  const erste = offene[0]; const f = erste ? frist(erste.frist) : null;
+  // D1k: Die Eingabe „Aufgabe an …“ liegt nur am Desktop in der Fokus-Ebene; am Handy immer im Projekt-Blatt (Tastatur, SPEC K7)
+  const breit = matchMedia('(min-width: 900px)').matches;
   return (
     <section className="fokus fokus--projekt idc" style={projVariablen(l) as CSSProperties} aria-labelledby="fokus-t" data-z={l.zustand}>
       <div className="fokus__grip" aria-hidden="true" />
       <ProjektKopf p={p} l={l} neu={l.neu} size={40} idName="fokus-t">
         <button type="button" className="fokus__x" aria-label="Zurück zum Überblick (Esc)" onClick={() => setFokusProjekt(null)}><Icon name="x" size={20} /></button>
       </ProjektKopf>
-      {erste && <a className="fokus__offen" href={href('inbox', erste.id)}><Icon name="msg" size={16} /><span><b>{offene.length === 1 ? 'Eine Frage wartet' : `${offene.length} Fragen warten`}:</b> {erste.titel}</span>{f && <small className={f.over ? 'is-danger' : 'is-acc'}>{f.short}</small>}</a>}
       <div className="fokus__liste fokus__inhalt" role="group" aria-label={`Projekt ${p.name}`}>
+        {/* D1k: Arbeitsteil (Eingabe, erste wartende Frage bzw. Ticket, Unterwegs) ersetzt den Hinweis auf wartende Fragen */}
+        <ProjektArbeit slug={p.slug} mitAuftrag={breit} />
         <Suspense fallback={<p className="fokus__leer">Lädt …</p>}>
           <Abschnitte k={k} p={p} dichter idSuffix={ABSCHNITT_SUFFIX.fokus} sat={{ objs: punkte, sel: fokusSel, onHover: setOrbitHover, onSel: setFokusSel }} />
         </Suspense>

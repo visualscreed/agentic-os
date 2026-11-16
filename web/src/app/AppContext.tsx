@@ -29,6 +29,9 @@ interface Ctx {
   openObj: (ziel: string) => void;
   /** HQ angetippt: Zähler, auf den „Heute“ reagiert (Desktop: Ebene „Als Nächstes“, Handy: dorthin scrollen) */
   inboxRuf: number; rufeInbox: () => void;
+  /** D1k: offene Eingabe „Aufgabe an …“ (Ziel 'hq' oder Projekt-Slug, immer aus auftragZiel). n zählt bei jedem „+“ hoch,
+   *  „Heute“ reagiert darauf wie auf inboxRuf (Ebene bzw. Blatt öffnen, Fokus ins Feld). */
+  auftrag: { ziel: string; n: number } | null; auftragAn: (ziel: string) => void; schliesseAuftrag: () => void;
 }
 const C = createContext<Ctx>(null as unknown as Ctx);
 export const useApp = () => useContext(C);
@@ -54,6 +57,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setFokusProjekt = useCallback((slug: string | null) => { setFokusProjektState(slug); if (!slug) setFokusSel(null); }, []);
   const [inboxRuf, setInboxRuf] = useState(0);
   const rufeInbox = useCallback(() => setInboxRuf((n) => n + 1), []);
+  const [auftrag, setAuftrag] = useState<{ ziel: string; n: number } | null>(null);
+  const auftragN = useRef(0);
+  const auftragAn = useCallback((ziel: string) => setAuftrag({ ziel, n: ++auftragN.current }), []);
+  const schliesseAuftrag = useCallback(() => setAuftrag(null), []);
   const openObj = useCallback((ziel: string) => {
     document.documentElement.dataset.morph = 'obj';
     go(ziel);
@@ -76,7 +83,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void t.finished.finally(() => { delete el.dataset.vt; });
   }, [setTheme]);
 
-  const value = useMemo(() => ({ theme, setTheme, toggleMood, palette, setPalette, orbitKinds, toggleKind, clearKinds, orbitHits, setOrbitHits, orbitZeige, zeigeImOrbit, orbitHover, setOrbitHover, orbitModus, setOrbitModus, orbit3d, setOrbit3d, buehneVerdeckt, setBuehneVerdeckt, projektSheet, setProjektSheet, fokusProjekt, setFokusProjekt, fokusSel, setFokusSel, openObj, inboxRuf, rufeInbox }),
-    [theme, setTheme, toggleMood, palette, orbitKinds, toggleKind, clearKinds, orbitHits, orbitZeige, zeigeImOrbit, orbitHover, orbitModus, setOrbitModus, orbit3d, buehneVerdeckt, projektSheet, fokusProjekt, setFokusProjekt, fokusSel, openObj, inboxRuf, rufeInbox]);
+  const value = useMemo(() => ({ theme, setTheme, toggleMood, palette, setPalette, orbitKinds, toggleKind, clearKinds, orbitHits, setOrbitHits, orbitZeige, zeigeImOrbit, orbitHover, setOrbitHover, orbitModus, setOrbitModus, orbit3d, setOrbit3d, buehneVerdeckt, setBuehneVerdeckt, projektSheet, setProjektSheet, fokusProjekt, setFokusProjekt, fokusSel, setFokusSel, openObj, inboxRuf, rufeInbox, auftrag, auftragAn, schliesseAuftrag }),
+    [theme, setTheme, toggleMood, palette, orbitKinds, toggleKind, clearKinds, orbitHits, orbitZeige, zeigeImOrbit, orbitHover, orbitModus, setOrbitModus, orbit3d, buehneVerdeckt, projektSheet, fokusProjekt, setFokusProjekt, fokusSel, openObj, inboxRuf, rufeInbox, auftrag, auftragAn, schliesseAuftrag]);
   return <C.Provider value={value}>{children}</C.Provider>;
 }
