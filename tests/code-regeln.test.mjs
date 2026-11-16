@@ -106,3 +106,22 @@ test('Abhängigkeiten des Servers: genau zwei, fest versioniert', () => {
   assert.equal(p.devDependencies, undefined);
   assert.ok(fs.existsSync(path.join(REPO, 'package-lock.json')));
 });
+
+test('Sprache (Aufgabe 14): ffmpeg und Python startet nur sprache.mjs über das Kindprozess-Tor; whisper.py ohne Netz, ohne Schreiben, ohne Namen', () => {
+  const mit = dateien('server', ['.mjs']).filter((p) => /\.(python|ffmpeg)\b/.test(lies(p))).map(rel).sort();
+  assert.deepEqual(mit, ['server/config.mjs', 'server/sprache.mjs']);
+  const sp = lies(path.join(REPO, 'server/sprache.mjs'));
+  assert.equal((sp.match(/kind\.fuehreAus\(/g) || []).length, 2);
+  assert.match(sp, /\['-I', SKRIPT, roh, sp\.modell, woerter\]/);
+  assert.match(sp, /HF_HUB_OFFLINE: '1', OMP_NUM_THREADS: '2' \}, zeitlimit_ms, schwer: true/);
+  assert.match(sp, /'-protocol_whitelist', 'file', '-f', demuxer, '-i', tonDatei/);
+  assert.match(sp, /finally \{\s*for \(const rel of \[tonRel, rohRel\]\)[^\n]*zustand\.loesche\(rel\)/);
+  // Protokoll nur Dauer und Ergebnis: genau eine Zeile, ohne Text
+  assert.deepEqual(sp.match(/log\?\.\w+\(.*$/gm), ["log?.info('sprache', { dauer_ms: Date.now() - t0, ergebnis });"]);
+  const py = lies(path.join(REPO, 'server/sprache/whisper.py'));
+  assert.deepEqual([...py.matchAll(/^(?:import|from) (\S+)/gm)].map((m) => m[1]).sort(), ['faster_whisper', 'numpy', 'sys']);
+  assert.ok(!/open\(|tofile|urllib|requests|socket|subprocess|os\.system|download_root/.test(py), 'kein Schreiben, kein Netz, keine Programme');
+  assert.match(py, /WhisperModel\(modell, device='cpu', compute_type='int8', cpu_threads=2\)/);
+  assert.match(py, /language='de', initial_prompt=woerter or None/);
+  for (const v of [/\/home\//, /tristan/i, /beispielshop/i, /mtr[- ]tours/i, /beispielfirma/i]) assert.ok(!v.test(py), `whisper.py enthält ${v}`);
+});

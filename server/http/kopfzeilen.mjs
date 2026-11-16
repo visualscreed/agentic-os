@@ -1,4 +1,5 @@
 // Kopfzeilen für jede Antwort (PLAN 3.6): strenge CSP für die Cockpit-Seiten, eigene Regeln für Dateien und HTML-Entwürfe.
+import { schreibenErlaubt } from '../schreiben/tor.mjs';
 export const CSP_APP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; media-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 export const CSP_DATEI = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 export const CSP_PDF = "default-src 'none'; style-src 'unsafe-inline'; object-src 'self'; frame-ancestors 'self'";
@@ -22,7 +23,8 @@ export function grundKopfzeilen(config) {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'Cross-Origin-Opener-Policy': 'same-origin',
-    'Permissions-Policy': 'camera=(), geolocation=(), microphone=(), payment=(), usb=()',
+    // Mikrofon nur für die eigene Seite und nur auf der schreibenden Instanz mit Spracheingabe (Aufgabe 14), sonst überall aus.
+    'Permissions-Policy': `camera=(), geolocation=(), microphone=(${schreibenErlaubt(config) && config.schreiben?.sprache ? 'self' : ''}), payment=(), usb=()`,
     'X-Robots-Tag': 'noindex, nofollow',
   };
   if (config.auth.origin.startsWith('https:')) k['Strict-Transport-Security'] = 'max-age=31536000';

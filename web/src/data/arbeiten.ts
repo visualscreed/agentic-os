@@ -320,3 +320,44 @@ export const WACHE_MAX_MS = 60000;
  *  Ändert sich der Wert (neuer Fall), beginnen die 60 s neu. */
 export const beobachtet = (inbox: InboxEintrag[]): string =>
   inbox.filter((e) => e.zustellung?.status === 'gespeichert' || e.ticket?.zustand === 'freigegeben').map((e) => e.id).sort().join(' ');
+
+// ───────── Spracheingabe (SPEC D1k 5, Aufgabe 14) ─────────
+/** Aufnahme höchstens so lange (danach automatisch „Fertig“); gleicher Wert im Server (ffmpeg -t 120). */
+export const AUFNAHME_MAX_S = 120;
+/** Ab dieser Sekunde zeigt die Uhr „noch N s“ (in Bernstein). */
+export const AUFNAHME_KNAPP_S = 105;
+/** Ton höchstens so groß (gleicher Wert im Server, sonst 413). */
+export const AUFNAHME_MAX_BYTES = 5 * 1024 * 1024;
+/** Pegel: so viele Balken, so oft gemessen. */
+export const PEGEL_BALKEN = 28;
+export const PEGEL_TAKT_MS = 70;
+/** Aufnahme-Formate in dieser Reihenfolge: iOS kann nur mp4, sonst webm mit Opus. */
+export const AUFNAHME_TYPEN = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'] as const;
+/** Erstes Format, das der Browser aufnehmen kann (MediaRecorder.isTypeSupported), sonst null (dann wählt der Browser selbst). */
+export function aufnahmeTyp(unterstuetzt: (t: string) => boolean): string | null {
+  for (const t of AUFNAHME_TYPEN) { try { if (unterstuetzt(t)) return t; } catch { /* nächstes Format */ } }
+  return null;
+}
+/** Fehlertexte der Aufnahme (SPEC 5, wörtlich) */
+export const AUFNAHME_FEHLER = {
+  erlaubnis: 'Mikrofon nicht erlaubt. Erlaube es in den Einstellungen deines Geräts für diese Seite, oder tippe den Text.',
+  leer: 'Nichts verstanden. Bitte noch einmal und etwas näher am Mikrofon sprechen.',
+  umwandeln: 'Umwandeln hat nicht geklappt. Der Ton ist gelöscht. Bitte noch einmal aufnehmen oder tippen.',
+} as const;
+/** Sekunden als „m:ss“ (Umwandeln: „0:04“). */
+export const minSek = (sek: number): string => { const s = Math.max(0, Math.floor(sek)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+/** Zeit der Aufnahme: „0:07“, ab 1:45 „noch 15 s“ (knapp). */
+export function aufnahmeZeit(sek: number): { text: string; knapp: boolean } {
+  const s = Math.max(0, Math.floor(sek));
+  if (s >= AUFNAHME_KNAPP_S) return { text: `noch ${Math.max(0, AUFNAHME_MAX_S - s)} s`, knapp: true };
+  return { text: minSek(s), knapp: false };
+}
+/** Höhe eines Pegel-Balkens (0,04 bis 1) aus dem RMS der letzten Messung (Wurzel, damit leise Sprache sichtbar ist). */
+export const pegelAus = (rms: number): number => (Number.isFinite(rms) && rms > 0 ? Math.min(1, Math.max(0.04, Math.sqrt(rms) * 2)) : 0.04);
+/** Umgewandelten Text an das Feld hängen (mit Leerzeichen), höchstens MAX_ZEICHEN – der Text wird geprüft, nie selbst gesendet. */
+export function mitSprache(alt: string, neu: string): string {
+  const n = neu.trim();
+  if (!n) return alt;
+  const a = alt.trimEnd();
+  return (a ? `${a} ${n}` : n).slice(0, MAX_ZEICHEN);
+}

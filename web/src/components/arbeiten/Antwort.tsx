@@ -2,8 +2,7 @@
 // eigene Antwort, Senden in zwei Schritten (wählen, dann „Antwort senden“). Zustände: Entwurf → Wird gesendet → Gesendet → Angekommen;
 // Fehler mit „Erneut senden“ (Text bleibt); geänderte Frage (neu lesen, Entwurf bleibt); schon beantwortet; nur lesen.
 // Zwei Größen: voll (Inbox-Detail) und kompakt (Ebene „Als Nächstes“, Projekt). SPEC D1k Abschnitt 3; Logik in data/arbeiten.ts.
-// Das Mikrofon im Feld kommt mit der Sprachaufnahme (Aufgabe 14); bis dahin versprechen Platzhalter und Hinweis kein Sprechen
-// (SPEC-Wortlaut „Kurz schreiben oder sprechen“ / „Schreib oder sprich zuerst …“ kommt mit dem Mikrofon zurück).
+// Mikrofon im Feld (KurzFeld, SPEC 5) nur mit Sprache auf der Instanz; nur dann nennen Platzhalter und Hinweis das Sprechen.
 import { useId, useState } from 'react';
 import type { InboxEintrag } from '../../api/typen';
 import { schreiben } from '../../api/client';
@@ -70,7 +69,7 @@ export function AntwortKachel({ e, kompakt = false, konflikt = null }: { e: Inbo
 export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, onGesendet }: {
   e: InboxEintrag; kompakt?: boolean; autoFocus?: boolean; onGesendet?: (warnung: string | null) => void;
 }) {
-  const { darf } = useSchreiben();
+  const { darf, sprache } = useSchreiben();
   const { neuLaden } = useDaten();
   const gid = useId();
   // Eintrag aus der Antwort des Servers (Erfolg oder 409): gilt, bis der Kern mindestens so neu ist.
@@ -155,8 +154,8 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
         </div>
       )}
       <KurzFeld label={opts.length ? 'Eigene Antwort (optional)' : info ? 'Rückfrage oder Notiz' : 'Antworttext'} wert={text} setWert={(s) => { setText(s); setLeer(false); }}
-        platzhalter={opts.length ? 'z. B. „Ja, aber erst nach dem Test“' : 'Kurz schreiben'} kompakt={kompakt} onEnter={() => void senden()} autoFocus={autoFocus} />
-      {leer && <p className="antw__leer" role="alert"><Icon name="info" size={16} />{opts.length ? 'Wähle eine Option oder schreib eine kurze Antwort.' : 'Schreib zuerst eine kurze Antwort.'}</p>}
+        platzhalter={opts.length ? 'z. B. „Ja, aber erst nach dem Test“' : sprache ? 'Kurz schreiben oder sprechen' : 'Kurz schreiben'} kompakt={kompakt} onEnter={() => void senden()} autoFocus={autoFocus} />
+      {leer && <p className="antw__leer" role="alert"><Icon name="info" size={16} />{opts.length ? 'Wähle eine Option oder schreib eine kurze Antwort.' : sprache ? 'Schreib oder sprich zuerst eine kurze Antwort.' : 'Schreib zuerst eine kurze Antwort.'}</p>}
       {fehler && <FehlerZeile f={fehler} onErneut={() => void senden()} />}
       {sperre.gesperrt && <p className="antw__leer"><Icon name="info" size={16} />Bitte erst prüfen, dann senden.</p>}
       <div className="antw__fuss">

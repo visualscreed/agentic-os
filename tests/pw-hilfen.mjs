@@ -28,15 +28,27 @@ const PW_DIR = path.resolve(process.env.PW_DIR || path.join(REPO, '.tmp/pw'));
  *    `boteModus(m)` setzt dessen Modus), die Hooks samt Deploy-Wache werden ins Test-HQ installiert (werkzeuge/installieren.cjs --hooks).
  *  - `heimVon`: eine zweite Instanz auf demselben Wegwerf-Home (eigener Zustand `zustandName`), z. B. die lesende mit `extra: { tailnet_url }`
  *    und – wie im Release – `ticket_schluessel_datei` auf die Schlüsseldatei der schreibenden Instanz.
- *  - `post(pfad, json)`: schreibende Anfrage wie der Browser (Sitzung, Origin); `geraet`: der Software-Passkey (für passkeyImBrowser). */
-export async function starteInstanz(web, name = 'pw', { registerProjekte, projekte, namen, extra = {}, schreiben = false, heimVon = null, zustandName = name, boteZustellMs } = {}) {
+ *  - `post(pfad, json)`: schreibende Anfrage wie der Browser (Sitzung, Origin); `geraet`: der Software-Passkey (für passkeyImBrowser).
+ *  - `sprache: true` (Aufgabe 14, nur mit `schreiben`): Spracheingabe mit falschem ffmpeg und falschem Whisper (tests/daten/falsches-*.mjs
+ *    unter <heim>/bin/sprache, nie ein echtes Modell); `spracheModus(m)` setzt dessen Modus (ok | leer | fehler | langsam | haengt). */
+export async function starteInstanz(web, name = 'pw', { registerProjekte, projekte, namen, extra = {}, schreiben = false, sprache = false, heimVon = null, zustandName = name, boteZustellMs } = {}) {
   if (!fs.existsSync(path.join(web, 'index.html'))) throw new Error('Build fehlt: ' + web);
   const f = heimVon ? heimVon.f : baueHeim(name, { registerProjekte, projekte, namen });
   const port = await frei();
   const origin = `http://localhost:${port}`;
   const bin = path.join(f.heim, 'bin');
   const zustand = path.join(f.heim, '.local/share/agentic-os', zustandName);
-  const schreibBlock = schreiben ? { schreiben: { aktiv: true, claude: path.join(bin, 'claude') } } : {};
+  const sprachOrt = path.join(bin, 'sprache');
+  const spracheBlock = sprache ? { sprache: { python: path.join(sprachOrt, 'python'), ffmpeg: path.join(sprachOrt, 'ffmpeg'), modell: 'small', woerter: [] } } : {};
+  const schreibBlock = schreiben ? { schreiben: { aktiv: true, claude: path.join(bin, 'claude'), ...spracheBlock } } : {};
+  if (sprache && !fs.existsSync(path.join(sprachOrt, 'python'))) {
+    fs.mkdirSync(sprachOrt, { recursive: true });
+    for (const [quelle, ziel] of [['falsches-whisper.mjs', 'python'], ['falsches-ffmpeg.mjs', 'ffmpeg']]) {
+      const z = fs.readFileSync(path.join(REPO, 'tests/daten', quelle), 'utf8').split('\n'); z[0] = `#!${process.execPath}`;
+      fs.writeFileSync(path.join(sprachOrt, ziel), z.join('\n'), { mode: 0o700 });
+    }
+    fs.writeFileSync(path.join(sprachOrt, 'modus.txt'), 'ok');
+  }
   if (schreiben && !heimVon) { // eine zweite Instanz im selben Home nutzt Bote-Attrappe und Hooks der ersten (cockpit-dienst.json zeigt auf deren Zustand)
     fs.mkdirSync(bin, { recursive: true });
     const quelle = fs.readFileSync(path.join(REPO, 'tests/daten/falscher-claude.mjs'), 'utf8').split('\n');
@@ -86,8 +98,9 @@ export async function starteInstanz(web, name = 'pw', { registerProjekte, projek
   const scanne = () => app.index.scanne();
   const post = (pfad, json) => hole(pfad, json, { cookie });
   const boteModus = (m) => fs.writeFileSync(path.join(bin, 'modus.txt'), m);
+  const spracheModus = (m) => fs.writeFileSync(path.join(sprachOrt, 'modus.txt'), m);
   return {
-    origin, kopf, register, schreibeRegister, scanne, post, geraet, browserGeraet, zaehler, neueSitzung, config, f, heim: f.heim, ids: f.ids, boteModus,
+    origin, kopf, register, schreibeRegister, scanne, post, geraet, browserGeraet, zaehler, neueSitzung, config, f, heim: f.heim, ids: f.ids, boteModus, spracheModus,
     stopp: async () => { await app.schliesse(); if (!heimVon) aufraeumen(f.heim); },
   };
 }
@@ -111,14 +124,16 @@ export async function passkeyImBrowser(page, s, { automatisch = true, geprueft =
   return { cdp, id, setze };
 }
 
-/** Browser starten: 'chromium' (Software-WebGL, wie die Belege) oder 'webkit'. */
-export async function starteBrowser(art = 'chromium') {
+/** Browser starten: 'chromium' (Software-WebGL, wie die Belege) oder 'webkit'. `mikrofon: true` (nur Chromium): Ersatz-Mikrofon
+ *  (Piepton) ohne Abfrage – für die Belege der Spracheingabe. */
+export async function starteBrowser(art = 'chromium', { mikrofon = false } = {}) {
   let pw;
   process.env.PLAYWRIGHT_BROWSERS_PATH ||= path.join(PW_DIR, 'browsers'); // muss vor dem Laden von Playwright stehen
   try { pw = createRequire(path.join(PW_DIR, 'package.json'))('playwright'); }
   catch { throw new Error(`Playwright fehlt unter ${PW_DIR} (PW_DIR setzen oder dort installieren, siehe Kopf von tests/pw-hilfen.mjs)`); }
   if (art === 'webkit') return pw.webkit.launch();
-  return pw.chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-gpu-compositing', '--force-color-profile=srgb', '--hide-scrollbars', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] });
+  return pw.chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-gpu-compositing', '--force-color-profile=srgb', '--hide-scrollbars', '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+    ...(mikrofon ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : [])] });
 }
 
 /** Seite in Gerätegröße (Handy: Touch, grober Zeiger). Die Kopfzeilen der Anmeldung gehen bei jeder Anfrage mit. `ruhig`: reduzierte Bewegung (Orbit bleibt 2D).

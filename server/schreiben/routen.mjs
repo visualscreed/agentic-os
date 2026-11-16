@@ -1,7 +1,8 @@
 // Verteiler der schreibenden Wege (POST unter /api). Jeder Weg läuft erst durch das Schreib-Tor (tor.mjs) und die
 // Häufigkeit (20 je Minute und Sitzung). Danach: Antwort (POST /api/inbox/:id/antwort) und Auftrag (POST /api/auftrag)
 // über den Inbox-Schreiber (inbox.mjs), „erneut anstoßen“ (POST /api/zustellung/:id/erneut) über den Boten (bote.mjs),
-// Einmal-Ticket (POST /api/ticket/:id/challenge|freigabe|ablehnung|zurueckziehen, Aufgabe 7) über ticket-wege.mjs.
+// Einmal-Ticket (POST /api/ticket/:id/challenge|freigabe|ablehnung|zurueckziehen, Aufgabe 7) über ticket-wege.mjs,
+// Sprache (POST /api/sprache, Aufgabe 14: Ton → Text zum Prüfen) über server/sprache.mjs.
 // Noch nicht belegte bekannte Wege antworten nach dem Tor mit 404; unbekannte Pfade
 // gibt behandle() mit false zurück (der Server antwortet 405).
 // Nach jedem Erfolg: Index neu einlesen (damit /api/kern die Änderung sofort zeigt), Ziel nach der gemeinsamen Regel
@@ -10,23 +11,27 @@ import { pruefeSchreibAnfrage } from './tor.mjs';
 import { liesRoh } from './inbox.mjs';
 import { erstelleTicketWege, TICKET_WEG } from './ticket-wege.mjs';
 import { zielSlug, leseRegister, echtHash } from '../gemeinsam.mjs';
+import { TON_TYPEN, MAX_TON, grundTyp } from '../sprache.mjs';
 
 const KENNUNG = '[A-Za-z0-9_-]{1,120}';
 const ANTWORT = new RegExp(`^/api/inbox/(${KENNUNG})/antwort$`);
 const AUFTRAG = /^\/api\/auftrag$/;
 const ERNEUT = new RegExp(`^/api/zustellung/(${KENNUNG})/erneut$`);
+const SPRACHE = /^\/api\/sprache$/;
 /** Bekannte schreibende Wege mit ihrer Inhaltsart (Sprache: Ton, sonst JSON). */
 const WEGE = [
   { muster: ANTWORT, art: 'json' },
   { muster: AUFTRAG, art: 'json' },
   { muster: ERNEUT, art: 'json' },
   { muster: new RegExp(`^/api/ticket/${KENNUNG}/[a-z-]{1,20}$`), art: 'json' },
-  { muster: /^\/api\/sprache$/, art: 'ton' },
+  { muster: SPRACHE, art: 'ton' },
 ];
 export const SCHREIBEN_PRO_MINUTE = 20;
 /** Kurzfeld (Antworttext, Auftrag): höchstens so viele Zeichen (SPEC). */
 export const MAX_ZEICHEN = 600;
 const MAX_KOERPER = 8 * 1024;
+/** Sprache: höchstens so viele Umwandlungen je Minute und Sitzung, und je Sitzung nur eine gleichzeitig. */
+export const SPRACHE_PRO_MINUTE = 6;
 
 /**
  * abh: { config, weg?, index, schreiber, zustellung, bote, anreichern, passkeys?, zustand?, uhr?, log }.
@@ -34,10 +39,12 @@ const MAX_KOERPER = 8 * 1024;
  *   anreichern (stand) → Inbox-Einträge mit zustellung, ergebnis, echt, ticket (server/schreiben/kern.mjs).
  *   bote       { wecke(id, slug, anlass), erneut(id): boolean } (server/schreiben/bote.mjs).
  *   passkeys, zustand  für das Einmal-Ticket (server/auth/passkey.mjs, Schlüsseldatei im Zustand).
- * hilfen: { sendeJson, rate, leseJson } aus server/http/server.mjs.
+ *   sprache    { wandle(ton, mime) } (server/sprache.mjs) oder null (ohne schreiben.sprache → 403 sprache_aus).
+ * hilfen: { sendeJson, rate, leseJson, leseRoh } aus server/http/server.mjs.
  */
 export function erstelleSchreibRouten(abh) {
-  const { config, weg = null, index, schreiber, zustellung, bote, anreichern, passkeys = null, zustand = null, uhr = () => Date.now(), log } = abh;
+  const { config, weg = null, index, schreiber, zustellung, bote, anreichern, passkeys = null, zustand = null, sprache = null, uhr = () => Date.now(), log } = abh;
+  const spracheLaeuft = new Set(); // Sitzungen mit laufender Umwandlung
 
   /** Öffentlicher, angereicherter Eintrag aus dem aktuellen Stand des Index (oder null). */
   const eintragAus = (id) => {
@@ -140,6 +147,34 @@ export function erstelleSchreibRouten(abh) {
     return hilfen.sendeJson(req, res, 200, { ok: true });
   }
 
+  /**
+   * POST /api/sprache (Körper = Ton, Content-Type audio/webm|mp4|ogg|mpeg, auch mit Parametern) → 200 { text, dauer_ms }
+   * (leerer Text = nichts verstanden). Reihenfolge nach dem Tor: 403 sprache_aus · 415 inhaltstyp · 413 zu_gross / 400 eingabe
+   * (nach Content-Length, vor dem Zählen) · 429 zu_oft (schon eine Umwandlung dieser Sitzung, dann 6 je Minute) · Körper lesen ·
+   * 500 umwandeln. Der Text wird nicht gespeichert und nicht protokolliert; er geht nur in dieser Antwort zurück.
+   */
+  async function spracheWeg(req, res, m, hilfen, ctx) {
+    if (!sprache) return hilfen.sendeJson(req, res, 403, { fehler: 'sprache_aus' });
+    const mime = String(req.headers['content-type'] || '');
+    if (!Object.hasOwn(TON_TYPEN, grundTyp(mime))) return hilfen.sendeJson(req, res, 415, { fehler: 'inhaltstyp' });
+    const laenge = req.headers['content-length'] === undefined ? null : Number(req.headers['content-length']);
+    if (laenge !== null && laenge > MAX_TON) return hilfen.sendeJson(req, res, 413, { fehler: 'zu_gross' });
+    if (laenge === 0) return hilfen.sendeJson(req, res, 400, { fehler: 'eingabe' });
+    // Sitzung vor jedem await als laufend merken (zwei gleichzeitige Anfragen: die zweite sieht die erste sicher)
+    const sid = ctx.sitzung.id;
+    if (spracheLaeuft.has(sid)) return hilfen.sendeJson(req, res, 429, { fehler: 'zu_oft' }, { 'Retry-After': '10' });
+    if (!hilfen.rate(sid, 'sprache', SPRACHE_PRO_MINUTE)) return hilfen.sendeJson(req, res, 429, { fehler: 'zu_oft' }, { 'Retry-After': '30' });
+    spracheLaeuft.add(sid);
+    try {
+      let ton;
+      try { ton = await hilfen.leseRoh(req, MAX_TON); } catch (err) { return hilfen.sendeJson(req, res, err.status === 413 ? 413 : 400, { fehler: err.status === 413 ? 'zu_gross' : 'eingabe' }); }
+      if (!ton.length) return hilfen.sendeJson(req, res, 400, { fehler: 'eingabe' });
+      let r;
+      try { r = await sprache.wandle(ton, mime); } catch { return hilfen.sendeJson(req, res, 500, { fehler: 'umwandeln' }); }
+      return hilfen.sendeJson(req, res, 200, { text: r.text, dauer_ms: r.dauer_ms });
+    } finally { spracheLaeuft.delete(sid); }
+  }
+
   /** 409 mit dem aktuellen Eintrag (nach frischem Einlesen). */
   async function konflikt(req, res, id, fehlerCode, hilfen) {
     await index.scanne();
@@ -153,6 +188,7 @@ export function erstelleSchreibRouten(abh) {
     ...(schreiber ? [{ muster: ANTWORT, fn: antwortWeg }, { muster: AUFTRAG, fn: auftragWeg }] : []),
     ...(bote && typeof bote.erneut === 'function' ? [{ muster: ERNEUT, fn: erneutWeg }] : []),
     ...(ticketWeg ? [{ muster: TICKET_WEG, fn: ticketWeg }] : []),
+    { muster: SPRACHE, fn: spracheWeg },
   ];
 
   return {
@@ -167,7 +203,7 @@ export function erstelleSchreibRouten(abh) {
       else {
         for (const e of echteWege) {
           const m = e.muster.exec(pfad);
-          if (m) { await e.fn(req, res, m, hilfen); return true; }
+          if (m) { await e.fn(req, res, m, hilfen, ctx); return true; }
         }
       }
       hilfen.sendeJson(req, res, 404, { fehler: 'nicht_gefunden' });

@@ -66,10 +66,12 @@
 .kfeld__fehler { display: flex; align-items: flex-start; gap: 6px; font-size: 14px; line-height: 1.4; color: var(--s-fehler-ink); } .kfeld__fehler .ic { margin-top: 2px; flex: none; }
 
 /* Aufnahme: ersetzt das Feld in gleicher Höhe (52 px) */
-.aufn-w { display: grid; gap: 6px; min-width: 0; }
+.aufn-w { display: grid; gap: 6px; min-width: 0; container-type: inline-size; }
 .antw > *, .kfeld > *, .auftr > *, .tk__unten > *, .parb > * { min-width: 0; }
 .aufn__abi { display: none; }
-@media (max-width: 479.98px) { .aufn__abt { display: none; } .aufn__abi { display: block; } .aufn__ab { width: 44px; padding: 0; display: grid; place-items: center; } }
+/* Schmale Leiste (Handy < 480 px, schmale Spalte „Als Nächstes“ am Desktop): in der Aufnahme ✕ (44 px) statt „Abbrechen“;
+   beim Umwandeln ist Platz für das Wort (Knopf ohne Symbol). Gemessen an der Leiste selbst, nicht am Fenster. */
+@container (max-width: 419.98px) { .aufn__abt { display: none; } .aufn__abi { display: block; } .aufn--nimmt_auf .aufn__ab { width: 44px; padding: 0; display: grid; place-items: center; } }
 .aufn { min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 3px 3px 3px 14px; border-radius: var(--r-m); border: 1px solid color-mix(in srgb, var(--s-fehler) 55%, var(--line-strong)); background: color-mix(in srgb, var(--s-fehler) 7%, var(--panel)); }
 .aufn--wandelt, .aufn--fragt { border-color: var(--line-strong); background: var(--panel); }
 .aufn__punkt { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--s-fehler); box-shadow: 0 0 0 4px var(--s-fehler-soft); animation: aufn-puls 1.4s ease-in-out infinite; }

@@ -35,6 +35,7 @@ import { erstelleBote, boteEinstellungen } from '../schreiben/bote.mjs';
 import { reichereAn } from '../schreiben/kern.mjs';
 import { schreibeTicketSchluessel, pruefSchluessel } from '../auth/ticket.mjs';
 import { erstelleKind } from '../kind.mjs';
+import { erstelleSprache } from '../sprache.mjs';
 
 const REPO = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VERSION = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version;
@@ -77,8 +78,13 @@ export function erstelleApp(config, opts = {}) {
     zustellung: zustellung.alle(), auftraegeEcht: echtListe(zustand, AUFTRAEGE_ECHT), antwortenEcht: echtListe(zustand, ANTWORTEN_ECHT),
     pruefwerte: s.inboxPruefwerte, ticketSchluessel: pruefSchluessel(config, zustand), marke: (id) => markeZeit(config.home, id), jetzt: uhr(),
   });
+  // Sprache (Aufgabe 14): nur mit schreiben.sprache. opts.spracheZeitlimitMs: nur Tests (Zeitlimit der Umwandlung).
+  const sprache = config.schreiben.sprache ? erstelleSprache({
+    config, kind, zustand, log, register: () => { try { return leseRegister(config.register); } catch { return null; } },
+    ...(opts.spracheZeitlimitMs ? { zeitlimit_ms: opts.spracheZeitlimitMs } : {}),
+  }) : null;
   // opts.schreibRouten: nur Tests – ein Weg, der nach Tor und Häufigkeit antwortet (anstelle der echten Wege).
-  const routen = erstelleSchreibRouten({ config, weg: opts.schreibRouten || null, index, schreiber, zustellung, bote, anreichern, passkeys, zustand, uhr, log });
+  const routen = erstelleSchreibRouten({ config, weg: opts.schreibRouten || null, index, schreiber, zustellung, bote, anreichern, passkeys, zustand, sprache, uhr, log });
   const statisch = ladeStatisch(config.web || path.join(REPO, 'web', 'dist'));
   const cookieName = `__Host-aos-${config.mandant}`;
   const basis = grundKopfzeilen(config);
@@ -131,6 +137,19 @@ export function erstelleApp(config, opts = {}) {
         try { const j = JSON.parse(Buffer.concat(teile).toString('utf8') || '{}'); ok(j && typeof j === 'object' && !Array.isArray(j) ? j : {}); } catch { fehler(Object.assign(new Error('json'), { status: 400 })); }
       });
       req.on('error', () => fehler(Object.assign(new Error('abbruch'), { status: 400 })));
+    });
+  }
+
+  /** Roher Körper (Ton für /api/sprache) als Buffer, höchstens `max` Bytes; größer → Fehler 413 (die Antwort geht noch sauber hinaus,
+   *  ab dem Doppelten wird die Verbindung getrennt). Den Inhaltstyp prüft vorher das Schreib-Tor. */
+  function leseRoh(req, max) {
+    return new Promise((ok, fehler) => {
+      const teile = []; let n = 0;
+      req.on('data', (d) => { n += d.length; if (n > 2 * max) req.destroy(); else if (n <= max) teile.push(d); });
+      req.on('end', () => (n > max ? fehler(Object.assign(new Error('gross'), { status: 413 })) : ok(Buffer.concat(teile))));
+      req.on('error', () => fehler(Object.assign(new Error('abbruch'), { status: 400 })));
+      // getrennt (zu groß oder vom Gerät abgebrochen): ohne „end“ – das Versprechen muss trotzdem enden (sonst bliebe die Sitzung „laufend“)
+      req.on('close', () => fehler(Object.assign(new Error('abbruch'), { status: 400 })));
     });
   }
 
@@ -350,7 +369,7 @@ export function erstelleApp(config, opts = {}) {
 
     if (req.method === 'POST') {
       if (pfad !== '/api/suche/gedaechtnis') {
-        if (await routen.behandle(req, res, pfad, ctx, { sendeJson, rate, leseJson })) return res.statusCode;
+        if (await routen.behandle(req, res, pfad, ctx, { sendeJson, rate, leseJson, leseRoh })) return res.statusCode;
         return sendeJson(req, res, 405, { fehler: 'methode' }, { Allow: 'GET' });
       }
       if (req.headers.origin !== config.auth.origin) return sendeJson(req, res, 403, { fehler: 'herkunft' });

@@ -1,14 +1,15 @@
 // D1k „Im Cockpit arbeiten“ – gemeinsame Bausteine: Schreibrecht der Instanz, Ziel-Marke, Zustell-Zeile, Fehlerzeile, Zustell-Wache,
 // Kurzfeld, Hinweis „Nur lesen“. SPEC D1k Abschnitte 3, 8 und 15.1. Texte und Regeln kommen aus data/arbeiten.ts (rein, getestet).
-// Stile: styles/arbeiten.css. Das Mikrofon im Kurzfeld kommt erst mit der Sprachaufnahme (eigene Aufgabe).
+// Stile: styles/arbeiten.css. Das Mikrofon im Kurzfeld (SPEC 5, Aufnahme in Sprache.tsx) nur mit useSchreiben().sprache.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useDaten, useKern } from '../../data/Daten';
 import type { Zustellung } from '../../api/typen';
 import { projektName } from '../../data/ableitungen';
-import { MAX_ZEICHEN, TIPP_SPERRE_MS, WACHE_MAX_MS, WACHE_TAKT_MS, beobachtet, nochmalMoeglich, tippFrei, zustellText, type SendeFehler } from '../../data/arbeiten';
+import { MAX_ZEICHEN, TIPP_SPERRE_MS, WACHE_MAX_MS, WACHE_TAKT_MS, beobachtet, mitSprache, nochmalMoeglich, tippFrei, zustellText, type SendeFehler } from '../../data/arbeiten';
 import { time } from '../../lib/time';
 import { Icon } from '../Icon';
 import { ProjektMark } from '../ProjektMark';
+import { AufnahmeLeiste, useAufnahme } from './Sprache';
 
 export { MAX_ZEICHEN };
 export { fehlerText, type SendeFehler } from '../../data/arbeiten';
@@ -129,27 +130,45 @@ export function ZustellWache() {
 }
 
 /** Kurzfeld: sichtbares Label, Textfeld (wächst bis 148 px, kompakt 120 px), höchstens MAX_ZEICHEN; ab 500 Zeichen „noch N Zeichen“,
- *  ab 580 in Bernstein. ⌘/Strg + Enter sendet (onEnter). */
-export function KurzFeld({ label, wert, setWert, platzhalter, kompakt = false, onEnter, autoFocus = false, hinweis, gesperrt = false }: {
+ *  ab 580 in Bernstein. ⌘/Strg + Enter sendet (onEnter).
+ *  Mikrofon (SPEC 5) rechts im Feld nur, wenn die Instanz Sprache hat (useSchreiben().sprache) und `mitMic` nicht aus ist: Während der
+ *  Aufnahme steht die AufnahmeLeiste an Stelle des Feldes; der umgewandelte Text wird angehängt (mitSprache), der Rand wird Bernstein
+ *  mit „Aus Sprache umgewandelt · bitte prüfen“, bis zur ersten Änderung oder zum Senden. Gesendet wird nie von selbst. */
+export function KurzFeld({ label, wert, setWert, platzhalter, kompakt = false, onEnter, autoFocus = false, hinweis, gesperrt = false, mitMic = true }: {
   label: string; wert: string; setWert: (s: string) => void; platzhalter: string; kompakt?: boolean;
-  onEnter?: () => void; autoFocus?: boolean; hinweis?: ReactNode; gesperrt?: boolean;
+  onEnter?: () => void; autoFocus?: boolean; hinweis?: ReactNode; gesperrt?: boolean; mitMic?: boolean;
 }) {
   const id = useId();
   const ta = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { const el = ta.current; if (!el) return; el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, kompakt ? 120 : 148) + 'px'; }, [wert, kompakt]);
+  const { sprache } = useSchreiben();
+  const mic = mitMic && sprache && !gesperrt;
+  // Text, wie er nach dem Umwandeln im Feld stand: Solange das Feld genau das zeigt, gilt „bitte prüfen“.
+  const [gesprochen, setGesprochen] = useState<string | null>(null);
+  const a = useAufnahme({ onText: (t) => {
+    const neu = mitSprache(wert, t); setWert(neu); setGesprochen(neu);
+    requestAnimationFrame(() => { const el = ta.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+  } });
+  useEffect(() => { if (gesperrt) setGesprochen(null); }, [gesperrt]);
+  const ausSprache = gesprochen !== null && gesprochen === wert;
+  const leiste = a.zustand !== 'bereit';
+  useEffect(() => { const el = ta.current; if (!el) return; el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, kompakt ? 120 : 148) + 'px'; }, [wert, kompakt, leiste]);
   useEffect(() => { if (autoFocus) ta.current?.focus({ preventScroll: true }); }, [autoFocus]);
   const rest = MAX_ZEICHEN - wert.length;
   return (
-    <div className={`kfeld${kompakt ? ' kfeld--kompakt' : ''}`}>
+    <div className={`kfeld${kompakt ? ' kfeld--kompakt' : ''}${ausSprache ? ' kfeld--sprache' : ''}`} data-aufnahme={a.zustand}>
       <label className="kfeld__label" htmlFor={id}>{label}</label>
-      <div className="kfeld__box">
-        <textarea id={id} ref={ta} className="kfeld__ta" rows={1} maxLength={MAX_ZEICHEN} value={wert} placeholder={platzhalter} enterKeyHint="send" disabled={gesperrt}
-          onChange={(e) => setWert(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && onEnter) { e.preventDefault(); onEnter(); } }} />
-      </div>
-      {(rest < 100 || hinweis) && (
+      {leiste ? <AufnahmeLeiste a={a} /> : (
+        <div className="kfeld__box">
+          <textarea id={id} ref={ta} className="kfeld__ta" rows={1} maxLength={MAX_ZEICHEN} value={wert} placeholder={platzhalter} enterKeyHint="send" disabled={gesperrt}
+            onChange={(e) => setWert(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && onEnter) { e.preventDefault(); setGesprochen(null); onEnter(); } }} />
+          {mic && <button type="button" className="kfeld__mic" onClick={a.starte} aria-label="Sprechen statt tippen"><Icon name="mic" size={22} /></button>}
+        </div>
+      )}
+      {a.fehler && !leiste && <p className="kfeld__fehler" role="alert"><Icon name="alert" size={16} />{a.fehler}</p>}
+      {!leiste && (ausSprache || rest < 100 || hinweis) && (
         <p className="kfeld__fuss">
-          {hinweis ? <span>{hinweis}</span> : <span />}
+          {ausSprache ? <span className="kfeld__sprache"><Icon name="mic" size={14} />Aus Sprache umgewandelt · bitte prüfen</span> : hinweis ? <span>{hinweis}</span> : <span />}
           {rest < 100 && <span className={`kfeld__rest${rest < 20 ? ' is-knapp' : ''}`}>noch {rest} Zeichen</span>}
         </p>
       )}

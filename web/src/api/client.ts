@@ -85,6 +85,14 @@ export const schreiben = {
   ticketFreigabe: (id: string, d: { vorgang: string; antwort: AuthenticationResponseJSON }) => sende<{ eintrag: InboxEintrag }>(`/api/ticket/${k(id)}/freigabe`, d),
   ticketAblehnung: (id: string, grund: string) => sende<{ eintrag: InboxEintrag }>(`/api/ticket/${k(id)}/ablehnung`, { grund }),
   ticketZurueck: (id: string) => sende<{ eintrag: InboxEintrag }>(`/api/ticket/${k(id)}/zurueckziehen`, {}),
+  /** Ton → Text zum Prüfen (SPEC 5). Körper = Ton mit eigenem Content-Type (audio/mp4, audio/webm;codecs=opus …), höchstens 5 MB.
+   *  Leerer Text = nichts verstanden. Der Server löscht den Ton nach dem Umwandeln. */
+  sprache: async (ton: Blob, signal?: AbortSignal) => {
+    const r = await fetch('/api/sprache', { method: 'POST', credentials: 'same-origin', signal, headers: { 'Content-Type': ton.type || 'audio/webm', Accept: 'application/json' }, body: ton });
+    const j = await koerper(r);
+    if (!r.ok) throw fehlerAus(r, j, true);
+    return j as { text: string; dauer_ms: number };
+  },
 };
 /** Adresse einer Datei aus dem Index (Bild, PDF, Video, Dokument). HTML und Markdown gibt es hier bewusst nicht. */
 export const dateiUrl = (id: string) => '/f/' + encodeURIComponent(id);

@@ -92,7 +92,7 @@ test('Restzeit und Gerätename', () => {
   assert.equal(W.passkeyName('Mozilla/5.0 (X11; Linux x86_64)', 0), 'Passkey');
 });
 
-test('Regeln im Code: kein Mock, keine Schalttafel, keine Unschärfe in arbeiten.css, kein „Coder“ als Text (K-H3), Mikrofon erst mit Aufgabe 14', () => {
+test('Regeln im Code: kein Mock, keine Schalttafel, keine Unschärfe in arbeiten.css, kein „Coder“ als Text (K-H3), Mikrofon nur mit useSchreiben().sprache', () => {
   const css = fs.readFileSync(path.join(WEB, 'src/styles/arbeiten.css'), 'utf8');
   assert.ok(!/backdrop-filter|PROTOTYP|faceid-sim/.test(css));
   for (const p of tsxDateien()) {
@@ -100,7 +100,16 @@ test('Regeln im Code: kein Mock, keine Schalttafel, keine Unschärfe in arbeiten
     assert.ok(!/proto\/|MOCK|ProtoPanel|BEISPIEL/.test(s), p);
     assert.ok(!/>[^<{]*\bCoder\b/.test(s), p);
   }
-  assert.ok(!/useAufnahme|kfeld__mic|from '\.\/Sprache'/.test(fs.readFileSync(path.join(WEB, 'src/components/arbeiten/basis.tsx'), 'utf8')));
+  const basis = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/basis.tsx'), 'utf8');
+  assert.match(basis, /sprache\s*&&[^;]*kfeld__mic|mitMic/);
+  // Das Mikrofon hängt am Schalter der Instanz (useSchreiben().sprache = darf && status.sprache), nie allein an der Eigenschaft
+  assert.match(basis, /const mic = mitMic && sprache && !gesperrt;/);
+  assert.match(basis, /\{mic && <button type="button" className="kfeld__mic"/);
+  // Aufnahme echt gebaut: keine Nachbildung aus dem Prototyp
+  const sp = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Sprache.tsx'), 'utf8');
+  assert.ok(!/proto\(|beispiel|Math\.random|Math\.sin/.test(sp), 'keine nachgebildete Aufnahme');
+  for (const m of [/getUserMedia\(\{ audio: \{ echoCancellation: true, noiseSuppression: true \} \}\)/, /new MediaRecorder\(/, /createAnalyser\(\)/, /aufnahmeTyp\(/, /'pagehide'/, /schreiben\.sprache\(/])
+    assert.match(sp, m);
 });
 
 // ---------- Ergänzungen des Controllers (Aufgabe 9) ----------
@@ -192,7 +201,7 @@ test('Schreib-Client: Wege, Körper (mit Prüfwert der Frage und Ticket-Version)
       ['POST', `/api/ticket/${id}/zurueckziehen`, {}],
     ]);
     assert.ok(aufrufe.every((x) => x.kopf['Content-Type'] === 'application/json'));
-    assert.deepEqual(Object.keys(C.schreiben).sort(), ['antwort', 'auftrag', 'erneut', 'ticketAblehnung', 'ticketChallenge', 'ticketFreigabe', 'ticketZurueck']);
+    assert.deepEqual(Object.keys(C.schreiben).sort(), ['antwort', 'auftrag', 'erneut', 'sprache', 'ticketAblehnung', 'ticketChallenge', 'ticketFreigabe', 'ticketZurueck']);
     antwort = { status: 409, json: { fehler: 'frage_geaendert', eintrag: { id } } };
     const f = await C.schreiben.antwort(id, { option: null, text: 'x', version: 1, frage_pruefwert: 'd'.repeat(64) }).catch((e) => e);
     assert.ok(f instanceof C.ApiFehler);
@@ -332,9 +341,55 @@ test('Geänderte Frage: Wahl bleibt nur, wenn Kennung, Beschriftung und Beschrei
   assert.equal(W.nachAblehnung(W.sendeErgebnis({ status: 409, code: 'frage_geaendert', daten: { eintrag: neu } }), frage('f1'), entwurf).entwurf.option, null);
   assert.equal(W.nachAblehnung(W.sendeErgebnis({ status: 409, code: 'frage_geaendert', daten: { eintrag: neu } }), frage('f1'), { option: 'b', text: '' }).entwurf.option, 'b');
 });
-test('Bis zur Sprachaufnahme (Aufgabe 14) verspricht das Antwortfeld kein Sprechen', () => {
-  const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Antwort.tsx'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
-  assert.ok(!/sprechen|sprich/i.test(s), 'kein „sprechen“/„sprich“ im Antwortfeld');
+test('Sprechen nur mit Mikrofon: Platzhalter und Hinweise nennen das Sprechen nur, wenn useSchreiben().sprache gilt', () => {
+  for (const datei of ['Antwort.tsx', 'Auftrag.tsx']) {
+    const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten', datei), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    assert.match(s, /const \{[^}]*\bsprache\b[^}]*\} = useSchreiben\(\)/, datei);
+    for (const m of s.matchAll(/'[^']*(sprechen|sprich)[^']*'/gi)) assert.match(s.slice(Math.max(0, m.index - 30), m.index), /sprache \? $/, `${datei}: ${m[0]} nur mit sprache`);
+  }
+  const a = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Antwort.tsx'), 'utf8');
+  assert.ok(a.includes("sprache ? 'Kurz schreiben oder sprechen' : 'Kurz schreiben'") && a.includes("sprache ? 'Schreib oder sprich zuerst eine kurze Antwort.' : 'Schreib zuerst eine kurze Antwort.'"));
+  const u = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Auftrag.tsx'), 'utf8');
+  assert.ok(u.includes("sprache ? 'Kurz schreiben oder sprechen' : 'Kurz schreiben'") && u.includes("sprache ? 'Schreib oder sprich zuerst, was passieren soll.' : 'Schreib zuerst, was passieren soll.'"));
+});
+
+test('Aufnahme-Typ: iOS mp4 zuerst, sonst webm/opus, sonst null', () => {
+  assert.equal(W.aufnahmeTyp((t) => t === 'audio/mp4'), 'audio/mp4');
+  assert.equal(W.aufnahmeTyp((t) => t.startsWith('audio/webm')), 'audio/webm;codecs=opus');
+  assert.equal(W.aufnahmeTyp(() => false), null);
+  assert.equal(W.aufnahmeTyp((t) => { if (t === 'audio/mp4') throw new Error('x'); return t === 'audio/webm'; }), 'audio/webm');
+});
+
+test('Aufnahme: Zeit „0:07“ bzw. ab 1:45 „noch N s“, Pegel aus RMS, Text angehängt und gekürzt, Fehlertexte wörtlich (SPEC 5)', () => {
+  assert.deepEqual(W.aufnahmeZeit(7), { text: '0:07', knapp: false });
+  assert.deepEqual(W.aufnahmeZeit(104.9), { text: '1:44', knapp: false });
+  assert.deepEqual(W.aufnahmeZeit(105), { text: 'noch 15 s', knapp: true });
+  assert.deepEqual(W.aufnahmeZeit(130), { text: 'noch 0 s', knapp: true });
+  assert.deepEqual([W.minSek(0), W.minSek(4.6), W.minSek(125)], ['0:00', '0:04', '2:05']);
+  assert.equal(W.AUFNAHME_MAX_S, 120);
+  assert.equal(W.AUFNAHME_MAX_BYTES, 5 * 1024 * 1024);
+  assert.deepEqual([W.PEGEL_BALKEN, W.PEGEL_TAKT_MS], [28, 70]);
+  assert.deepEqual([W.pegelAus(0), W.pegelAus(NaN), W.pegelAus(0.0001), W.pegelAus(0.04), W.pegelAus(1)], [0.04, 0.04, 0.04, 0.4, 1]);
+  assert.equal(W.mitSprache('', ' Prüf bitte die Vorschau '), 'Prüf bitte die Vorschau');
+  assert.equal(W.mitSprache('Ja, Variante A.  ', 'Und bitte größer.'), 'Ja, Variante A. Und bitte größer.');
+  assert.equal(W.mitSprache('Ja', '  '), 'Ja');
+  assert.equal(W.mitSprache('x'.repeat(590), 'y'.repeat(50)).length, W.MAX_ZEICHEN);
+  assert.equal(W.AUFNAHME_FEHLER.erlaubnis, 'Mikrofon nicht erlaubt. Erlaube es in den Einstellungen deines Geräts für diese Seite, oder tippe den Text.');
+  assert.equal(W.AUFNAHME_FEHLER.leer, 'Nichts verstanden. Bitte noch einmal und etwas näher am Mikrofon sprechen.');
+  assert.equal(W.AUFNAHME_FEHLER.umwandeln, 'Umwandeln hat nicht geklappt. Der Ton ist gelöscht. Bitte noch einmal aufnehmen oder tippen.');
+});
+
+test('Schreib-Client: Sprache schickt den Ton roh mit seinem eigenen Inhaltstyp', async () => {
+  const alt = globalThis.fetch; let a = null;
+  globalThis.fetch = async (pfad, o) => { a = { pfad, o }; return new Response(JSON.stringify({ text: 'Hallo', dauer_ms: 900 }), { status: 200, headers: { 'Content-Type': 'application/json' } }); };
+  try {
+    const ton = new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/webm;codecs=opus' });
+    assert.deepEqual(await C.schreiben.sprache(ton), { text: 'Hallo', dauer_ms: 900 });
+    assert.deepEqual([a.pfad, a.o.method, a.o.headers['Content-Type'], a.o.body], ['/api/sprache', 'POST', 'audio/webm;codecs=opus', ton]);
+    globalThis.fetch = async () => new Response(JSON.stringify({ fehler: 'umwandeln' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+    const f = await C.schreiben.sprache(ton).catch((e) => e);
+    assert.ok(f instanceof C.ApiFehler && f.code === 'umwandeln');
+  } finally { globalThis.fetch = alt; }
 });
 
 // ---------- Aufgabe 11: „+“ Aufgabe, „Als Nächstes“, Projekt ----------
@@ -382,10 +437,11 @@ test('Auftrag an ein gesperrtes oder unbekanntes Ziel (400 ziel): eigener Text, 
   assert.equal(f.text, 'Nicht gesendet: An dieses Ziel kann das Cockpit keine Aufträge schicken. Dein Text ist noch da.');
   assert.equal(W.nochmalMoeglich(f), false);
 });
-test('Nur lesen: kein „+“, keine Taste A, Kapsel „Nur lesen“; bis Aufgabe 14 kein Mikrofon und kein „sprechen“ in der Eingabe', () => {
+test('Nur lesen: kein „+“, keine Taste A, Kapsel „Nur lesen“; Mikrofon und „sprechen“ nur über useSchreiben().sprache', () => {
   const au = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Auftrag.tsx'), 'utf8');
   assert.match(au, /export function PlusKnopf[\s\S]*?if \(!darf\) return null;/, 'PlusKnopf ohne Schreibrecht: nichts');
-  assert.ok(!/sprechen|sprich|mitMic|Sprache/i.test(au.replace(/^\s*\/\/.*$/gm, '').replace(/^\s*\/\*\*?[\s\S]*?\*\//gm, '')), 'kein Mikrofon, kein „sprechen“');
+  // Das Mikrofon kommt allein aus KurzFeld (dort an useSchreiben().sprache gebunden); die Eingabe schaltet es nicht selbst ein
+  assert.ok(!/mitMic|kfeld__mic|useAufnahme/.test(au), 'kein eigenes Mikrofon im Auftrag');
   const h = fs.readFileSync(path.join(WEB, 'src/views/Heute.tsx'), 'utf8');
   assert.match(h, /\{!darf && <span className="kopf__lesen"><Icon name="lock" size=\{13\} \/>Nur lesen<\/span>\}/);
   const o3 = fs.readFileSync(path.join(WEB, 'src/orbit/orbit3d/Orbit3D.tsx'), 'utf8');

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Browser-Belege Phase 2 (D1k „Im Cockpit arbeiten“), nicht Teil von `npm test`. Zusätzlich zu den reinen Funktionen aus Aufgabe 9–12 (F10).
-// Bilder `<ordner>/<breite>_<zustand>[-hell].png` für die Zustände aus SPEC D1k 12.4 (Bereiche 1, 2, 4, 5, 6; Bereich 3 Mikrofon kommt mit
-// Aufgabe 14) und zusätzliche Zustände der Umsetzung (Liste ZUSATZ, im README erklärt), Breiten 390 (dpr 2, als iPhone) und 1440, Dunkel
-// und Hell. Dazu die Prüftabelle im Browser: K-H2, K-H1, Konflikt-Zeile, Unschärfe, Tap-Flächen, Kontrast (tests/phase2-kontrast.py),
+// Bilder `<ordner>/<breite>_<zustand>[-hell].png` für die Zustände aus SPEC D1k 12.4 (Bereiche 1 bis 6; Bereich 3 Mikrofon seit Aufgabe 14,
+// allein mit `--nur mikrofon`) und zusätzliche Zustände der Umsetzung (Liste ZUSATZ, im README erklärt), Breiten 390 (dpr 2, als iPhone)
+// und 1440, Dunkel und Hell. Dazu die Prüftabelle im Browser: K-H2, K-H1, Konflikt-Zeile, Unschärfe, Tap-Flächen, Kontrast (tests/phase2-kontrast.py),
 // Ruhefassung, Fokus und Tipp-Sperre nach 409, Entwurf bleibt, Ersatzfeld-Kniff (Touch), 3D-„⊕“, Schreibwege der lesenden Instanz.
 //
 // Alles läuft über echte Server-Wege: schreibende Instanz (Tailscale, `schreiben.aktiv`) und lesende Instanz (`tailnet_url`,
@@ -10,6 +10,7 @@
 // tests/belege-namen.json, Agenten-Einträge per cockpit-inbox (tests/fixture.mjs, phase2Daten), Antworten, Aufträge und Tickets über
 // die Oberfläche bzw. die Schreib-Wege des Servers, Freigabe mit Passkey über einen virtuellen Authentifikator (CDP WebAuthn), Verbrauch
 // über die installierte Deploy-Wache im Test-HQ. Der Bote ist tests/daten/falscher-claude.mjs (nie ein echter claude, F18).
+// Mikrofon: Chromium mit Ersatz-Mikrofon (Piepton, ohne Abfrage), Umwandlung mit falschem ffmpeg/Whisper (tests/daten/falsches-*.mjs).
 // Netzfehler (Zustand „Nicht gesendet“, „Unklar, ob die Freigabe angekommen ist“) stellt der Browser nach (Anfrage abgebrochen).
 //
 // Aufruf:  npm run build && ORBIT_PRUEF=1 npm --prefix web run build
@@ -49,7 +50,7 @@ fs.rmSync(MESS, { recursive: true, force: true }); fs.mkdirSync(MESS, { recursiv
 // Texte in den D1k-Bausteinen (Kontrast) und Bedienelemente (Tap-Flächen), wie design-v11/prototype/tools/shots11.mjs und tapflaechen11.mjs
 const D1K = '.antw, .tk, .auftr, .unterw, .bezug, .auftr-d, .parb, .nurlesen, .o3hq, .core-plus, .zust, .kfeld, .wahl, .kopf__lesen, .next--antwort, .panel__aktionen, .fokus__aktionen, .row';
 const D1K_KLASSEN = ['antw', 'tk', 'auftr', 'unterw', 'bezug', 'auftr-d', 'parb', 'nurlesen', 'o3hq', 'core-plus', 'plus-hq', 'plus-projekt', 'zust', 'kfeld', 'wahl', 'kopf__lesen', 'zkap', 'next--antwort', 'tk__oben', 'tk__unten'];
-const TAP = ['.wahl__o', '.antw__senden', '.next__links a', '.panel__plus', '.auftr__x', '.auftr .antw__senden', '.tk__knoepfe .btn', '.tk__befehl summary', '.tk__t a', '.tk__zurueck', '.zust__btn', '.nurlesen__a', '.parb__mehr', '.parb__t', '.plus-projekt', '.plus-hq', '.next__weiter', '.wahl__mehr', '.auftr__neu', '.next__link'];
+const TAP = ['.kfeld__mic', '.aufn__ab', '.aufn__ok', '.wahl__o', '.antw__senden', '.next__links a', '.panel__plus', '.auftr__x', '.auftr .antw__senden', '.tk__knoepfe .btn', '.tk__befehl summary', '.tk__t a', '.tk__zurueck', '.zust__btn', '.nurlesen__a', '.parb__mehr', '.parb__t', '.plus-projekt', '.plus-hq', '.next__weiter', '.wahl__mehr', '.auftr__neu', '.next__link'];
 
 // ───────────── Instanzen und Testdaten ─────────────
 // Agentenliste wie im Mandanten nach dem Release D1j (Entscheidung 14.11.2026: „coder“ aufgelöst): Einträge von `coder` zeigt die
@@ -57,18 +58,18 @@ const TAP = ['.wahl__o', '.antw__senden', '.next__links a', '.panel__plus', '.au
 const AGENTEN = [{ id: 'hq', name: 'HQ', rolle: 'Hauptagent', kuerzel: 'H' }, { id: 'designer', name: 'Designer', rolle: 'Entwurf', kuerzel: 'D' },
   { id: 'researcher', name: 'Researcher', rolle: 'Recherche', kuerzel: 'R' }, { id: 'librarian', name: 'Librarian', rolle: 'Gedächtnis', kuerzel: 'L' }];
 const instanzen = [];
-const s = await starteInstanz(WEB, 'phase2-belege', { schreiben: true, projekte: 5, namen: NAMEN, extra: { agenten: AGENTEN } }); instanzen.push(s);
+const s = await starteInstanz(WEB, 'phase2-belege', { schreiben: true, sprache: true, projekte: 5, namen: NAMEN, extra: { agenten: AGENTEN } }); instanzen.push(s);
 const d = phase2Daten(s.f);
 // Lesende Instanz wie im Release: kein Schreiben, Link ins Tailnet, Ticket-Stand über die Schlüsseldatei der schreibenden Instanz
 const L = await starteInstanz(WEB, 'phase2-lesend', { heimVon: s, zustandName: 'lesend', extra: { agenten: AGENTEN, tailnet_url: TAILNET, ticket_schluessel_datei: path.join(s.config.zustand, 'ticket-schluessel.json') } }); instanzen.push(L);
 // … und ohne Schlüsseldatei (Ticket-Stand „unbekannt“)
 const L0 = await starteInstanz(WEB, 'phase2-lesend0', { heimVon: s, zustandName: 'lesend0', extra: { agenten: AGENTEN, tailnet_url: TAILNET } }); instanzen.push(L0);
 // Schreibende Instanz mit dem Belege-Build (3D), eigener Zustand, dieselbe Inbox
-const s3 = WEB3D ? await starteInstanz(WEB3D, 'phase2-drei', { schreiben: true, heimVon: s, zustandName: 'drei', extra: { agenten: AGENTEN } }) : null; if (s3) instanzen.push(s3);
+const s3 = WEB3D ? await starteInstanz(WEB3D, 'phase2-drei', { schreiben: true, sprache: true, heimVon: s, zustandName: 'drei', extra: { agenten: AGENTEN } }) : null; if (s3) instanzen.push(s3);
 const alle = () => Promise.all(instanzen.map((x) => x.scanne()));
 await alle();
 
-const browser = await starteBrowser('chromium');
+const browser = await starteBrowser('chromium', { mikrofon: true });
 const pruef = []; // Prüftabelle: { name, ok, wert }
 const merke = (name, ok, wert) => { pruef.push({ name, ok, wert }); console.log(`  ${ok ? '✔' : '✖'} ${name}: ${wert}`); };
 const taps = new Map(); // Selektor → kleinste Breite/Höhe (390)
@@ -221,8 +222,8 @@ async function aufnahme(page, name, v, konsole) {
 }
 
 /** Einen Zustand in allen Varianten aufnehmen. `vor(v)` bereitet je Variante vor (frische Einträge), `vorAlle()` einmal. */
-async function zustand(name, { inst = s, pfad, ruhig = false, drei = false, vorAlle, vor, lauf, extra = false }) {
-  if (NUR.length && !NUR.includes(name)) return;
+async function zustand(name, { inst = s, pfad, ruhig = false, drei = false, vorAlle, vor, lauf, extra = false, gruppe = null }) {
+  if (NUR.length && !NUR.includes(name) && !(gruppe && NUR.includes(gruppe))) return;
   if (extra) zusatz.add(name);
   console.log(name);
   const geteilt = vorAlle ? await vorAlle() : null;
@@ -553,6 +554,115 @@ async function bereich4() {
   await zustand('lesen-ticket-unbekannt', { extra: true, inst: L0, pfad: () => `/inbox/${tk.frei}`, lauf: async (page) => { await page.waitForSelector('.tk--unbekannt'); await zeige(page, '.tk'); } });
 }
 
+// ───────────── Bereich 3: Mikrofon (Aufgabe 14) ─────────────
+// Alle fünf Zustände am Frage-Eintrag ohne Optionen („Öffnungszeiten im Winter?“, Antwortfeld) bzw. an „⊕“ beim HQ (2D). `--nur mikrofon`
+// nimmt nur diesen Bereich auf. Nichts wird gesendet: Der Text kommt nur zum Prüfen ins Feld.
+const MIC_TEXT = 'Prüf bitte die Vorschau'; // Antwort des falschen Whisper (Modus ok)
+// Merkt sich jede Aufnahme-Quelle der Seite, damit die Prüfung sehen kann, ob die Mikrofon-Spur frei ist (nur Prüfseiten, nicht die Bilder)
+const STROEME = () => { const o = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); window.__stroeme = []; navigator.mediaDevices.getUserMedia = async (c) => { const st = await o(c); window.__stroeme.push(st); return st; }; };
+const spuren = (page) => page.evaluate(() => (window.__stroeme || []).flatMap((x) => x.getTracks()).map((t) => t.readyState).join(',') || 'keine');
+async function nimmAuf(page, wo, ms = 2500) {
+  await klick(page, `${wo} .kfeld__mic`); await page.waitForSelector(`${wo} .aufn--nimmt_auf`, { timeout: 8000 }); await schlaf(ms);
+}
+async function fertigMitModus(page, wo, modus, warte) {
+  s.spracheModus(modus); await nimmAuf(page, wo, 1500); await klick(page, `${wo} .aufn__ok`); await page.waitForSelector(warte, { timeout: 15000 });
+}
+async function bereich3() {
+  const frage = `/inbox/${d.oeffnungszeiten}`;
+  await zustand('mic-aufnahme', { gruppe: 'mikrofon', pfad: frage, lauf: async (page) => { await page.waitForSelector('.antw .kfeld__mic'); await nimmAuf(page, '.antw', 3200); await zeige(page, '.antw'); } });
+  await zustand('mic-umwandeln', { gruppe: 'mikrofon', pfad: frage, lauf: async (page) => { await fertigMitModus(page, '.antw', 'haengt', '.antw .aufn--wandelt'); await schlaf(1100); await zeige(page, '.antw'); } });
+  await zustand('mic-pruefen', { gruppe: 'mikrofon', pfad: frage, lauf: async (page) => {
+    await tippe(page, '.antw .kfeld__ta', 'Dezember bis Februar: Freitag und Samstag.'); await fertigMitModus(page, '.antw', 'ok', '.antw .kfeld--sprache'); await zeige(page, '.antw');
+  } });
+  await zustand('mic-fehler', { gruppe: 'mikrofon', pfad: frage, lauf: async (page) => { await fertigMitModus(page, '.antw', 'fehler', '.antw .kfeld__fehler'); await zeige(page, '.antw'); } });
+  await zustand('mic-plus-aufnahme', { gruppe: 'mikrofon', pfad: '/', lauf: async (page, v) => {
+    await plusHq(page, v, s); await nimmAuf(page, '.auftr[data-ziel="hq"]', 3200); if (!v.breit) await zeige(page, '#lay-next'); else await zeige(page, '.auftr[data-ziel="hq"]');
+  } });
+  s.spracheModus('ok');
+  if (NUR.length && !NUR.includes('mikrofon') && !NUR.includes('pruefungen')) return;
+
+  // Prüfungen am Mikrofon (je eine Seite, 390, dunkel)
+  const v = variante(390, 844, false);
+  const pruefSeite = async (pfad, { ruhig = false, uhr = false } = {}) => {
+    await s.neueSitzung(); const q = await seite(s, v, pfad, { ruhig });
+    await q.ctx.addInitScript(STROEME); if (uhr) await q.page.clock.install();
+    await q.page.reload(); await q.page.waitForSelector('.kfeld__mic', { timeout: 15000 });
+    const posts = []; q.page.on('request', (r) => { if (r.method() === 'POST') posts.push(new URL(r.url()).pathname); });
+    return { ...q, posts };
+  };
+  { // „Fertig“: Spur sofort frei, Text zum Prüfen (angehängt), nie selbst gesendet, Ton auf dem Server gelöscht, „bitte prüfen“ bis zur ersten Änderung
+    const q = await pruefSeite(frage);
+    try {
+      s.spracheModus('haengt');
+      await tippe(q.page, '.antw .kfeld__ta', 'Erst');
+      await nimmAuf(q.page, '.antw', 1500); const vorher = await spuren(q.page);
+      await klick(q.page, '.antw .aufn__ok'); const danach = await spuren(q.page);
+      merke('Mikrofon: Spur nach „Fertig“ sofort frei (vor dem Umwandeln)', vorher === 'live' && danach === 'ended', `während der Aufnahme ${vorher}, gleich nach „Fertig“ ${danach}`);
+      await q.page.waitForSelector('.antw .aufn--wandelt'); s.spracheModus('ok');
+      await q.page.waitForSelector('.antw .kfeld--sprache', { timeout: 20000 });
+      const t = await q.page.locator('.antw .kfeld__ta').inputValue(); const hinweis = await q.page.locator('.antw .kfeld__sprache').innerText();
+      const fokus = await q.page.evaluate(() => document.activeElement?.classList.contains('kfeld__ta'));
+      merke('Mikrofon: Text angehängt und markiert, nie selbst gesendet', t === `Erst ${MIC_TEXT}` && /Aus Sprache umgewandelt · bitte prüfen/.test(hinweis) && q.posts.join() === '/api/sprache' && fokus,
+        `Feld „${t}“, Hinweis „${hinweis}“, Fokus im Feld ${fokus}, POSTs: ${q.posts.join(', ')}`);
+      const rest = fs.readdirSync(path.join(s.config.zustand, 'sprache'));
+      merke('Server: Ton und Rohdaten nach dem Umwandeln gelöscht', rest.length === 0, `${rest.length} Dateien in <zustand>/sprache`);
+      await q.page.locator('.antw .kfeld__ta').press('End'); await q.page.keyboard.type('!');
+      const noch = await q.page.evaluate(() => !!document.querySelector('.antw .kfeld--sprache'));
+      merke('„bitte prüfen“ endet mit der ersten Änderung', !noch, `Markierung nach dem ersten Zeichen: ${noch ? 'noch da' : 'weg'}`);
+    } finally { await q.ctx.close(); }
+  }
+  { // „Abbrechen“ in der Aufnahme und beim Umwandeln, Verlassen der Seite (pagehide): Ton verworfen, Spur frei, nichts im Feld
+    const q = await pruefSeite(frage);
+    try {
+      await nimmAuf(q.page, '.antw', 1200); await klick(q.page, '.antw .aufn__ab');
+      const a1 = { spur: await spuren(q.page), posts: q.posts.length, feld: await q.page.locator('.antw .kfeld__ta').inputValue() };
+      s.spracheModus('haengt'); await nimmAuf(q.page, '.antw', 800); await klick(q.page, '.antw .aufn__ok'); await q.page.waitForSelector('.antw .aufn--wandelt');
+      await klick(q.page, '.antw .aufn__ab'); await q.page.waitForSelector('.antw .kfeld__ta'); await schlaf(9000);
+      const a2 = { feld: await q.page.locator('.antw .kfeld__ta').inputValue(), markiert: await q.page.evaluate(() => !!document.querySelector('.antw .kfeld--sprache')) };
+      s.spracheModus('ok');
+      await nimmAuf(q.page, '.antw', 800); await q.page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+      await schlaf(300);
+      const a3 = { spur: (await spuren(q.page)).split(',').every((x) => x === 'ended'), leiste: await q.page.evaluate(() => !!document.querySelector('.antw .aufn')) };
+      merke('Abbrechen verwirft den Ton (Aufnahme: kein Upload; Umwandeln: kein Text), Spur frei', a1.spur === 'ended' && a1.posts === 0 && a1.feld === '' && a2.feld === '' && !a2.markiert,
+        `Aufnahme: Spur ${a1.spur}, POSTs ${a1.posts}, Feld leer ${a1.feld === ''} · Umwandeln abgebrochen: 9 s später Feld leer ${a2.feld === ''}, markiert ${a2.markiert}`);
+      merke('Seite verlassen (pagehide) stoppt und verwirft die Aufnahme', a3.spur && !a3.leiste, `alle Spuren beendet ${a3.spur}, Leiste weg ${!a3.leiste}`);
+    } finally { await q.ctx.close(); }
+  }
+  { // Höchstens 120 s: danach automatisch „Fertig“ (Uhr der Seite vorgespult)
+    const q = await pruefSeite(frage, { uhr: true });
+    try {
+      s.spracheModus('haengt'); await nimmAuf(q.page, '.antw', 600);
+      await q.page.clock.runFor(105000); const knapp = await q.page.locator('.antw .aufn__zeit').innerText();
+      await q.page.clock.runFor(16000); await q.page.waitForSelector('.antw .aufn--wandelt', { timeout: 5000 }).catch(() => {});
+      const st = await q.page.evaluate(() => document.querySelector('.kfeld')?.getAttribute('data-aufnahme'));
+      await schlaf(500);
+      merke('Aufnahme höchstens 120 s, danach automatisch „Fertig“; ab 1:45 „noch N s“', knapp === 'noch 15 s' && st === 'wandelt' && q.posts.includes('/api/sprache'),
+        `bei 1:45 „${knapp}“, nach 121 s Zustand ${st}, POSTs: ${q.posts.join(', ') || 'keine'}`);
+      s.spracheModus('ok');
+    } finally { await q.ctx.close(); }
+  }
+  { // Ruhefassung: Aufnahme-Punkt steht, Pegel ohne Übergang
+    const q = await pruefSeite(frage, { ruhig: true });
+    try {
+      await nimmAuf(q.page, '.antw', 800);
+      const r = await q.page.evaluate(() => ({ punkt: getComputedStyle(document.querySelector('.aufn__punkt')).animationName, pegel: getComputedStyle(document.querySelector('.aufn__pegel i')).transitionDuration }));
+      await klick(q.page, '.antw .aufn__ab');
+      merke('Ruhefassung: Aufnahme-Punkt steht, Pegel ohne Übergang', r.punkt === 'none' && parseFloat(r.pegel) <= 0.001, `Punkt animation-name ${r.punkt}, Pegel transition-duration ${r.pegel}`);
+    } finally { await q.ctx.close(); }
+  }
+  { // Lesende Instanz: kein Mikrofon, Permissions-Policy microphone=()
+    const q = await seite(L, v, frage);
+    try {
+      await q.page.waitForSelector('.nurlesen', { timeout: 10000 }).catch(() => {});
+      const mic = await q.page.evaluate(() => document.querySelectorAll('.kfeld__mic, .aufn').length);
+      const pol = (await fetch(L.origin.replace('localhost', '127.0.0.1') + '/', { headers: L.kopf })).headers.get('permissions-policy');
+      const polS = (await fetch(s.origin.replace('localhost', '127.0.0.1') + '/', { headers: s.kopf })).headers.get('permissions-policy');
+      merke('Nur lesen: kein Mikrofon; Mikrofon-Erlaubnis nur auf der schreibenden Instanz mit Sprache', mic === 0 && /microphone=\(\)/.test(pol) && /microphone=\(self\)/.test(polS),
+        `lesend: ${mic} Mikrofon-Elemente, „${pol.match(/microphone=\([^)]*\)/)[0]}“ · schreibend: „${polS.match(/microphone=\([^)]*\)/)[0]}“`);
+    } finally { await q.ctx.close(); }
+  }
+}
+
 // ───────────── Prüfungen ohne eigenes Bild ─────────────
 async function pruefungen() {
   // K-H2: „+ Aufgabe“ im Projekt-Blatt → Ziel-Kapsel zeigt den Projektnamen, POST /api/auftrag trägt ziel = Slug
@@ -648,6 +758,7 @@ try {
   await bereich6();
   await bereich5a();
   await bereich4();
+  await bereich3();
   if (!NUR.length || NUR.includes('pruefungen')) await pruefungen();
   if (tk.offen) schliesseTicket(tk.offen);
 } catch (e) { code = 1; console.log('Abbruch: ' + (e?.stack || e)); merke('Ablauf', false, String(e?.message || e)); }
@@ -660,7 +771,8 @@ if (bilder.length) {
   merke('Keine D1k-Klasse mit Unschärfe', blurD1k.size === 0, blurD1k.size ? [...blurD1k].slice(0, 5).join('; ') : 'keine');
   const unter = [...taps].filter(([sel, a]) => (a.w + (sel === '.plus-hq' ? 12 : 0)) < 44 || (a.h + (sel === '.plus-hq' ? 12 : 0)) < 44);
   merke('Tap-Flächen ≥ 44 × 44 (390)', unter.length === 0, unter.length ? unter.map(([sel, a]) => `${sel} ${Math.round(a.w)}×${Math.round(a.h)} (${a.wo})`).join('; ') : [...taps].map(([sel, a]) => `${sel} ${Math.round(a.w)}×${Math.round(a.h)}`).join(', '));
-  const k = spawnSync('python3', ['-I', path.join(REPO, 'tests/phase2-kontrast.py'), MESS, ORDNER], { encoding: 'utf8' });
+  // Teil-Läufe (--nur) überschreiben die vollen Tabellen im Belege-Ordner nicht: kontrast.md und unschaerfe.md dann nach .tmp/phase2-messung
+  const k = spawnSync('python3', ['-I', path.join(REPO, 'tests/phase2-kontrast.py'), MESS, NUR.length ? MESS : ORDNER], { encoding: 'utf8' });
   const zeile = (k.stdout || '').trim().split('\n').pop();
   let kz = null; try { kz = JSON.parse(zeile); } catch { /* unten */ }
   merke('Kontrast: 0 Texte unter Soll (D1k-Bausteine)', !!kz && kz.unter === 0, kz ? `${kz.ansichten} Ansichten, ${kz.texte} Texte, ${kz.unter} unter Soll, schlechtester ${kz.tiefst}` : `Auswertung fehlgeschlagen: ${(k.stderr || '').slice(-300)}`);

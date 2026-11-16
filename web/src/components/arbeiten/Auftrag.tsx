@@ -4,7 +4,7 @@
 // - AuftragFeld: schmale Eingabe „Aufgabe an ● Ziel“. Kein Chat: Nach dem Senden wird sie zur Zustell-Zeile, der Auftrag steht danach
 //   unter „Unterwegs“, bis das Ergebnis als Inbox-Eintrag kommt. Esc mit Text fragt „Entwurf verwerfen?“.
 // - UnterwegsListe, ErgebnisBezug, AuftragDetail.
-// Das Mikrofon kommt mit der Sprachaufnahme (Aufgabe 14); bis dahin verspricht die Eingabe kein Sprechen.
+// Mikrofon im Feld (KurzFeld, SPEC 5) nur mit Sprache auf der Instanz; nur dann nennen Platzhalter und Hinweis das Sprechen.
 import { useEffect, useId, useRef, useState, type KeyboardEvent as RKeyboardEvent } from 'react';
 import type { InboxEintrag } from '../../api/typen';
 import { schreiben } from '../../api/client';
@@ -50,7 +50,7 @@ export function PlusKnopf({ art, ziel: slug, form = art === 'hq' ? 'rund' : 'gla
  *  baut die Eingabe nicht neu auf (der Entwurf bleibt), sondern zeigt nach dem Senden wieder ein leeres Feld; den Fokus setzt „Heute“.
  *  Der Entwurf liegt je Ziel im App-Zustand (leseEntwurf/setzeEntwurf) und übersteht das Schließen von Blatt oder Fokus-Ebene. */
 export function AuftragFeld({ ziel, ruf, onZu, autoFocus = false }: { ziel: string; ruf: number; onZu: () => void; autoFocus?: boolean }) {
-  const { darf } = useSchreiben();
+  const { darf, sprache } = useSchreiben();
   const { neuLaden } = useDaten();
   const { leseEntwurf, setzeEntwurf } = useApp();
   const k = useKern();
@@ -111,9 +111,9 @@ export function AuftragFeld({ ziel, ruf, onZu, autoFocus = false }: { ziel: stri
   return (
     <section ref={huelle} className="auftr" data-ziel={ziel} aria-label="Aufgabe anstoßen" onKeyDown={taste}>
       <div className="auftr__kopf"><ZielKapsel ziel={ziel} vorsatz="Aufgabe an" /><button type="button" className="auftr__x" onClick={onZu} aria-label="Abbrechen"><Icon name="x" size={18} /></button></div>
-      <KurzFeld key={runde} label="Was soll passieren?" wert={text} setWert={(t) => { setText(t); setLeer(false); }} platzhalter="Kurz schreiben" kompakt gesperrt={sendet}
+      <KurzFeld key={runde} label="Was soll passieren?" wert={text} setWert={(t) => { setText(t); setLeer(false); }} platzhalter={sprache ? 'Kurz schreiben oder sprechen' : 'Kurz schreiben'} kompakt gesperrt={sendet}
         autoFocus={autoFocus || runde > 0} onEnter={() => void senden()} />
-      {leer && <p className="antw__leer" role="alert"><Icon name="info" size={16} />Schreib zuerst, was passieren soll.</p>}
+      {leer && <p className="antw__leer" role="alert"><Icon name="info" size={16} />{sprache ? 'Schreib oder sprich zuerst, was passieren soll.' : 'Schreib zuerst, was passieren soll.'}</p>}
       {fehler && <FehlerZeile f={fehler} onErneut={() => void senden()} />}
       {verwerfen && (
         <div className="zust zust--warn" role="alert">
