@@ -4,7 +4,8 @@
 // Verhalten wie Claude Code im Boten: --settings lesen, Hook PostToolUse „ListAgents“ mit der Beispielliste aufrufen,
 // dann Hook PreToolUse „SendMessage“. SendMessage steht beim Boten nicht in --allowedTools und --permission-prompts ist none:
 // nur ein Hook-„allow“ lässt die Nachricht durch; ohne Entscheidung (stummer Hook) oder mit „deny“ gilt sie als abgelehnt.
-// Modus: ok | falsches_ziel (an trading-6f) | falscher_text | langsam (600 ms warten, dann wie ok) | fehler (Ausgang 1).
+// Modus: ok | falsches_ziel (an trading-6f) | falscher_text | langsam (600 ms warten, dann wie ok) | haengt (8 s warten, dann wie ok;
+// nur Browser-Belege: Zustand „wird geweckt“) | fehler (Ausgang 1).
 // Protokoll nach <heim>/bin/protokoll.jsonl: { art: 'start', args, env } und { art: 'pre', to, entscheidung, grund }.
 // Nur eingebaute Module über process.getBuiltinModule: läuft so als ESM und als CommonJS (die Kopie hat keine Endung).
 const fs = process.getBuiltinModule('node:fs');
@@ -19,7 +20,7 @@ protokoll({ art: 'start', args, env: { ...process.env } });
 
 const modus = (() => { try { return fs.readFileSync(path.join(ORT, 'modus.txt'), 'utf8').trim(); } catch { return 'ok'; } })();
 if (modus === 'fehler') { process.stderr.write('falscher claude: Fehler\n'); process.exit(1); }
-if (modus === 'langsam') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);
+if (modus === 'langsam' || modus === 'haengt') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, modus === 'haengt' ? 8000 : 600);
 
 const aus = [];
 const zeile = (x) => aus.push(JSON.stringify(x));

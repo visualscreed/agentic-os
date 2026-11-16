@@ -30,6 +30,9 @@ export function neuesGeraet({ rpId, origin }) {
     id: b64(credId),
     /** Öffentlicher Schlüssel als JWK (für die Schlüsseldatei der Ticket-Prüfung) */
     jwk,
+    /** Privater Schlüssel (PKCS#8, Base64) – nur für Browser-Belege: CDP WebAuthn.addCredential legt damit dasselbe Gerät im
+     *  virtuellen Authentifikator des Prüf-Browsers an (tests/pw-hilfen.mjs, passkeyImBrowser). */
+    pkcs8: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
     rpId,
     origin,
     /** Antwort auf navigator.credentials.create() */

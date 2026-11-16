@@ -9,7 +9,8 @@
 //                 Stufe wie am Gerät, Automatik aus, Kamerafahrten nach fester Uhr eingeschwungen. Ohne --web3d kommen auch die
 //                 3D-Bilder aus dem ausgelieferten Build; dort schaltet die Automatik ohne Grafikkarte bald auf 2D zurück.
 //   --pause       zählt gerechnete Bilder der Szene am Handy: Bühne sichtbar, Blatt ganz darüber, wieder sichtbar (braucht --web3d)
-//   --lighthouse  Anzahl Läufe je Seite (Heute in Automatik, Inbox); Rohdaten nach --aus (Standard .tmp/orbit-messung), Tabelle auf die Konsole.
+//   --lighthouse  Anzahl Läufe je Seite (Heute in Automatik, Inbox, Inbox-Detail einer offenen Frage); Rohdaten nach --aus (Standard .tmp/orbit-messung),
+//                 Tabelle auf die Konsole. Gemessen wird eine schreibende Instanz (Phase 2: Antwortfeld, „⊕“); --seiten heute-auto,inbox,inbox-detail wählt aus.
 //                 --bench-min <n>: Läufe mit geringerer Rechenleistung (benchmarkIndex) gelten als gestört. Gemessen wird die dunkle Fassung (--hell: die helle); „angemeldet“ und „himmel“ in der Tabelle belegen, was geladen wurde.
 //                 --last-max <n>: vor jedem Lauf warten, bis die Last des Rechners (1-Minuten-Mittel aus /proc/loadavg) unter n liegt
 //                 (höchstens --last-warten Minuten, Standard 20); die Last vor und nach jedem Lauf steht im Ergebnis. Ein Lauf zählt dann nur,
@@ -77,12 +78,13 @@ const frei = () => new Promise((ok) => { const s = net.createServer(); s.listen(
 const FLAGS = ['--headless=new', '--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-gpu-compositing'];
 
 // ---------- Instanz mit Testdaten, angemeldet ----------
-async function starte(web = WEB, testdaten = {}) {
+async function starte(web = WEB, testdaten = {}, { schreiben = false } = {}) {
   if (!fs.existsSync(path.join(web, 'index.html'))) throw new Error('Build fehlt: ' + web);
   const f = baueHeim('orbit-belege', testdaten);
   const port = await frei();
   const origin = `http://localhost:${port}`;
-  const config = testConfig(f.heim, null, { port, web, auth: { rp_id: 'localhost', origin, tailscale_pruefen: true, tailscale_logins: [LOGIN], tailscale_proxy_uid: 'aus' } });
+  // schreiben: Phase-2-Stand (Antwortfeld, „⊕“, Ticket-Knöpfe). Der claude-Pfad wird nie aufgerufen: Lighthouse sendet nichts, also startet kein Bote.
+  const config = testConfig(f.heim, null, { port, web, auth: { rp_id: 'localhost', origin, tailscale_pruefen: true, tailscale_logins: [LOGIN], tailscale_proxy_uid: 'aus' }, ...(schreiben ? { schreiben: { aktiv: true, claude: process.execPath } } : {}) });
   const app = erstelleApp(config, { still: true });
   await app.lausche(port);
   // Letzter Besuch vor anderthalb Tagen: damit es im Orbit „Neues seit dem letzten Besuch“ gibt
@@ -724,11 +726,13 @@ try {
     // Der Rechner ist nicht allein: Lighthouse misst je Lauf seine eigene Rechenleistung (benchmarkIndex). Läufe, in denen sie unter 80 % des
     // besten Laufs der Reihe liegt (oder unter --bench-min, falls eine ganze Reihe gestört ist), sind durch fremde Last gestört und zählen
     // nicht in den Median; sie werden ersetzt (höchstens LAEUFE zusätzliche Läufe) und mit Punktzahl ausgewiesen. Rohdaten aller Läufe bleiben liegen.
-    for (const [name, pfad] of [['heute-auto', '/'], ['inbox', '/inbox']].filter(([n]) => !SEITEN.length || SEITEN.includes(n))) {
+    const sL = await starte(WEB, {}, { schreiben: true });
+    try {
+    for (const [name, pfad] of [['heute-auto', '/'], ['inbox', '/inbox'], ['inbox-detail', `/inbox/${sL.ids.frage}`]].filter(([n]) => !SEITEN.length || SEITEN.includes(n))) {
       // Mit --last-max zählt ein Lauf außerdem nur, wenn die Last auch nach dem Lauf unter der Grenze liegt (sonst lief währenddessen etwas Fremdes mit)
       const alle = []; const gut = () => { const best = Math.max(...alle.map((x) => x.bench)); return alle.filter((x) => x.bench >= Math.max(0.8 * best, BENCH_MIN) && (!LAST_MAX || x.last_nach < LAST_MAX)); };
       for (let i = 1; i <= LAEUFE * 2 && (alle.length < LAEUFE || gut().length < LAEUFE); i++) {
-        try { alle.push(await lighthouse(s.origin + pfad, s.kopf, name, i)); console.log(`  Lighthouse ${name} ${i}:`, JSON.stringify(alle.at(-1))); }
+        try { alle.push(await lighthouse(sL.origin + pfad, sL.kopf, name, i)); console.log(`  Lighthouse ${name} ${i}:`, JSON.stringify(alle.at(-1))); }
         catch (err) { console.error(`  Lighthouse ${name} ${i}: Lauf ohne Ergebnis (${String(err.message || err).slice(0, 160)})`); }
       }
       const l = gut(); const weg = alle.filter((x) => !l.includes(x));
@@ -739,6 +743,7 @@ try {
         gestoert_verworfen: weg.map((x) => ({ leistung: x.leistung, rechenleistung: x.bench, last_vor: x.last_vor, last_nach: x.last_nach })),
         orbit3d_geladen: l.some((x) => x.orbit3d_geladen), angemeldet: l.every((x) => x.angemeldet), himmel: [...new Set(l.map((x) => x.himmel))].join(','), endadresse: l[0].endadresse };
     }
+    } finally { await sL.stopp(); }
   }
 } finally { await s.stopp(); if (s3 !== s) await s3.stopp(); if (sOhneBf) await sOhneBf.stopp(); }
 console.log(JSON.stringify(bericht, null, 2));

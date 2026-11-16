@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
 import { erstelleApp } from '../server/http/server.mjs';
 import { erzeugeEinladung } from '../server/auth/einladung.mjs';
 import { REPO, aufraeumen, neuesHq } from './hilfen.mjs';
@@ -21,30 +22,93 @@ const PW_DIR = path.resolve(process.env.PW_DIR || path.join(REPO, '.tmp/pw'));
 
 /** Instanz mit Testdaten, angemeldet mit dem Software-Passkey der Tests. `kopf` muss der Browser mitschicken.
  *  `registerProjekte` ersetzt die Projektliste des Registers, `projekte` (3 | 5 | 8 | 10 | 15 | 20) und `namen` wählen die Testdaten (siehe baueHeim), `extra` ergänzt die Konfiguration (z. B. scan_sekunden).
- *  `register()` liest das Register im Wegwerf-Home, `schreibeRegister(projekte)` schreibt es neu, `scanne()` liest den Index sofort neu ein. */
-export async function starteInstanz(web, name = 'pw', { registerProjekte, projekte, namen, extra = {} } = {}) {
+ *  `register()` liest das Register im Wegwerf-Home, `schreibeRegister(projekte)` schreibt es neu, `scanne()` liest den Index sofort neu ein.
+ *  Phase 2 (Belege, tests/phase2-belege.mjs):
+ *  - `schreiben: true`: schreibende Instanz. Als „claude“ dient tests/daten/falscher-claude.mjs (<heim>/bin/claude, nie ein echter Lauf, F18;
+ *    `boteModus(m)` setzt dessen Modus), die Hooks samt Deploy-Wache werden ins Test-HQ installiert (werkzeuge/installieren.cjs --hooks).
+ *  - `heimVon`: eine zweite Instanz auf demselben Wegwerf-Home (eigener Zustand `zustandName`), z. B. die lesende mit `extra: { tailnet_url }`
+ *    und – wie im Release – `ticket_schluessel_datei` auf die Schlüsseldatei der schreibenden Instanz.
+ *  - `post(pfad, json)`: schreibende Anfrage wie der Browser (Sitzung, Origin); `geraet`: der Software-Passkey (für passkeyImBrowser). */
+export async function starteInstanz(web, name = 'pw', { registerProjekte, projekte, namen, extra = {}, schreiben = false, heimVon = null, zustandName = name, boteZustellMs } = {}) {
   if (!fs.existsSync(path.join(web, 'index.html'))) throw new Error('Build fehlt: ' + web);
-  const f = baueHeim(name, { registerProjekte, projekte, namen });
+  const f = heimVon ? heimVon.f : baueHeim(name, { registerProjekte, projekte, namen });
   const port = await frei();
   const origin = `http://localhost:${port}`;
-  const config = testConfig(f.heim, null, { port, web, auth: { rp_id: 'localhost', origin, tailscale_pruefen: true, tailscale_logins: [LOGIN], tailscale_proxy_uid: 'aus' }, ...extra });
-  const app = erstelleApp(config, { still: true });
+  const bin = path.join(f.heim, 'bin');
+  const zustand = path.join(f.heim, '.local/share/agentic-os', zustandName);
+  const schreibBlock = schreiben ? { schreiben: { aktiv: true, claude: path.join(bin, 'claude') } } : {};
+  if (schreiben && !heimVon) { // eine zweite Instanz im selben Home nutzt Bote-Attrappe und Hooks der ersten (cockpit-dienst.json zeigt auf deren Zustand)
+    fs.mkdirSync(bin, { recursive: true });
+    const quelle = fs.readFileSync(path.join(REPO, 'tests/daten/falscher-claude.mjs'), 'utf8').split('\n');
+    quelle[0] = `#!${process.execPath}`;
+    fs.writeFileSync(path.join(bin, 'claude'), quelle.join('\n'), { mode: 0o700 });
+    fs.copyFileSync(path.join(REPO, 'tests/daten/listagents-beispiel.txt'), path.join(bin, 'listagents-beispiel.txt'));
+    fs.writeFileSync(path.join(bin, 'modus.txt'), 'ok');
+    // Werkzeug, Hooks und cockpit-dienst.json ins Test-HQ (wie der Release-Schritt 2, nur im Wegwerf-Home)
+    const r = spawnSync(process.execPath, [path.join(REPO, 'werkzeuge/installieren.cjs'), '--hq', path.join(f.heim, 'hq'), '--hooks', '--dienst-zustand', zustand],
+      { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: f.heim } });
+    if (r.status !== 0) throw new Error('Installation ins Test-HQ fehlgeschlagen: ' + r.stderr);
+  }
+  const config = testConfig(f.heim, null, { port, web, zustand, auth: { rp_id: 'localhost', origin, tailscale_pruefen: true, tailscale_logins: [LOGIN], tailscale_proxy_uid: 'aus' }, ...schreibBlock, ...extra });
+  const app = erstelleApp(config, { still: true, ...(boteZustellMs ? { boteZustellMs } : {}) });
   await app.lausche(port);
   app.zustand.schreibe('besuch', { aktuell: new Date(Date.now() - 36 * 3600000).toISOString(), davor: null }); // damit es „Neues seit dem letzten Besuch“ gibt
-  const hole = async (pfad, json) => {
-    const r = await fetch(`http://127.0.0.1:${port}${pfad}`, { method: 'POST', headers: { 'tailscale-user-login': LOGIN, 'content-type': 'application/json', origin }, body: JSON.stringify(json) });
+  const hole = async (pfad, json, extraKopf = {}) => {
+    const r = await fetch(`http://127.0.0.1:${port}${pfad}`, { method: 'POST', headers: { 'tailscale-user-login': LOGIN, 'content-type': 'application/json', origin, ...extraKopf }, body: JSON.stringify(json) });
     return { status: r.status, kopf: r.headers, json: await r.json().catch(() => null) };
   };
-  const geraet = neuesGeraet({ rpId: 'localhost', origin });
-  const einladung = erzeugeEinladung(app.zustand).token;
-  const o = await hole('/auth/registrierung/optionen', { einladung });
-  const r = await hole('/auth/registrierung/pruefen', { einladung, vorgang: o.json.vorgang, antwort: geraet.registriere(o.json.optionen), name: 'Browser-Prüfung' });
-  if (r.status !== 200) throw new Error('Anmeldung für die Browser-Prüfung fehlgeschlagen: ' + r.status);
-  const kopf = { Cookie: r.kopf.get('set-cookie').split(';')[0], 'Tailscale-User-Login': LOGIN };
+  /** Neues Software-Gerät über eine Einladung anlegen; liefert Gerät und Sitzungs-Cookie */
+  const neuesGeraetMitSitzung = async (name) => {
+    const g = neuesGeraet({ rpId: 'localhost', origin });
+    const einladung = erzeugeEinladung(app.zustand).token;
+    const o = await hole('/auth/registrierung/optionen', { einladung });
+    const r = await hole('/auth/registrierung/pruefen', { einladung, vorgang: o.json.vorgang, antwort: g.registriere(o.json.optionen), name });
+    if (r.status !== 200) throw new Error('Anmeldung für die Browser-Prüfung fehlgeschlagen: ' + r.status);
+    return { g, cookie: r.kopf.get('set-cookie').split(';')[0] };
+  };
+  const { g: geraet, cookie: c0 } = await neuesGeraetMitSitzung('Browser-Prüfung');
+  let cookie = c0;
+  const kopf = { Cookie: cookie, 'Tailscale-User-Login': LOGIN };
+  // Eigenes Gerät für den virtuellen Authentifikator des Browsers (sein Zähler steigt dort; das Software-Gerät bleibt bei 0)
+  const browserGeraet = schreiben ? (await neuesGeraetMitSitzung('Browser-Passkey')).g : null;
+  /** Neue Sitzung (Häufigkeit: 20 Schreibanfragen je Minute und Sitzung): Anmeldung mit dem Software-Passkey, neues Cookie für `kopf` und
+   *  `post`. Kein neues Gerät je Sitzung: Die Liste allowCredentials bliebe sonst nicht klein wie am echten Gerät. */
+  const neueSitzung = async () => {
+    const o = await hole('/auth/anmeldung/optionen', {});
+    const a = await hole('/auth/anmeldung/pruefen', { vorgang: o.json.vorgang, antwort: geraet.melde(o.json.optionen) });
+    if (a.status !== 200) throw new Error('Neue Sitzung fehlgeschlagen: ' + a.status);
+    cookie = a.kopf.get('set-cookie').split(';')[0]; kopf.Cookie = cookie;
+  };
+  /** Zähler eines Passkeys laut Server (für den virtuellen Authentifikator: er muss darüber weiterzählen) */
+  const zaehler = (id) => (app.zustand.lies('passkeys', { schluessel: [] }).schluessel.find((x) => x.id === id) || {}).zaehler || 0;
   const schreibeRegister = (projekte) => neuesHq(f.heim, { projekte });
   const register = () => JSON.parse(fs.readFileSync(path.join(f.heim, 'hq/cockpit/projekte.json'), 'utf8'));
   const scanne = () => app.index.scanne();
-  return { origin, kopf, register, schreibeRegister, scanne, stopp: async () => { await app.schliesse(); aufraeumen(f.heim); } };
+  const post = (pfad, json) => hole(pfad, json, { cookie });
+  const boteModus = (m) => fs.writeFileSync(path.join(bin, 'modus.txt'), m);
+  return {
+    origin, kopf, register, schreibeRegister, scanne, post, geraet, browserGeraet, zaehler, neueSitzung, config, f, heim: f.heim, ids: f.ids, boteModus,
+    stopp: async () => { await app.schliesse(); if (!heimVon) aufraeumen(f.heim); },
+  };
+}
+
+/** Legt im Prüf-Browser einen virtuellen Authentifikator (CDP WebAuthn, mit Nutzerprüfung) mit dem Browser-Passkey der Instanz `s` an
+ *  (Zähler ab dem Stand des Servers, damit jede Unterschrift höher zählt).
+ *  `automatisch: false` lässt den Systemdialog offen (Zustand „Face ID läuft“), `geprueft: false` lässt die Nutzerprüfung scheitern
+ *  (Abbruch). Liefert { cdp, id, setze({ automatisch, geprueft }) }. */
+export async function passkeyImBrowser(page, s, { automatisch = true, geprueft = true } = {}) {
+  const geraet = s.browserGeraet;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable', { enableUI: false });
+  const { authenticatorId: id } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
+    protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: geprueft, automaticPresenceSimulation: automatisch } });
+  await cdp.send('WebAuthn.addCredential', { authenticatorId: id, credential: {
+    credentialId: Buffer.from(geraet.id, 'base64url').toString('base64'), isResidentCredential: false, rpId: geraet.rpId, privateKey: geraet.pkcs8, signCount: s.zaehler(geraet.id) } });
+  const setze = async ({ automatisch: a, geprueft: g } = {}) => {
+    if (g !== undefined) await cdp.send('WebAuthn.setUserVerified', { authenticatorId: id, isUserVerified: g });
+    if (a !== undefined) await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId: id, enabled: a });
+  };
+  return { cdp, id, setze };
 }
 
 /** Browser starten: 'chromium' (Software-WebGL, wie die Belege) oder 'webkit'. */
@@ -57,9 +121,10 @@ export async function starteBrowser(art = 'chromium') {
   return pw.chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-gpu-compositing', '--force-color-profile=srgb', '--hide-scrollbars', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] });
 }
 
-/** Seite in Gerätegröße (Handy: Touch, grober Zeiger). Die Kopfzeilen der Anmeldung gehen bei jeder Anfrage mit. `ruhig`: reduzierte Bewegung (Orbit bleibt 2D). */
-export async function oeffne(browser, s, { width, height, dpr = 2, mobile = width < 900, hell = false, pfad = '/', ruhig = false } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr, isMobile: mobile && browser.browserType().name() !== 'firefox', hasTouch: mobile, colorScheme: hell ? 'light' : 'dark', reducedMotion: ruhig ? 'reduce' : 'no-preference', extraHTTPHeaders: s.kopf });
+/** Seite in Gerätegröße (Handy: Touch, grober Zeiger). Die Kopfzeilen der Anmeldung gehen bei jeder Anfrage mit. `ruhig`: reduzierte Bewegung (Orbit bleibt 2D).
+ *  `ua`: eigene Kennung des Browsers (Belege: iPhone, damit die Karte „Face ID“ sagt). */
+export async function oeffne(browser, s, { width, height, dpr = 2, mobile = width < 900, hell = false, pfad = '/', ruhig = false, ua } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr, ...(ua ? { userAgent: ua } : {}), isMobile: mobile && browser.browserType().name() !== 'firefox', hasTouch: mobile, colorScheme: hell ? 'light' : 'dark', reducedMotion: ruhig ? 'reduce' : 'no-preference', extraHTTPHeaders: s.kopf });
   const page = await ctx.newPage();
   const konsole = [];
   page.on('pageerror', (e) => konsole.push('Ausnahme: ' + e.message));
