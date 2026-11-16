@@ -1024,13 +1024,15 @@ const shellWort = (w) => (/^[A-Za-z0-9_.\/+@%=:,-]+$/.test(w) ? w : `'${w.replac
 function pruefeGit(args, meta, tiefe, ctx, kontext) {
   /**
    * Befehlstext, den git selbst ausführt (submodule foreach, bisect run, rebase --exec …): wie Shell-Text prüfen.
-   * Ein Wort ist selbst Shell-Text (git gibt es an sh -c); mehrere Wörter sind ein Befehl mit Argumenten – die Wortgrenzen
-   * bleiben erhalten (Fix-Welle 5: `foreach sh -c 'git push'` ist sh mit dem Text „git push“, nicht „sh -c git push“).
+   * Das erste Wort ist selbst Shell-Text (git gibt es bei `submodule foreach` an `sh -c '<wort1> "$@"'`); die übrigen Wörter
+   * sind Argumente und behalten ihre Wortgrenzen (Fix-Welle 5: `foreach sh -c 'git push'` ist sh mit dem Text „git push“).
+   * Abschluss 3 (B1): `foreach 'vercel --prod' x` führt „vercel --prod“ aus – darum das erste Wort roh, nur der Rest gequotet.
+   * Bei `bisect run` quotet git alle Wörter; die rohe Prüfung des ersten Worts ist dort strenger als git und damit sicher.
    */
   const ausfuehren = (woerter) => {
     if (!woerter.length) return;
     if (woerter.some((x) => x.hatVar || x.ansi)) return ctx.immer(kontext);
-    const text = woerter.length === 1 ? woerter[0].wert : woerter.map((x) => shellWort(x.wert)).join(' ');
+    const text = woerter[0].wert + woerter.slice(1).map((x) => ' ' + shellWort(x.wert)).join('');
     pruefeShell(text, tiefe + 1, ctx, false);
   };
   const einstellung = (wert, wort) => {

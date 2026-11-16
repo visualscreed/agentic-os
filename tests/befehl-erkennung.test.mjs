@@ -308,3 +308,12 @@ test('Fix-Welle 7: Glob oder Klammer in einer Umgebungs-Zuweisung vor einem Befe
   for (const b of ['X=*.sh git push', 'X=*.ts git push origin main', 'sudo -u {x,git} push', 'X=*.ts npm run deploy', 'X={a,b} netlify deploy'])
     assert.ok(T.bewacht(b), b);
 });
+
+test('Abschluss 3 (B1): git submodule foreach führt das erste Wort als Shell-Text aus – roh geprüft, nur die übrigen gequotet', () => {
+  for (const b of ["git submodule foreach 'vercel --prod' x", "git submodule foreach 'true && npx vercel --prod' x",
+    "git submodule foreach 'echo $(vercel --prod)' x", "git submodule foreach --recursive 'netlify deploy' a b"])
+    assert.equal(T.bewacht(b)?.aktion, 'deploy', b);
+  assert.equal(T.bewacht("git submodule foreach 'git push' x")?.aktion, 'push');
+  for (const b of ["git submodule foreach sh -c 'git status'", "git submodule foreach 'git status' x", 'git submodule foreach git status'])
+    assert.equal(T.bewacht(b), null, b);
+});
