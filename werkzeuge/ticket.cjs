@@ -45,6 +45,11 @@
  *     Unterskripte, node_modules).
  *   - Die Freigabe-Zeit `zeit` ist nicht unterschrieben. Wer die Datei ändert, kann sie höchstens innerhalb des
  *     Challenge-Fensters (CHALLENGE_MIN ab der unterschriebenen Ausstellzeit) verschieben.
+ *   - Absichtlich gebaute Formen, die offen bleiben (Schlussprüfung Phase 2, Fix-Welle 14): Befehlstext in GIT_SEQUENCE_EDITOR,
+ *     GIT_EXTERNAL_DIFF, GIT_SSH_COMMAND oder GIT_PAGER vor `git` (ohne das Wort push), `git rebase "-xgit push"` (Schalter und
+ *     Wert in einem Wort), Host einer Deploy-Schnittstelle aus einer Variablen, Shell in einer Gruppe mit Here-String
+ *     (`{ …; bash; } <<< "…"`). Gelockert (Fix-Welle 7): Glob oder Klammer im Wert einer Shell-Zuweisung vor einem Befehl
+ *     ohne git- oder Deploy-Bezug (`X=*.ts npm test`) ist frei – die Shell erweitert solche Werte nicht.
  */
 const crypto = require('node:crypto');
 const path = require('node:path');
