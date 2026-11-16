@@ -35,10 +35,14 @@ export const auftragOhneNachweis = (e: InboxEintrag): boolean => e.art === 'auft
 /** Antwort über den Kanal cockpit, die der Server nicht als echt bestätigt (`antwort_echt === false`) → Chip „Nicht aus dem Cockpit bestätigt“ */
 export const antwortOhneNachweis = (e: InboxEintrag): boolean => e.antwort?.kanal === 'cockpit' && e.antwort_echt === false;
 
-/** Entwurf nach 409 frage_geaendert: Der Text bleibt; die Wahl bleibt nur, wenn die neue Frage diese Option noch hat. */
-export function nachGeaendert(entwurf: { option: string | null; text: string }, neu: Pick<InboxEintrag, 'optionen'>): { option: string | null; text: string } {
-  const gibt = entwurf.option !== null && neu.optionen.some((o) => o.id === entwurf.option);
-  return { option: gibt ? entwurf.option : null, text: entwurf.text };
+/** Entwurf nach einer geänderten Frage: Der Text bleibt. Die Wahl bleibt nur, wenn die neue Frage dieselbe Option hat – gleiche
+ *  Kennung, Beschriftung und Beschreibung wie in der Frage, auf die gewählt wurde (`alt`). Lautet die Option anders, wird abgewählt:
+ *  Sonst ginge ein Tipp auf „Antwort senden“ mit dem neuen Prüfwert auf eine andere Bedeutung durch. */
+export function nachGeaendert(entwurf: { option: string | null; text: string }, neu: Pick<InboxEintrag, 'optionen'>, alt: Pick<InboxEintrag, 'optionen'>): { option: string | null; text: string } {
+  const vorher = alt.optionen.find((o) => o.id === entwurf.option);
+  const jetzt = neu.optionen.find((o) => o.id === entwurf.option);
+  const gleich = !!vorher && !!jetzt && vorher.label === jetzt.label && (vorher.beschreibung ?? '') === (jetzt.beschreibung ?? '');
+  return { option: gleich ? entwurf.option : null, text: entwurf.text };
 }
 
 /** Eingabe vor dem Senden: ohne Wahl ist Text Pflicht, mit Wahl optional; höchstens MAX_ZEICHEN. */
@@ -104,7 +108,7 @@ export function konfliktText(vorhanden: Pick<InboxEintrag, 'antwort'>, entwurf: 
   const nicht = `Deine Antwort wurde nicht gesendet${e ? `: „${e}“` : ''}.`;
   const a = vorhanden.antwort;
   if (!a) return `Der Eintrag wurde inzwischen geändert. ${nicht}`;
-  return `Schon beantwortet, ${a.kanal === 'cockpit' ? 'im Cockpit auf einem anderen Gerät' : 'in der Claude-App'} um ${time(a.zeit)}. ${nicht}`;
+  return `Schon beantwortet, ${a.kanal === 'cockpit' ? 'im Cockpit' : 'in der Claude-App'} um ${time(a.zeit)}. ${nicht}`;
 }
 
 /** Eigener Entwurf als ein Text („Variante B – Bitte bis Freitag“): Beschriftung der gewählten Option und Text (getrimmt). */
@@ -122,9 +126,9 @@ export type AntwortAblehnung =
   | { art: 'fehler'; fehler: SendeFehler };
 export function nachAblehnung(r: SendeErgebnis, alt: Pick<InboxEintrag, 'optionen'>, entwurf: { option: string | null; text: string }): AntwortAblehnung {
   if (r.art === 'fehler') return r;
-  if (r.art === 'geaendert') return { art: 'neu_lesen', eintrag: r.eintrag, warnung: r.text, entwurf: nachGeaendert(entwurf, r.eintrag) };
+  if (r.art === 'geaendert') return { art: 'neu_lesen', eintrag: r.eintrag, warnung: r.text, entwurf: nachGeaendert(entwurf, r.eintrag, alt) };
   const warnung = konfliktText(r.eintrag, entwurfText(alt, entwurf));
-  if (kannAntworten(r.eintrag)) return { art: 'neu_lesen', eintrag: r.eintrag, warnung, entwurf: nachGeaendert(entwurf, r.eintrag) };
+  if (kannAntworten(r.eintrag)) return { art: 'neu_lesen', eintrag: r.eintrag, warnung, entwurf: nachGeaendert(entwurf, r.eintrag, alt) };
   return { art: 'beantwortet', eintrag: r.eintrag, warnung };
 }
 

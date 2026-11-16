@@ -141,7 +141,7 @@ test('Fehlertexte für Ticket und Passkey; „Erneut senden“ nur, wo ein zweit
 test('Konflikt-Text: Kanal Cockpit, eigener Entwurf leer, Eintrag ohne Antwort; Zustellung ohne Sitzung', () => {
   const zeit = '2026-11-15T13:57:00Z';
   const e = (kanal) => ({ antwort: { text: 'Variante B', option: 'b', zeit, kanal, von: 'inhaber' } });
-  assert.equal(W.konfliktText(e('cockpit'), 'Ja'), `Schon beantwortet, im Cockpit auf einem anderen Gerät um ${time(zeit)}. Deine Antwort wurde nicht gesendet: „Ja“.`);
+  assert.equal(W.konfliktText(e('cockpit'), 'Ja'), `Schon beantwortet, im Cockpit um ${time(zeit)}. Deine Antwort wurde nicht gesendet: „Ja“.`, 'ohne „auf einem anderen Gerät“: nach einem Netzfehler kann es dasselbe Gerät gewesen sein');
   assert.equal(W.konfliktText(e('app'), '  '), `Schon beantwortet, in der Claude-App um ${time(zeit)}. Deine Antwort wurde nicht gesendet.`);
   assert.equal(W.konfliktText({ antwort: null }, 'Ja'), 'Der Eintrag wurde inzwischen geändert. Deine Antwort wurde nicht gesendet: „Ja“.');
   assert.deepEqual(W.zustellText({ status: 'nicht_erreicht', zeit, sitzung: null }), { stufe: 'nicht_erreicht', haupt: 'Gespeichert, aber keine Sitzung erreicht.', zusatz: 'Die Sitzung sieht es beim nächsten Start. Nichts ist verloren.' });
@@ -268,10 +268,11 @@ test('Inbox-Gruppen: Auftrag jeden Status nur unter „Aufträge“; Ergebnis un
 });
 test('Geänderte Frage (409 frage_geaendert): Entwurfstext bleibt, Wahl bleibt nur, wenn es die Option noch gibt', () => {
   const neu = frage('f1', { version: 3, optionen: [{ id: 'a', label: 'Variante A neu' }, { id: 'c', label: 'Variante C' }] });
-  assert.deepEqual(W.nachGeaendert({ option: 'b', text: 'Ja, aber …' }, neu), { option: null, text: 'Ja, aber …' });
-  assert.deepEqual(W.nachGeaendert({ option: 'a', text: '' }, neu), { option: 'a', text: '' });
-  assert.deepEqual(W.nachGeaendert({ option: null, text: 'Nur Text' }, info('i1')), { option: null, text: 'Nur Text' });
-  assert.deepEqual(W.nachGeaendert({ option: 'a', text: 'x' }, info('i1')), { option: null, text: 'x' });
+  assert.deepEqual(W.nachGeaendert({ option: 'b', text: 'Ja, aber …' }, neu, frage('f1')), { option: null, text: 'Ja, aber …' });
+  assert.deepEqual(W.nachGeaendert({ option: 'a', text: '' }, neu, frage('f1')), { option: null, text: '' }, 'Beschriftung der Option a geändert');
+  assert.deepEqual(W.nachGeaendert({ option: 'a', text: '' }, neu, neu), { option: 'a', text: '' });
+  assert.deepEqual(W.nachGeaendert({ option: null, text: 'Nur Text' }, info('i1'), info('i1')), { option: null, text: 'Nur Text' });
+  assert.deepEqual(W.nachGeaendert({ option: 'a', text: 'x' }, info('i1'), frage('f1')), { option: null, text: 'x' });
 });
 test('Ohne Cockpit-Nachweis: Auftrag mit echt ≠ true, Antwort über Kanal cockpit mit antwort_echt = false', () => {
   assert.equal(W.auftragOhneNachweis(auftrag('a1', { echt: true })), false);
@@ -313,4 +314,25 @@ test('Abgelehnte Antwort: geänderte Frage oder überholte Version → neu lesen
   assert.deepEqual(W.nachAblehnung(W.sendeErgebnis({ status: 422, code: 'geheimnis', daten: {} }), alt, entwurf), { art: 'fehler', fehler: W.fehlerText({ code: 'geheimnis' }) });
   assert.equal(W.entwurfText(alt, { option: null, text: '  ' }), '');
   assert.equal(W.entwurfText(alt, { option: 'a', text: 'Ja' }), 'Variante A – Ja');
+});
+
+// ---------- Fix-Runde 1 (Aufgabe 10) ----------
+test('Geänderte Frage: Wahl bleibt nur, wenn Kennung, Beschriftung und Beschreibung der Option gleich sind', () => {
+  const mit = (o) => frage('f1', { version: 3, optionen: [o, { id: 'b', label: 'Variante B' }] });
+  const entwurf = { option: 'a', text: 'Ja' };
+  const vorher = frage('f1');
+  assert.deepEqual(W.nachGeaendert(entwurf, mit({ id: 'a', label: 'Variante A' }), vorher), { option: 'a', text: 'Ja' }, 'gleich');
+  assert.deepEqual(W.nachGeaendert(entwurf, mit({ id: 'a', label: 'Nein, abbrechen' }), vorher), { option: null, text: 'Ja' }, 'Beschriftung geändert');
+  assert.deepEqual(W.nachGeaendert(entwurf, mit({ id: 'a', label: 'Variante A', beschreibung: 'Jetzt mit Löschen' }), vorher), { option: null, text: 'Ja' }, 'Beschreibung neu');
+  const alt = frage('f1', { optionen: [{ id: 'a', label: 'Variante A', beschreibung: 'Erst testen' }] });
+  assert.deepEqual(W.nachGeaendert(entwurf, mit({ id: 'a', label: 'Variante A', beschreibung: 'Erst testen' }), alt), { option: 'a', text: 'Ja' }, 'beides gleich (mit Beschreibung)');
+  assert.deepEqual(W.nachGeaendert(entwurf, mit({ id: 'a', label: 'Variante A', beschreibung: 'Sofort' }), alt), { option: null, text: 'Ja' }, 'Beschreibung geändert');
+  // über nachAblehnung: alter Eintrag ist der Vergleich
+  const neu = frage('f1', { version: 3, optionen: [{ id: 'a', label: 'Nein, abbrechen' }, { id: 'b', label: 'Variante B' }] });
+  assert.equal(W.nachAblehnung(W.sendeErgebnis({ status: 409, code: 'frage_geaendert', daten: { eintrag: neu } }), frage('f1'), entwurf).entwurf.option, null);
+  assert.equal(W.nachAblehnung(W.sendeErgebnis({ status: 409, code: 'frage_geaendert', daten: { eintrag: neu } }), frage('f1'), { option: 'b', text: '' }).entwurf.option, 'b');
+});
+test('Bis zur Sprachaufnahme (Aufgabe 14) verspricht das Antwortfeld kein Sprechen', () => {
+  const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Antwort.tsx'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+  assert.ok(!/sprechen|sprich/i.test(s), 'kein „sprechen“/„sprich“ im Antwortfeld');
 });

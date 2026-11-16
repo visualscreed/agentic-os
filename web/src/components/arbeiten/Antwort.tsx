@@ -2,13 +2,14 @@
 // eigene Antwort, Senden in zwei Schritten (wählen, dann „Antwort senden“). Zustände: Entwurf → Wird gesendet → Gesendet → Angekommen;
 // Fehler mit „Erneut senden“ (Text bleibt); geänderte Frage (neu lesen, Entwurf bleibt); schon beantwortet; nur lesen.
 // Zwei Größen: voll (Inbox-Detail) und kompakt (Ebene „Als Nächstes“, Projekt). SPEC D1k Abschnitt 3; Logik in data/arbeiten.ts.
-// Das Mikrofon im Feld kommt mit der Sprachaufnahme (eigene Aufgabe).
+// Das Mikrofon im Feld kommt mit der Sprachaufnahme (Aufgabe 14); bis dahin versprechen Platzhalter und Hinweis kein Sprechen
+// (SPEC-Wortlaut „Kurz schreiben oder sprechen“ / „Schreib oder sprich zuerst …“ kommt mit dem Mikrofon zurück).
 import { useId, useState } from 'react';
 import type { InboxEintrag } from '../../api/typen';
 import { schreiben } from '../../api/client';
 import { useDaten } from '../../data/Daten';
 import { ersterSatz } from '../../data/ableitungen';
-import { antwortOhneNachweis, kannAntworten, nachAblehnung, pruefeEingabe, sendeErgebnis, type SendeFehler } from '../../data/arbeiten';
+import { antwortOhneNachweis, kannAntworten, nachAblehnung, nachGeaendert, pruefeEingabe, sendeErgebnis, type SendeFehler } from '../../data/arbeiten';
 import { dayTime } from '../../lib/time';
 import { Chip } from '../ui';
 import { Icon } from '../Icon';
@@ -76,7 +77,8 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
   const [vomServer, setVomServer] = useState<InboxEintrag | null>(null);
   const e = vomServer && vomServer.id === vonAussen.id && vomServer.version > vonAussen.version ? vomServer : vonAussen;
   const { name: ziel } = useZiel(e.projekt);
-  const [wahl, setWahl] = useState<string | null>(null);
+  // Gewählte Option so, wie sie beim Tippen lautete (Kennung, Beschriftung, Beschreibung)
+  const [wahl, setWahl] = useState<InboxEintrag['optionen'][number] | null>(null);
   const [text, setText] = useState('');
   const [phase, setPhase] = useState<'entwurf' | 'sendet'>('entwurf');
   const [fehler, setFehler] = useState<SendeFehler | null>(null);
@@ -93,8 +95,8 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
   if (!darf) return <div className={kompakt ? 'antw antw--lesen' : 'antw antw--lesen sect'}>{!kompakt && <OptionenLesen e={e} />}<NurLesen /></div>;
 
   const opts = e.optionen;
-  // Gibt es die gewählte Option nach einem Nachladen nicht mehr, gilt keine Wahl.
-  const gilt = wahl !== null && opts.some((o) => o.id === wahl) ? wahl : null;
+  // Fehlt die gewählte Option nach einem Nachladen oder lautet sie anders, gilt keine Wahl (gleiche Regel wie nach 409).
+  const gilt = nachGeaendert({ option: wahl?.id ?? null, text }, e, { optionen: wahl ? [wahl] : [] }).option;
   const sendet = phase === 'sendet';
 
   const senden = async () => {
@@ -114,7 +116,7 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
       if (a.art === 'fehler') setFehler(a.fehler);
       else {
         setVomServer(a.eintrag); setWarnung(a.warnung);
-        if (a.art === 'neu_lesen') { setWahl(a.entwurf.option); setText(a.entwurf.text); } else onGesendet?.(a.warnung);
+        if (a.art === 'neu_lesen') { setWahl(a.eintrag.optionen.find((o) => o.id === a.entwurf.option) ?? null); setText(a.entwurf.text); } else onGesendet?.(a.warnung);
         neuLaden();
       }
     } finally { setPhase('entwurf'); }
@@ -135,7 +137,7 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
             return (
               <label key={o.id} className={`wahl__o${an ? ' is-an' : ''}${rec ? ' is-rec' : ''}`}>
                 <input type="radio" name={gid} value={o.id} checked={an} disabled={sendet}
-                  onChange={() => { setWahl(o.id); setLeer(false); }} onClick={() => { if (an) setWahl(null); }} />
+                  onChange={() => { setWahl(o); setLeer(false); }} onClick={() => { if (an) setWahl(null); }} />
                 <span className="wahl__punkt" aria-hidden="true"><Icon name="check" size={14} /></span>
                 <span className="wahl__body">
                   <span className="wahl__l">{o.label}</span>
@@ -149,8 +151,8 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
         </div>
       )}
       <KurzFeld label={opts.length ? 'Eigene Antwort (optional)' : info ? 'Rückfrage oder Notiz' : 'Antworttext'} wert={text} setWert={(s) => { setText(s); setLeer(false); }}
-        platzhalter={opts.length ? 'z. B. „Ja, aber erst nach dem Test“' : 'Kurz schreiben oder sprechen'} kompakt={kompakt} onEnter={() => void senden()} autoFocus={autoFocus} />
-      {leer && <p className="antw__leer" role="alert"><Icon name="info" size={16} />{opts.length ? 'Wähle eine Option oder schreib eine kurze Antwort.' : 'Schreib oder sprich zuerst eine kurze Antwort.'}</p>}
+        platzhalter={opts.length ? 'z. B. „Ja, aber erst nach dem Test“' : 'Kurz schreiben'} kompakt={kompakt} onEnter={() => void senden()} autoFocus={autoFocus} />
+      {leer && <p className="antw__leer" role="alert"><Icon name="info" size={16} />{opts.length ? 'Wähle eine Option oder schreib eine kurze Antwort.' : 'Schreib zuerst eine kurze Antwort.'}</p>}
       {fehler && <FehlerZeile f={fehler} onErneut={() => void senden()} />}
       <div className="antw__fuss">
         {kompakt && <span className="antw__ziel">Weckt <b>{ziel}</b></span>}
