@@ -644,3 +644,15 @@ test('Browser-Beleg Aufgabe 13 (Tipp-Sperre nach 409 frage_geaendert): Antwortfe
   const an = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Antwort.tsx'), 'utf8');
   assert.match(an, /if \(a\.art === 'neu_lesen'\) \{[^}]*sperre\.neuStart\(\)/);
 });
+
+test('Projekt-Arbeitsteil (Aufgabe 13, Review): zwei offene Fragen und ein laufender Auftrag → „1 weitere in der Inbox“ und „Unterwegs“ nur dieses Projekts; ProjektArbeit zeigt beide Zeilen daraus', () => {
+  const k = kernMit([frage('f1', { frist: vorStunden(-2) }), frage('f2'), auftrag('a1', { erstellt: vorStunden(0.5) }), auftrag('a2', { projekt: 'beta' }),
+    { ...auftrag('a3'), status: 'erledigt' }, { ...freigabe('t1'), status: 'beantwortet', ticket: ticketFrei }]);
+  assert.equal(W.naechsteKarte(k, null, 'alpha').id, 'f1');
+  assert.equal(W.weitereAnzahl(k, null, 'alpha'), 1, 'nur die zweite Frage; Aufträge und das freigegebene Ticket warten nicht');
+  assert.deepEqual(A.unterwegs(k, 'alpha').map((e) => e.id).sort(), ['a1', 't1'], 'laufender Auftrag und freigegebenes Ticket, nur dieses Projekt, nichts Erledigtes');
+  const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/ProjektArbeit.tsx'), 'utf8');
+  assert.match(s, /const weitere = weitereAnzahl\(k, halt, slug\)/);
+  assert.match(s, /weitere > 0 && <a className="parb__mehr"[^>]*>\{weitere\} weitere in der Inbox/);
+  assert.match(s, /<UnterwegsListe ziel=\{slug\} \/>/);
+});

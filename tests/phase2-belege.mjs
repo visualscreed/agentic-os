@@ -52,15 +52,19 @@ const D1K_KLASSEN = ['antw', 'tk', 'auftr', 'unterw', 'bezug', 'auftr-d', 'parb'
 const TAP = ['.wahl__o', '.antw__senden', '.next__links a', '.panel__plus', '.auftr__x', '.auftr .antw__senden', '.tk__knoepfe .btn', '.tk__befehl summary', '.tk__t a', '.tk__zurueck', '.zust__btn', '.nurlesen__a', '.parb__mehr', '.parb__t', '.plus-projekt', '.plus-hq', '.next__weiter', '.wahl__mehr', '.auftr__neu', '.next__link'];
 
 // ───────────── Instanzen und Testdaten ─────────────
+// Agentenliste wie im Mandanten nach dem Release D1j (Entscheidung 14.11.2026: „coder“ aufgelöst): Einträge von `coder` zeigt die
+// Oberfläche dann mit dem Urheber-Namen „Umsetzung“ (K-H3, server/urheber.mjs). Die Testdaten der übrigen Tests behalten „Coder“.
+const AGENTEN = [{ id: 'hq', name: 'HQ', rolle: 'Hauptagent', kuerzel: 'H' }, { id: 'designer', name: 'Designer', rolle: 'Entwurf', kuerzel: 'D' },
+  { id: 'researcher', name: 'Researcher', rolle: 'Recherche', kuerzel: 'R' }, { id: 'librarian', name: 'Librarian', rolle: 'Gedächtnis', kuerzel: 'L' }];
 const instanzen = [];
-const s = await starteInstanz(WEB, 'phase2-belege', { schreiben: true, projekte: 5, namen: NAMEN }); instanzen.push(s);
+const s = await starteInstanz(WEB, 'phase2-belege', { schreiben: true, projekte: 5, namen: NAMEN, extra: { agenten: AGENTEN } }); instanzen.push(s);
 const d = phase2Daten(s.f);
 // Lesende Instanz wie im Release: kein Schreiben, Link ins Tailnet, Ticket-Stand über die Schlüsseldatei der schreibenden Instanz
-const L = await starteInstanz(WEB, 'phase2-lesend', { heimVon: s, zustandName: 'lesend', extra: { tailnet_url: TAILNET, ticket_schluessel_datei: path.join(s.config.zustand, 'ticket-schluessel.json') } }); instanzen.push(L);
+const L = await starteInstanz(WEB, 'phase2-lesend', { heimVon: s, zustandName: 'lesend', extra: { agenten: AGENTEN, tailnet_url: TAILNET, ticket_schluessel_datei: path.join(s.config.zustand, 'ticket-schluessel.json') } }); instanzen.push(L);
 // … und ohne Schlüsseldatei (Ticket-Stand „unbekannt“)
-const L0 = await starteInstanz(WEB, 'phase2-lesend0', { heimVon: s, zustandName: 'lesend0', extra: { tailnet_url: TAILNET } }); instanzen.push(L0);
+const L0 = await starteInstanz(WEB, 'phase2-lesend0', { heimVon: s, zustandName: 'lesend0', extra: { agenten: AGENTEN, tailnet_url: TAILNET } }); instanzen.push(L0);
 // Schreibende Instanz mit dem Belege-Build (3D), eigener Zustand, dieselbe Inbox
-const s3 = WEB3D ? await starteInstanz(WEB3D, 'phase2-drei', { schreiben: true, heimVon: s, zustandName: 'drei' }) : null; if (s3) instanzen.push(s3);
+const s3 = WEB3D ? await starteInstanz(WEB3D, 'phase2-drei', { schreiben: true, heimVon: s, zustandName: 'drei', extra: { agenten: AGENTEN } }) : null; if (s3) instanzen.push(s3);
 const alle = () => Promise.all(instanzen.map((x) => x.scanne()));
 await alle();
 
@@ -387,7 +391,7 @@ async function bereich2() {
 // ───────────── Bereich 6: Ergebnis und Auftrag ─────────────
 const auftraege = {};
 async function bereich6() {
-  if (!NUR.length || ['ergebnis', 'auftrag', 'auftrag-laeuft', 'auftraege', 'auftrag-ohne-nachweis'].some((n) => NUR.includes(n))) {
+  if (!NUR.length || ['ergebnis', 'auftrag', 'auftrag-laeuft', 'auftraege', 'auftrag-ohne-nachweis', 'projekt-weitere'].some((n) => NUR.includes(n))) {
     await s.neueSitzung();
     const a1 = await s.post('/api/auftrag', { ziel: 'hq', text: 'Prüf bitte, warum der Live-Check heute Nacht fehlgeschlagen ist.' });
     auftraege.erledigt = a1.json.eintrag.id; await warteZustellung(s, auftraege.erledigt, 'angekommen');
@@ -405,6 +409,25 @@ async function bereich6() {
   await zustand('auftrag', { pfad: () => `/inbox/${auftraege.erledigt}`, lauf: async (page) => { await page.waitForSelector('.auftr-d'); } });
   await zustand('auftrag-laeuft', { pfad: () => `/inbox/${auftraege.laeuft}`, lauf: async (page) => { await page.waitForSelector('.auftr-d__laeuft'); } });
   await zustand('auftraege', { pfad: '/inbox?status=auftraege', lauf: async (page) => { await page.waitForSelector('.list .row'); } });
+  // Projekt Hofladen Sonnberg: zwei offene Fragen und ein laufender Auftrag (über POST /api/auftrag; kein Reiter → „nicht erreicht“)
+  let projGeprueft = false;
+  await zustand('projekt-weitere', { extra: true, vorAlle: async () => {
+    if (!auftraege.hofladen) {
+      await s.neueSitzung(); const a = await s.post('/api/auftrag', { ziel: 'epsilon', text: 'Trag bitte die Winter-Öffnungszeiten auch im Footer ein.' });
+      if (a.status !== 200) throw new Error('Auftrag Hofladen ' + a.status); auftraege.hofladen = a.json.eintrag.id; await warteZustellung(s, auftraege.hofladen, 'nicht_erreicht');
+    }
+    return {};
+  }, pfad: '/', lauf: async (page, v, x) => {
+    await projekt(page, v, 'epsilon', x.inst === s3);
+    const ort = v.breit && x.inst === s3 ? '.fokus .parb' : '.sheet .parb';
+    await page.waitForSelector(`${ort} .parb__mehr`); await page.waitForSelector(`${ort} .unterw`);
+    await zeige(page, `${ort} .parb__mehr`, 'center');
+    if (!projGeprueft) {
+      projGeprueft = true;
+      const t = await page.evaluate((o) => ({ kopf: document.querySelector(`${o} .parb__h`)?.textContent, mehr: document.querySelector(`${o} .parb__mehr`)?.textContent, unterw: document.querySelector(`${o} .unterw`)?.textContent }), ort);
+      merke('Projekt-Arbeitsteil: „2 warten auf dich“, „1 weitere in der Inbox“, „Unterwegs“ mit dem Auftrag', /2 warten auf dich/.test(t.kopf || '') && /1 weitere in der Inbox/.test(t.mehr || '') && /Footer/.test(t.unterw || ''), `„${t.kopf}“ · „${t.mehr}“ · „${(t.unterw || '').slice(0, 90)}“`);
+    }
+  } });
   await zustand('auftrag-ohne-nachweis', { extra: true, pfad: () => `/inbox/${auftraege.ohne}`, lauf: async (page) => { await page.waitForSelector('.auftr-d'); } });
 }
 
@@ -420,7 +443,15 @@ const tk = {};
 async function bereich4() {
   tk.offen = phase2Ticket(s.heim);
   await alle();
-  await zustand('ticket-offen', { pfad: `/inbox/${tk.offen}`, lauf: async (page) => { await page.waitForSelector('.tk'); await zeige(page, '.tk'); } });
+  let kh3 = false;
+  await zustand('ticket-offen', { pfad: `/inbox/${tk.offen}`, lauf: async (page) => {
+    await page.waitForSelector('.tk'); await zeige(page, '.tk');
+    if (!kh3) {
+      kh3 = true;
+      const t = await page.evaluate(() => ({ fragt: [...document.querySelectorAll('.tk__dl div')].find((x) => x.querySelector('dt')?.textContent === 'Fragt')?.querySelector('dd')?.textContent, verlauf: document.querySelector('.tl')?.textContent, alles: document.body.innerText }));
+      merke('K-H3: Agent „coder“ heißt in der Oberfläche „Umsetzung“ (Ticket „Fragt“, Verlauf)', /Umsetzung/.test(t.fragt || '') && /Umsetzung/.test(t.verlauf || '') && !/\bCoder\b/.test(t.alles), `Fragt „${t.fragt}“, „Coder“ auf der Seite: ${/\bCoder\b/.test(t.alles)}`);
+    }
+  } });
   // Face ID läuft: Der virtuelle Authentifikator antwortet nicht (Systemdialog offen)
   await zustand('ticket-faceid', { pfad: `/inbox/${tk.offen}`, lauf: async (page) => {
     await passkeyImBrowser(page, s, { automatisch: false }); await page.waitForSelector('.tk__frei'); await schlaf(1600);
