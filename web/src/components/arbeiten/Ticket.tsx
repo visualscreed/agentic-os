@@ -7,13 +7,16 @@
 // „Details“ klappt die übrigen Angaben und den Befehl auf.
 // Freigabe echt: Challenge des Servers (gebunden an Version und Befehl der angezeigten Karte) → Systemdialog des Geräts
 // (unterschreibeTicket) → Unterschrift an den Server. Kein eigener Dialog, keine Nachbildung. Texte und Regeln: data/arbeiten.ts.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { InboxEintrag } from '../../api/typen';
 import { schreiben } from '../../api/client';
 import { unterschreibeTicket } from '../../api/passkey';
 import { useDaten, useKern } from '../../data/Daten';
 import { agentName, projektName } from '../../data/ableitungen';
-import { nachTicketFehler, passkeyName, ticketAktion, ticketAngaben, ticketEnde, ticketGueltig, ticketKurzAngaben, ticketRest, type SendeFehler, type TicketFolge } from '../../data/arbeiten';
+import {
+  TEXT_TICKET_NEU, nachTicketFehler, passkeyName, ticketAktion, ticketAngaben, ticketAnsage, ticketEnde, ticketGeaendert, ticketGueltig, ticketKurzAngaben,
+  ticketMehrAngaben, ticketRest, ticketUnklar, type SendeFehler, type TicketFolge,
+} from '../../data/arbeiten';
 import { href } from '../../lib/router';
 import { rel, time } from '../../lib/time';
 import { Icon } from '../Icon';
@@ -34,7 +37,9 @@ const Zeile = ({ a }: { a: Angabe }) => <div><dt>{a.k}</dt><dd className={a.mono
 export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag; kompakt?: boolean }) {
   const k = useKern();
   const { darf } = useSchreiben();
-  const { neuLaden } = useDaten();
+  const { neuLaden, takt } = useDaten();
+  // Takt der Datenschicht (zählt jedes geladene /api/kern): zeigt nach einer unklaren Freigabe, ob der Stand inzwischen neu ist
+  const taktJetzt = useRef(takt); taktJetzt.current = takt;
   // Eintrag aus der Antwort des Servers (Erfolg oder 409 mit aktuellem Stand): gilt, bis der Kern mindestens so neu ist.
   const [vomServer, setVomServer] = useState<InboxEintrag | null>(null);
   const e = vomServer && vomServer.id === vonAussen.id && vomServer.version > vonAussen.version ? vomServer : vonAussen;
@@ -44,6 +49,31 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
   const [fehler, setFehler] = useState<SendeFehler | null>(null);
   const [abgebrochen, setAbgebrochen] = useState(false);
   const [hinweis, setHinweis] = useState<string | null>(null);
+  // Netzfehler nach dem Senden der Unterschrift: Takt beim Fehler (ticketUnklar), sonst null
+  const [unklar, setUnklar] = useState<number | null>(null);
+  // Aufklapper „Genauer Befehl …“ bzw. „Details“; öffnet sich von selbst, wenn sich der Inhalt geändert hat
+  const [befehlOffen, setBefehlOffen] = useState(false);
+  // Live-Region (steht immer im DOM; n wechselt, damit derselbe Text erneut angesagt wird)
+  const [ansage, setAnsage] = useState({ text: '', n: 0 });
+  // Fokus nach einem eigenen Schritt: auf den Hauptknopf, die Restzeit, den Hinweis bzw. den Endtext, sobald er gezeichnet ist
+  const [fokus, setFokus] = useState<'frei' | 'uhr' | 'hinweis' | 'ende' | null>(null);
+  const freiRef = useRef<HTMLButtonElement>(null);
+  const uhrRef = useRef<HTMLDivElement>(null);
+  const hinweisRef = useRef<HTMLDivElement>(null);
+  const endeRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!fokus) return;
+    const el = { frei: freiRef, uhr: uhrRef, hinweis: hinweisRef, ende: endeRef }[fokus].current;
+    if (el) { el.focus(); setFokus(null); }
+  });
+  // Stiller Wechsel (Kern lädt nach, ohne 409): Ändert sich bei einem offenen Ticket, was freigegeben würde, klappt der Befehl auf und
+  // ein Hinweis erscheint – vor dem ersten Zeichnen des neuen Inhalts (Layout-Effekt). Freigegeben wird erst mit einem neuen Tipp.
+  // Den Fokus nimmt ein Wechsel im Hintergrund nicht weg; der Hinweis wird angesagt (role="alert").
+  const gesehen = useRef(e);
+  useLayoutEffect(() => {
+    const alt = gesehen.current; gesehen.current = e;
+    if (e.ticket?.zustand === 'offen' && ticketGeaendert(alt, e)) { setBefehlOffen(true); setHinweis((h) => h ?? TEXT_TICKET_NEU); }
+  }, [e]);
   const [, setTakt] = useState(0);
   const frei = t?.zustand === 'freigegeben';
   useEffect(() => {
@@ -54,33 +84,40 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
   if (!t) return null;
 
   const fid = passkeyName(navigator.userAgent, navigator.maxTouchPoints);
-  const neu = () => { setFehler(null); setAbgebrochen(false); setHinweis(null); };
-  /** Abgelehnter Schritt: Hinweis über dem aktuellen Stand, ruhiger Abbruch oder Fehlerzeile (nachTicketFehler) */
+  const abgebrochenText = ABGEBROCHEN.replace('Face ID', fid);
+  const neu = () => { setFehler(null); setAbgebrochen(false); setHinweis(null); setUnklar(null); };
+  const sage = (text: string) => setAnsage((a) => ({ text, n: a.n + 1 }));
+  /** Abgelehnter Schritt: ruhiger Abbruch, unklarer Ausgang, Hinweis über dem aktuellen Stand oder Fehlerzeile (nachTicketFehler) */
   const folge = (f: TicketFolge, sonst: () => void) => {
-    if (f.art === 'abgebrochen') setAbgebrochen(true);
-    else if (f.art === 'stand') { setVomServer(f.eintrag); setHinweis(f.hinweis); setGrund(''); setPhase('ruhe'); neuLaden(); }
-    else { setFehler(f.fehler); sonst(); }
+    if (f.art === 'abgebrochen') { setAbgebrochen(true); sage(abgebrochenText); setFokus('frei'); }
+    else if (f.art === 'unklar') { setUnklar(taktJetzt.current); setFokus('hinweis'); neuLaden(); }
+    else if (f.art === 'stand') {
+      setVomServer(f.eintrag); setHinweis(f.hinweis); if (f.pruefen) setBefehlOffen(true);
+      setGrund(''); setPhase('ruhe'); setFokus('hinweis'); neuLaden();
+    } else { setFehler(f.fehler); sonst(); }
   };
 
   const freigeben = async () => {
     if (phase !== 'ruhe') return;
     neu(); setPhase('passkey');
+    let gesendet = false; // Unterschrift unterwegs: ohne Antwort ist der Ausgang unklar
     try {
       // Challenge zur Karte, wie sie gerade angezeigt wird; lautet das Ticket inzwischen anders, antwortet der Server 409 ticket_geaendert
       const c = await schreiben.ticketChallenge(e.id, { version: e.version, befehl: t.befehl });
       const antwort = await unterschreibeTicket(c.optionen);
+      gesendet = true;
       const r = await schreiben.ticketFreigabe(e.id, { vorgang: c.vorgang, antwort });
       setVomServer(r.eintrag ?? null);
-      setPhase('ruhe');
+      setPhase('ruhe'); sage(ticketAnsage('freigabe', r.eintrag?.ticket)); setFokus('uhr');
       neuLaden();
-    } catch (x) { setPhase('ruhe'); folge(nachTicketFehler(x, 'freigabe', fid), () => {}); }
+    } catch (x) { setPhase('ruhe'); folge(nachTicketFehler(x, 'freigabe', fid, { gesendet }), () => setFokus('frei')); }
   };
   const ablehnen = async () => {
     if (phase === 'sendet') return;
     neu(); setPhase('sendet');
     try {
       const r = await schreiben.ticketAblehnung(e.id, grund.trim());
-      setVomServer(r.eintrag ?? null); setGrund(''); setPhase('ruhe');
+      setVomServer(r.eintrag ?? null); setGrund(''); setPhase('ruhe'); sage(ticketAnsage('ablehnung', r.eintrag?.ticket)); setFokus('ende');
       neuLaden();
     } catch (x) { folge(nachTicketFehler(x, 'ablehnung', fid), () => setPhase('ablehnen')); }
   };
@@ -89,7 +126,7 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
     neu(); setPhase('zieht');
     try {
       const r = await schreiben.ticketZurueck(e.id);
-      setVomServer(r.eintrag ?? null); setPhase('ruhe');
+      setVomServer(r.eintrag ?? null); setPhase('ruhe'); sage(ticketAnsage('zurueckziehen', r.eintrag?.ticket)); setFokus('ende');
       neuLaden();
     } catch (x) { setPhase('ruhe'); folge(nachTicketFehler(x, 'zurueckziehen', fid), () => {}); }
   };
@@ -100,10 +137,11 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
   const ende = ticketEnde(t);
   const gueltig = ticketGueltig(t);
   const rest = frei ? ticketRest(t, Date.now()) : null;
-  const kurz = ticketKurzAngaben(t);
-  const zeilen = kompakt ? kurz : ticketAngaben(t);
+  const zeilen = kompakt ? ticketKurzAngaben(t) : ticketAngaben(t);
   // Kompakt unter „Details“: was oben nicht steht (ohne Aktion und ohne den gezeigten Commit)
-  const mehr = kompakt ? ticketAngaben(t).filter((a) => a.k !== 'Aktion' && !kurz.includes(a)) : [];
+  const mehr = kompakt ? ticketMehrAngaben(t) : [];
+  const warnung = hinweis ?? (unklar !== null ? ticketUnklar(takt > unklar, t.zustand) : null);
+  const aufklappen = (ev: { currentTarget: HTMLDetailsElement }) => setBefehlOffen(ev.currentTarget.open);
   const fragt = [e.von.sitzung_name, agentName(k, e.von.agent), rel(e.erstellt)].filter(Boolean).join(' · ');
   const chips: Record<string, ReactNode> = {
     freigegeben: <span className="tk__z tk__z--frei"><Icon name="clock" size={14} />Freigegeben · wartet auf Ausführung</span>,
@@ -124,7 +162,7 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
           <span className="tk__art">Einmal-Ticket · {ticketAktion(t.aktion)}</span>
           {chip}
         </header>
-        <h3 className="tk__t">{kompakt ? <a href={href('inbox', e.id)}>{t.kurz}</a> : t.kurz}</h3>
+        <h3 className="tk__t">{kompakt ? <a href={href('inbox', e.id)}>{t.kurz}<Icon name="chev" size={16} /></a> : t.kurz}</h3>
         <dl className="tk__dl">
           <Zeile a={zeilen[0]} />
           {projektZeile}
@@ -133,27 +171,28 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
           {!kompakt && gueltigZeile}
         </dl>
         {kompakt ? (
-          <details className="tk__befehl tk__mehr">
+          <details className="tk__befehl tk__mehr" open={befehlOffen} onToggle={aufklappen}>
             <summary><Icon name="chev" size={16} className="tk__auf" />Details</summary>
             <dl className="tk__dl">{mehr.map((a, i) => <Zeile key={i + a.k} a={a} />)}{fragtZeile}{gueltigZeile}</dl>
             <p className="tk__mehr-t">{BEFEHL}</p>
             <code className="mono">{t.befehl}</code>
           </details>
         ) : (
-          <details className="tk__befehl"><summary><Icon name="chev" size={16} className="tk__auf" />{BEFEHL}</summary><code className="mono">{t.befehl}</code></details>
+          <details className="tk__befehl" open={befehlOffen} onToggle={aufklappen}><summary><Icon name="chev" size={16} className="tk__auf" />{BEFEHL}</summary><code className="mono">{t.befehl}</code></details>
         )}
       </div>
       <div className="tk__loch" aria-hidden="true" />
       <div className="tk__unten">
-        {hinweis && <div className="zust zust--warn" role="alert"><Icon name="alert" size={18} /><div className="zust__t"><b>{hinweis}</b></div></div>}
+        <p className="sr-only" role="status" aria-live="polite">{ansage.text}{ansage.n % 2 ? '\u00a0' : ''}</p>
+        {warnung && <div ref={hinweisRef} tabIndex={-1} className="zust zust--warn" role="alert"><Icon name="alert" size={18} /><div className="zust__t"><b>{warnung}</b></div></div>}
         {offen && !darf && <NurLesen was="Freigeben" />}
         {offen && darf && !ablehnenOffen && (
           <>
-            {abgebrochen && <p className="tk__hinweis" role="status"><Icon name="info" size={16} />{ABGEBROCHEN.replace('Face ID', fid)}</p>}
+            {abgebrochen && <p className="tk__hinweis"><Icon name="info" size={16} />{abgebrochenText}</p>}
             {fehler && <FehlerZeile f={fehler} />}
             <div className="tk__knoepfe">
               <button type="button" className="btn btn-secondary" onClick={() => { neu(); setPhase('ablehnen'); }} disabled={laeuft}>Ablehnen</button>
-              <button type="button" className="btn btn-primary tk__frei" onClick={() => void freigeben()} aria-busy={laeuft} disabled={laeuft}>
+              <button ref={freiRef} type="button" className="btn btn-primary tk__frei" onClick={() => void freigeben()} aria-busy={laeuft} disabled={laeuft}>
                 {laeuft ? <><span className="zust__spin zust__spin--dunkel" aria-hidden="true" />{fid} …</> : <><Icon name="faceid" size={20} />Freigeben ({fid})</>}
               </button>
             </div>
@@ -172,9 +211,9 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
         )}
         {rest && (
           <>
-            <div className="tk__uhr" role="timer" aria-label={`Noch ${rest.min} Minuten gültig`}>
+            <div ref={uhrRef} tabIndex={-1} className="tk__uhr" role="timer">
               <span className="tk__uhr-t">
-                <b>Noch {rest.min} min gültig</b>
+                <b><span aria-hidden="true">Noch {rest.min} min gültig</span><span className="sr-only">Noch {rest.min} Minuten gültig</span></b>
                 <span>{[t.gueltig_bis && `bis ${time(t.gueltig_bis)}`, t.freigegeben && `freigegeben ${time(t.freigegeben)}`].filter(Boolean).join(' · ')}</span>
               </span>
               <span className="tk__balken" aria-hidden="true"><i style={{ transform: `scaleX(${rest.anteil.toFixed(3)})` }} /></span>
@@ -185,7 +224,7 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
           </>
         )}
         {ende && (
-          <p className={`tk__ende${t.zustand === 'ausgefuehrt' ? ' tk__ende--ok' : ''}`}>
+          <p ref={endeRef} tabIndex={-1} className={`tk__ende${t.zustand === 'ausgefuehrt' ? ' tk__ende--ok' : ''}`}>
             <Icon name={ENDE_ICON[t.zustand] ?? 'info'} size={18} />
             <span><b>{ende.haupt}</b>{ende.zusatz && <> {ende.zusatz}</>}</span>
           </p>

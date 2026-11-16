@@ -482,12 +482,12 @@ test('Ticket: Folgen eines Fehlers je Weg – Abbruch am Gerät, geänderter Bef
   const fehler409 = (code) => ({ status: 409, code, daten: { eintrag: t } });
   assert.deepEqual(W.nachTicketFehler({ status: 400, code: 'passkey_abgebrochen', daten: {} }, 'freigabe', 'Face ID'), { art: 'abgebrochen' });
   assert.deepEqual(W.nachTicketFehler(fehler409('ticket_geaendert'), 'freigabe', 'Face ID'),
-    { art: 'stand', eintrag: t, hinweis: 'Das Ticket wurde inzwischen geändert. Bitte lies es neu. Nichts wurde freigegeben.' });
-  assert.deepEqual(W.nachTicketFehler(fehler409('schon_verbraucht'), 'freigabe', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket ist schon benutzt. Nichts wurde freigegeben.' });
-  assert.deepEqual(W.nachTicketFehler(fehler409('schon_verbraucht'), 'ablehnung', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket wurde schon benutzt. Ablehnen geht nicht mehr.' });
-  assert.deepEqual(W.nachTicketFehler(fehler409('schon_verbraucht'), 'zurueckziehen', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket wurde schon benutzt. Zurückziehen geht nicht mehr.' });
+    { art: 'stand', eintrag: t, hinweis: 'Das Ticket wurde inzwischen geändert. Bitte lies es neu. Nichts wurde freigegeben.', pruefen: true });
+  assert.deepEqual(W.nachTicketFehler(fehler409('schon_verbraucht'), 'freigabe', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket ist schon benutzt. Nichts wurde freigegeben.', pruefen: false });
+  assert.deepEqual(W.nachTicketFehler(fehler409('schon_verbraucht'), 'ablehnung', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket wurde schon benutzt. Ablehnen geht nicht mehr.', pruefen: false });
+  assert.deepEqual(W.nachTicketFehler(fehler409('schon_verbraucht'), 'zurueckziehen', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket wurde schon benutzt. Zurückziehen geht nicht mehr.', pruefen: false });
   for (const c of ['schon_beantwortet', 'nicht_freigegeben'])
-    assert.deepEqual(W.nachTicketFehler(fehler409(c), 'zurueckziehen', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket hat inzwischen einen anderen Stand. Nichts wurde geändert.' }, c);
+    assert.deepEqual(W.nachTicketFehler(fehler409(c), 'zurueckziehen', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket hat inzwischen einen anderen Stand. Nichts wurde geändert.', pruefen: false }, c);
   assert.deepEqual(W.nachTicketFehler({ status: 403, code: 'passkey', daten: {} }, 'freigabe', 'Touch ID'),
     { art: 'fehler', fehler: { art: 'passkey', text: 'Die Bestätigung mit Touch ID hat nicht geklappt. Nichts wurde freigegeben.' } });
   assert.deepEqual(W.nachTicketFehler(new TypeError('fetch'), 'freigabe', 'Face ID'), { art: 'fehler', fehler: { art: 'netz', text: 'Keine Verbindung zum Cockpit. Nichts wurde freigegeben.' } });
@@ -513,4 +513,55 @@ test('Ticket-Karte: Challenge mit Version und Befehl der angezeigten Karte, Knop
   const ui = fs.readFileSync(path.join(WEB, 'src/components/ui.tsx'), 'utf8');
   assert.match(ui, /row__mark--ticket/);
   assert.match(fs.readFileSync(path.join(WEB, 'src/styles/arbeiten.css'), 'utf8'), /\.row__mark--ticket\s*\{[^}]*border-radius:\s*12px/);
+});
+
+// ---------- Aufgabe 12, Fix-Runde 1 ----------
+test('Ticket geändert? Befehl, Aktion, Projekt oder Angaben – nicht Version, Titel oder Zustand', () => {
+  const alt = { ...freigabe('t1', { version: 2 }), ticket: ticket('offen', { aktion: 'push', befehl: 'git push origin main', angaben: [{ k: 'Commit', v: 'abc123', mono: true }] }) };
+  const mit = (x, e = {}) => ({ ...alt, ...e, ticket: { ...alt.ticket, ...x } });
+  assert.equal(W.ticketGeaendert(alt, mit({}, { version: 3, titel: 'Neu', aktualisiert: vorStunden(0) })), false, 'nur Version und Titel');
+  assert.equal(W.ticketGeaendert(alt, mit({ zustand: 'freigegeben' })), false, 'Zustand ist kein neuer Inhalt');
+  assert.equal(W.ticketGeaendert(alt, mit({ befehl: 'git push --force origin main' })), true, 'Befehl');
+  assert.equal(W.ticketGeaendert(alt, mit({ aktion: 'merge' })), true, 'Aktion');
+  assert.equal(W.ticketGeaendert(alt, mit({}, { projekt: 'beta' })), true, 'Projekt');
+  assert.equal(W.ticketGeaendert(alt, mit({ angaben: [{ k: 'Commit', v: 'def456', mono: true }] })), true, 'Wert einer Angabe');
+  assert.equal(W.ticketGeaendert(alt, mit({ angaben: [{ k: 'Commit', v: 'abc123' }] })), true, 'Mono');
+  assert.equal(W.ticketGeaendert(alt, mit({ angaben: [{ k: 'Commit', v: 'abc123', mono: true }, { k: 'Umfang', v: '1 Datei' }] })), true, 'neue Angabe');
+  assert.equal(W.ticketGeaendert(alt, mit({ angaben: [{ k: 'Commit', v: 'abc123', mono: true }] })), false, 'gleiche Angaben als neue Objekte');
+  assert.equal(W.ticketGeaendert(frage('f1'), frage('f1', { version: 5 })), false, 'ohne Ticket');
+  assert.equal(W.ticketGeaendert(freigabe('t1'), alt), true, 'Ticket kommt dazu');
+  assert.equal(W.TEXT_TICKET_NEU, 'Das Ticket hat sich geändert. Bitte prüfe Befehl und Angaben neu.');
+});
+test('Ticket: Netzfehler nach dem Senden der Unterschrift ist unklar (Stand laden), nicht „nichts freigegeben“', () => {
+  assert.deepEqual(W.nachTicketFehler(new TypeError('fetch'), 'freigabe', 'Face ID', { gesendet: true }), { art: 'unklar' });
+  assert.deepEqual(W.nachTicketFehler(new TypeError('fetch'), 'freigabe', 'Face ID'), { art: 'fehler', fehler: { art: 'netz', text: 'Keine Verbindung zum Cockpit. Nichts wurde freigegeben.' } }, 'vor dem Senden: sicher nichts');
+  assert.equal(W.nachTicketFehler({ status: 403, code: 'passkey', daten: {} }, 'freigabe', 'Face ID', { gesendet: true }).art, 'fehler', 'Antwort des Servers ist klar');
+  assert.equal(W.ticketUnklar(false, 'offen'), 'Unklar, ob die Freigabe angekommen ist. Der Stand wird geladen …');
+  assert.equal(W.ticketUnklar(true, 'offen'), 'Die Freigabe ist nicht angekommen. Du kannst es erneut versuchen.');
+  assert.equal(W.ticketUnklar(true, 'freigegeben'), null, 'angekommen: die Karte zeigt die Restzeit');
+});
+test('Ticket: Ansage nach Erfolg und übrige Angaben unter „Details“', () => {
+  const bis = '2026-11-15T14:27:00Z';
+  assert.equal(W.ticketAnsage('freigabe', ticket('freigegeben', { gueltig_bis: bis })), `Freigegeben. Gültig bis ${time(bis)}, genau einmal.`);
+  assert.equal(W.ticketAnsage('freigabe', null), 'Freigegeben.');
+  assert.equal(W.ticketAnsage('ablehnung', ticket('abgelehnt')), 'Abgelehnt.');
+  assert.equal(W.ticketAnsage('zurueckziehen', null), 'Zurückgezogen. Das Ticket gilt nicht mehr.');
+  const t = { aktion: 'push', angaben: [{ k: 'Umfang', v: '3 Dateien' }, { k: 'Commit', v: 'abc', mono: true }, { k: 'Commit', v: 'def', mono: true }] };
+  assert.deepEqual(W.ticketMehrAngaben(t), [{ k: 'Umfang', v: '3 Dateien' }, { k: 'Commit', v: 'def', mono: true }], 'ohne Aktion und ohne den oben gezeigten Commit');
+  assert.deepEqual(W.ticketMehrAngaben({ aktion: 'deploy', angaben: [] }), []);
+});
+test('Ticket-Karte: geänderter Inhalt öffnet den Befehl, Live-Region steht immer da, Fokus nach Face ID, Titel-Link ≥ 44 px', () => {
+  const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Ticket.tsx'), 'utf8');
+  assert.match(s, /ticketGeaendert\(/); assert.match(s, /TEXT_TICKET_NEU/);
+  assert.equal((s.match(/open=\{befehlOffen\}/g) || []).length, 2, 'beide Aufklapper (voll und „Details“) folgen befehlOffen');
+  assert.equal((s.match(/onToggle=/g) || []).length, 2);
+  assert.match(s, /<p className="sr-only" role="status" aria-live="polite">\{ansage/, 'Live-Region dauerhaft im DOM');
+  assert.doesNotMatch(s, /abgebrochen && <p[^>]*role=/, 'Abbruch-Hinweis nicht erst beim Erscheinen als Live-Region');
+  assert.match(s, /\.focus\(/); assert.match(s, /tabIndex=\{-1\}/);
+  assert.match(s, /nachTicketFehler\(x, 'freigabe', fid, \{ gesendet \}\)/);
+  assert.match(s, /ticketUnklar\(/); assert.match(s, /ticketAnsage\(/); assert.match(s, /ticketMehrAngaben\(/);
+  assert.match(s, /FUSS\.replace\('30 Minuten', `\$\{t\.gueltig_min\} Minuten`\)/, 'Minuten vom Server im SPEC-Satz');
+  assert.doesNotMatch(s, /role="timer"[^>]*aria-label=/, 'Timer liest die sichtbare Zeile mit');
+  const css = fs.readFileSync(path.join(WEB, 'src/styles/arbeiten.css'), 'utf8');
+  assert.match(css, /\.tk__t a\s*\{[^}]*min-height:\s*44px/);
 });

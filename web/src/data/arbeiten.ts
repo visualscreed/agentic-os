@@ -196,6 +196,33 @@ export function ticketKurzAngaben(t: Pick<Ticket, 'aktion' | 'angaben'>): Angabe
   const commit = (t.angaben ?? []).find((a) => a.k === 'Commit');
   return [{ k: 'Aktion', v: ticketAktion(t.aktion) }, ...(commit ? [commit] : [])];
 }
+/** Kompakte Karte unter „Details“: Angaben ohne Aktion und ohne den oben gezeigten (ersten) Commit. */
+export function ticketMehrAngaben(t: Pick<Ticket, 'aktion' | 'angaben'>): Angabe[] {
+  const rest = ticketAngaben(t).slice(1);
+  const i = rest.findIndex((a) => a.k === 'Commit');
+  return i < 0 ? rest : [...rest.slice(0, i), ...rest.slice(i + 1)];
+}
+/** Hinweis, wenn sich der Inhalt eines offenen Tickets ändert, während die Karte zu sehen ist (ohne 409). */
+export const TEXT_TICKET_NEU = 'Das Ticket hat sich geändert. Bitte prüfe Befehl und Angaben neu.';
+/** Hat sich geändert, was freigegeben würde – Befehl, Aktion, Projekt oder Angaben? Version, Titel und Zustand zählen nicht. */
+export function ticketGeaendert(alt: Pick<InboxEintrag, 'projekt' | 'ticket'>, neu: Pick<InboxEintrag, 'projekt' | 'ticket'>): boolean {
+  const a = alt.ticket, b = neu.ticket;
+  if (!a || !b) return !!a !== !!b;
+  const angaben = (t: Ticket) => JSON.stringify((t.angaben ?? []).map((x) => [x.k, x.v, !!x.mono]));
+  return a.befehl !== b.befehl || a.aktion !== b.aktion || alt.projekt !== neu.projekt || angaben(a) !== angaben(b);
+}
+/** Ansage für Screenreader nach einem gelungenen Schritt (Live-Region der Karte). */
+export function ticketAnsage(weg: TicketWeg, t: Pick<Ticket, 'gueltig_bis'> | null | undefined): string {
+  if (weg === 'ablehnung') return 'Abgelehnt.';
+  if (weg === 'zurueckziehen') return 'Zurückgezogen. Das Ticket gilt nicht mehr.';
+  return t?.gueltig_bis ? `Freigegeben. Gültig bis ${time(t.gueltig_bis)}, genau einmal.` : 'Freigegeben.';
+}
+/** Keine Antwort auf die gesendete Unterschrift (Netzfehler im letzten Schritt): Sie kann angekommen sein. Bis der Kern neu geladen
+ *  ist, „unklar“; danach zeigt die Karte den Stand – noch offen heißt: nicht angekommen. */
+export function ticketUnklar(geladen: boolean, zustand: Ticket['zustand']): string | null {
+  if (!geladen) return 'Unklar, ob die Freigabe angekommen ist. Der Stand wird geladen …';
+  return zustand === 'offen' ? 'Die Freigabe ist nicht angekommen. Du kannst es erneut versuchen.' : null;
+}
 /** Zeile „Gültig“: offen „<N> min ab deiner Freigabe, genau einmal“, freigegeben „bis 14:27, genau einmal“, sonst keine. */
 export function ticketGueltig(t: Pick<Ticket, 'zustand' | 'gueltig_min' | 'gueltig_bis'>): string | null {
   if (t.zustand === 'offen') return `${t.gueltig_min} min ab deiner Freigabe, genau einmal`;
@@ -228,9 +255,14 @@ export function ticketEndText(t: Parameters<typeof ticketEnde>[0]): string | nul
  *  abgebrochen – Systemdialog abgebrochen (bzw. Vorgang abgelaufen): ruhiger Hinweis, nichts freigegeben
  *  stand       – 409 mit aktuellem Eintrag: die Karte zeigt ihn (neuer Befehl, schon benutzt, anderer Stand), der Hinweis steht darüber.
  *                Ein geänderter Befehl wird nie von selbst freigegeben; es braucht einen neuen Tipp.
+ *                `pruefen`: Inhalt hat sich geändert (409 ticket_geaendert) – die Karte klappt den Befehl auf.
+ *  unklar      – Netzfehler nach dem Senden der Unterschrift (`gesendet`): Freigabe kann angekommen sein, Stand laden (ticketUnklar)
  *  fehler      – Fehlerzeile; der Hauptknopf bleibt für einen neuen Versuch */
 export type TicketWeg = 'freigabe' | 'ablehnung' | 'zurueckziehen';
-export type TicketFolge = { art: 'abgebrochen' } | { art: 'stand'; eintrag: InboxEintrag; hinweis: string } | { art: 'fehler'; fehler: SendeFehler };
+export type TicketFolge =
+  | { art: 'abgebrochen' } | { art: 'unklar' }
+  | { art: 'stand'; eintrag: InboxEintrag; hinweis: string; pruefen: boolean }
+  | { art: 'fehler'; fehler: SendeFehler };
 const TICKET_BENUTZT: Record<TicketWeg, string> = {
   freigabe: 'Das Ticket ist schon benutzt. Nichts wurde freigegeben.',
   ablehnung: 'Das Ticket wurde schon benutzt. Ablehnen geht nicht mehr.',
@@ -238,15 +270,16 @@ const TICKET_BENUTZT: Record<TicketWeg, string> = {
 };
 /** Folge eines fehlgeschlagenen Schritts bei Freigabe und Zurückziehen (ohne Text im Feld); Ablehnen behält die Texte von fehlerText. */
 const TICKET_FOLGE: Partial<Record<TicketWeg, string>> = { freigabe: 'Nichts wurde freigegeben.', zurueckziehen: 'Das Ticket gilt weiter.' };
-export function nachTicketFehler(x: unknown, weg: TicketWeg, geraet: string): TicketFolge {
+export function nachTicketFehler(x: unknown, weg: TicketWeg, geraet: string, { gesendet = false }: { gesendet?: boolean } = {}): TicketFolge {
   const code = codeVon(x);
   if (code === 'passkey_abgebrochen') return { art: 'abgebrochen' };
+  if (weg === 'freigabe' && gesendet && x instanceof TypeError) return { art: 'unklar' };
   const r = sendeErgebnis(x, geraet);
-  if (r.art === 'geaendert') return { art: 'stand', eintrag: r.eintrag, hinweis: r.text };
-  if (r.art === 'konflikt' && code === 'schon_verbraucht') return { art: 'stand', eintrag: r.eintrag, hinweis: TICKET_BENUTZT[weg] };
+  if (r.art === 'geaendert') return { art: 'stand', eintrag: r.eintrag, hinweis: r.text, pruefen: true };
+  if (r.art === 'konflikt' && code === 'schon_verbraucht') return { art: 'stand', eintrag: r.eintrag, hinweis: TICKET_BENUTZT[weg], pruefen: false };
   const daten = (x as { daten?: { eintrag?: unknown } } | null)?.daten;
   const eintrag = statusVon(x) === 409 && daten?.eintrag && typeof daten.eintrag === 'object' ? (daten.eintrag as InboxEintrag) : null;
-  if (eintrag) return { art: 'stand', eintrag, hinweis: 'Das Ticket hat inzwischen einen anderen Stand. Nichts wurde geändert.' };
+  if (eintrag) return { art: 'stand', eintrag, hinweis: 'Das Ticket hat inzwischen einen anderen Stand. Nichts wurde geändert.', pruefen: false };
   const f = r.art === 'fehler' ? r.fehler : fehlerText(x, geraet);
   // Fehler am Gerät, der kein Abbruch ist (kein Status vom Server, kein Netzfehler): Bestätigung hat nicht geklappt
   if (weg === 'freigabe' && f.art === 'sonst' && !statusVon(x)) return { art: 'fehler', fehler: fehlerText({ code: 'passkey' }, geraet) };

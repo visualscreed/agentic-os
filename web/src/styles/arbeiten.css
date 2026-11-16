@@ -158,7 +158,9 @@
 .tk--ausgefuehrt, .tk--abgelaufen, .tk--abgelehnt, .tk--unbekannt { --tk-rand: var(--line-strong); }
 .tk--ausgefuehrt .tk__ic, .tk--abgelaufen .tk__ic, .tk--abgelehnt .tk__ic, .tk--unbekannt .tk__ic { background: var(--panel-2); color: var(--ink-2); }
 /* Kompakt (K-H1): Titel führt ins Inbox-Detail; „Details“ klappt übrige Angaben und den Befehl auf */
-.tk__t a { color: inherit; text-decoration: none; } .tk__t a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.tk__t a { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; color: inherit; text-decoration: none; }
+.tk__t a:hover { text-decoration: underline; text-underline-offset: 3px; } .tk__t a .ic { flex: none; color: var(--ink-2); }
+.tk--kompakt .tk__t { margin: 6px 0 4px; } /* der 44-px-Link bringt den Abstand selbst mit */
 .tk__mehr > .tk__dl { margin: 2px 0 4px; }
 .tk__mehr-t { margin: 10px 0 6px; font-size: 13px; color: var(--ink-2); }
 .detail > .tk { margin-top: 32px; } /* volle Karte im Inbox-Detail: Abstand wie ein Abschnitt (.sect) */
