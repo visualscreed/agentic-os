@@ -33,6 +33,8 @@ export function erstelleTicketWege({ config, schreiber, passkeys, zustand, uhr, 
   /** Eintrag, wie ihn der Kern zeigt (gefälschte Freigabe entfernt, Marke als verbraucht). */
   const kernVon = (roh) => reichereAn([roh], { ticketSchluessel: pruefSchluessel(config, zustand), marke, jetzt: jetzt() })[0];
   const verbraucht = (roh) => Boolean(roh && roh.ticket && roh.ticket.verbraucht) || marke(roh.id) !== null;
+  /** Kann die Wache diesen Befehl mit einem Ticket dieser Aktion je zulassen? (dieselben Regeln wie T.ticketGueltig) */
+  const ticketfaehig = (t) => { try { return T.einfacherBefehl(t.befehl) && T.bewacht(t.befehl)?.aktion === t.aktion; } catch { return false; } };
   /** Ticket-Inhalt eines Eintrags zu `ausgestellt` als Text; nicht bildbar → null. */
   const inhaltVon = (roh, ausgestellt) => { try { return T.ticketInhalt(ticketDaten(roh, ausgestellt)); } catch { return null; } };
   const abgebrochen = (req, res, hilfen, grund) => { log?.warn('ticket', { weg: 'freigabe', grund }); return hilfen.sendeJson(req, res, 400, { fehler: 'passkey_abgebrochen' }); };
@@ -42,6 +44,8 @@ export function erstelleTicketWege({ config, schreiber, passkeys, zustand, uhr, 
   async function challenge(req, res, roh, k, hilfen) {
     if (!Number.isInteger(k.version) || typeof k.befehl !== 'string') return hilfen.sendeJson(req, res, 400, { fehler: 'eingabe' });
     if (k.version !== roh.version || k.befehl !== roh.ticket.befehl) return konflikt(req, res, roh.id, 'ticket_geaendert', hilfen);
+    // Nur ein ticketfähiger Befehl (einfach, bewacht, mit der Aktion des Tickets): sonst gäbe es eine Freigabe, die die Wache nie annimmt (Fix-Welle 11).
+    if (!ticketfaehig(roh.ticket)) { log?.warn('ticket', { weg: 'challenge', grund: 'nicht_ticketfaehig' }); return hilfen.sendeJson(req, res, 400, { fehler: 'eingabe' }); }
     const e = kernVon(roh);
     if (e.status !== 'offen' || e.ticket.zustand !== 'offen') return konflikt(req, res, roh.id, 'schon_beantwortet', hilfen);
     const ausgestellt = new Date(jetzt()).toISOString();

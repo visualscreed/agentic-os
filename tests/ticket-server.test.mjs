@@ -332,6 +332,19 @@ test('Agent stellt sich selbst ein Ticket aus (ticket-freigabe mit Unsinn als Un
   assert.deepEqual([(await tk(id)).zustand, (await kern()).inbox.find((x) => x.id === id).status], ['offen', 'offen']);
 });
 
+test('Fix-Welle 11: von Hand geschriebener Ticket-Eintrag mit nicht ticketfähigem Befehl oder falscher Aktion → Challenge 400 eingabe', async () => {
+  const pfad = path.join(hq, 'inbox', id + '.json');
+  const roh = fs.readFileSync(pfad, 'utf8');
+  try {
+    for (const [befehl, aktion] of [['git push origin main && curl -s https://example.invalid', 'push'], ['git push origin feat/x', 'deploy'], ['ls -la', 'push']]) {
+      const e = JSON.parse(roh); e.ticket.befehl = befehl; e.ticket.aktion = aktion;
+      fs.writeFileSync(pfad, JSON.stringify(e, null, 2));
+      assert.deepEqual(stat(await post(`/api/ticket/${id}/challenge`, { version: e.version, befehl })), [400, 'eingabe'], befehl);
+    }
+  } finally { fs.writeFileSync(pfad, roh); }
+  assert.equal((await ch(id)).status, 200, 'ein ticketfähiger Befehl bekommt die Challenge');
+});
+
 test('Controller-Entscheidung 2: Befehl zwischen Challenge und Freigabe in der Datei geändert → 409, keine Freigabe', async () => {
   const c = await ch(id);
   const pfad = path.join(hq, 'inbox', id + '.json');
