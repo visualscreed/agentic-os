@@ -180,7 +180,12 @@ test('echtHash (Fix-Runde 1): kanonisches JSON-Array fester Inhaltsfelder; Auftr
   const b = { ...e, art: 'frage', quelle: undefined, titel: 'A oder B?', frage: 'Welche?', optionen, antwort: { option: 'a', text: 'Ja', zeit: '2026-11-15T10:05:00Z', kanal: 'cockpit', von: 'inhaber' } };
   const g = werkzeug.echtHash(b, 'antwort');
   // kanonisch = Schlüssel sortiert: die Erwartung schreibt die Optionen in sortierter Schlüssel-Reihenfolge
-  assert.equal(g, sha([b.id, 'frage', 'alpha', 'A oder B?', 'Welche?', [{ id: 'a', label: 'Variante A' }, { beschreibung: 'hell', id: 'b', label: 'Variante B' }], [], 'a', 'Ja', '2026-11-15T10:05:00Z', 'cockpit']));
+  // Fix-Runde 1 Aufgabe 8: der Ort der Frage (von.cwd) zählt mit, sonst ließe sich eine echte Antwort in ein anderes Projekt umlenken
+  assert.equal(g, sha([b.id, 'frage', 'alpha', 'A oder B?', 'Welche?', [{ id: 'a', label: 'Variante A' }, { beschreibung: 'hell', id: 'b', label: 'Variante B' }], [], null, 'a', 'Ja', '2026-11-15T10:05:00Z', 'cockpit']));
+  const mitOrt = { ...b, von: { agent: 'designer', cwd: '~/projects/beta' } };
+  assert.equal(werkzeug.echtHash(mitOrt, 'antwort'), sha([b.id, 'frage', 'alpha', 'A oder B?', 'Welche?', [{ id: 'a', label: 'Variante A' }, { beschreibung: 'hell', id: 'b', label: 'Variante B' }], [], '~/projects/beta', 'a', 'Ja', '2026-11-15T10:05:00Z', 'cockpit']));
+  for (const cwd of ['~/projects/alpha', '~/hq', null]) assert.notEqual(werkzeug.echtHash({ ...mitOrt, von: { ...mitOrt.von, cwd } }, 'antwort'), werkzeug.echtHash(mitOrt, 'antwort'), `von.cwd ${cwd}`);
+  assert.equal(werkzeug.echtHash({ ...mitOrt, von: { ...mitOrt.von, agent: 'x', session_id: 's' } }, 'antwort'), werkzeug.echtHash(mitOrt, 'antwort'), 'nur der Ort zählt, nicht der Rest von von');
   assert.equal(werkzeug.echtHash({ ...b, optionen: [{ label: 'Variante A', id: 'a' }, { beschreibung: 'hell', label: 'Variante B', id: 'b' }] }, 'antwort'), g, 'Schlüssel-Reihenfolge zählt nicht');
   assert.equal(werkzeug.echtHash({ ...b, antwort: { ...b.antwort, option: undefined } }, 'antwort'), werkzeug.echtHash({ ...b, antwort: { ...b.antwort, option: null } }, 'antwort'));
   for (const [k, v] of [['option', 'b'], ['text', 'Nein'], ['zeit', '2026-11-15T10:06:00Z'], ['kanal', 'app']])

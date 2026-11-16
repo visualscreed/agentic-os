@@ -561,9 +561,10 @@ const feld = (v) => (v === undefined ? null : v);
  * Prüfwert für „echt aus dem Cockpit“ (F8, Fix-Runde 1): sha256 (64 Hex-Kleinbuchstaben) über ein kanonisches JSON-Array
  * fester Inhaltsfelder; fehlende Felder zählen als null. Status, Version, Verlauf und `aktualisiert` zählen nicht.
  *   'auftrag': [id, art, projekt, quelle, titel, frage, erstellt, dringlichkeit, anhaenge, frist]
- *   'antwort': die Frage [id, art, projekt, titel, frage, optionen, anhaenge]
+ *   'antwort': die Frage [id, art, projekt, titel, frage, optionen, anhaenge, von.cwd]
  *              plus [antwort.option, antwort.text, antwort.zeit, antwort.kanal]
- *              (eine nachträglich umformulierte Frage nimmt eine echte Antwort nicht mit)
+ *              (eine nachträglich umformulierte Frage nimmt eine echte Antwort nicht mit; der Ort der Frage zählt mit,
+ *              weil die Ziel-Regel ihn vor dem Projekt nimmt – sonst ließe sich eine echte Antwort umlenken)
  * Server (nach dem Schreiben), Kern und Hook bilden ihn mit dieser einen Funktion. Ohne Kennung, Antwort oder Modus: null.
  */
 function echtHash(eintrag, modus) {
@@ -574,7 +575,8 @@ function echtHash(eintrag, modus) {
   else if (modus === 'antwort') {
     const a = e.antwort;
     if (!a || typeof a !== 'object') return null;
-    felder = [e.id, e.art, e.projekt, e.titel, e.frage, e.optionen, e.anhaenge, a.option, a.text, a.zeit, a.kanal];
+    const ort = e.von && typeof e.von === 'object' ? e.von.cwd : null;
+    felder = [e.id, e.art, e.projekt, e.titel, e.frage, e.optionen, e.anhaenge, ort, a.option, a.text, a.zeit, a.kanal];
   } else return null;
   return crypto.createHash('sha256').update(kanonisch(felder.map(feld))).digest('hex');
 }
