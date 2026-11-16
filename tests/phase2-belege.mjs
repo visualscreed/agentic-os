@@ -601,7 +601,8 @@ async function bereich3() {
       await q.page.waitForSelector('.antw .aufn--wandelt'); s.spracheModus('ok');
       await q.page.waitForSelector('.antw .kfeld--sprache', { timeout: 20000 });
       const t = await q.page.locator('.antw .kfeld__ta').inputValue(); const hinweis = await q.page.locator('.antw .kfeld__sprache').innerText();
-      const fokus = await q.page.evaluate(() => document.activeElement?.classList.contains('kfeld__ta'));
+      // Das Feld setzt den Fokus im nächsten Bild (requestAnimationFrame, basis.tsx): bis zu 2 s darauf warten statt sofort zu lesen
+      const fokus = await q.page.waitForFunction(() => document.activeElement?.classList.contains('kfeld__ta'), null, { timeout: 2000 }).then(() => true, () => false);
       merke('Mikrofon: Text angehängt und markiert, nie selbst gesendet', t === `Erst ${MIC_TEXT}` && /Aus Sprache umgewandelt · bitte prüfen/.test(hinweis) && q.posts.join() === '/api/sprache' && fokus,
         `Feld „${t}“, Hinweis „${hinweis}“, Fokus im Feld ${fokus}, POSTs: ${q.posts.join(', ')}`);
       const rest = fs.readdirSync(path.join(s.config.zustand, 'sprache'));
