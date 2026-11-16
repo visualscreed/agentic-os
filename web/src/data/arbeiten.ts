@@ -2,7 +2,7 @@
 // Ziel von „+“, wer antworten darf, Eingabe prüfen, Fehler- und Konflikt-Texte, Zustell-Zeile, Restzeit, Gerätename, Zustell-Wache.
 // Texte nach SPEC D1k 3.3 und 15.2 (Du-Form).
 import type { InboxEintrag, Kern, Ticket, VerlaufSchritt, Zustellung } from '../api/typen';
-import { time } from '../lib/time.ts';
+import { dayTime, time } from '../lib/time.ts';
 import { agentName, istInhaber, wartet } from './ableitungen.ts';
 
 /** Kurzfeld: höchstens so viele Zeichen (SPEC 3.2, gleicher Wert im Server) */
@@ -59,10 +59,25 @@ export function inGruppe(e: InboxEintrag, gruppe: InboxGruppe | string): boolean
 /** Zahl am Segment „Aufträge“: laufende Aufträge (Status offen) */
 export const laufendeAuftraege = (liste: InboxEintrag[]): number => liste.filter((e) => e.art === 'auftrag' && e.status === 'offen').length;
 
-/** Auftrag ohne Cockpit-Nachweis (Server: `echt` fehlt oder ist nicht true) → Chip „Nicht aus dem Cockpit“ */
+/** Auftrag ohne Cockpit-Nachweis (Server: `echt` fehlt oder ist nicht true) → Chip „Ohne Cockpit-Nachweis“ */
 export const auftragOhneNachweis = (e: InboxEintrag): boolean => e.art === 'auftrag' && e.echt !== true;
-/** Antwort über den Kanal cockpit, die der Server nicht als echt bestätigt (`antwort_echt === false`) → Chip „Nicht aus dem Cockpit bestätigt“ */
+/** Antwort über den Kanal cockpit, die der Server nicht als echt bestätigt (`antwort_echt === false`) → Chip „Ohne Cockpit-Nachweis“ */
 export const antwortOhneNachweis = (e: InboxEintrag): boolean => e.antwort?.kanal === 'cockpit' && e.antwort_echt === false;
+
+/** Abschluss 6 (Texttabelle Design-Review): Chip für Antwort und Auftrag ohne Nachweis – dasselbe Wort für dieselbe Sache (S10). */
+export const CHIP_OHNE_NACHWEIS = 'Ohne Cockpit-Nachweis';
+/** Listenzeile eines Auftrags: „von dir“ nur mit Nachweis. */
+export const auftragListenText = (e: Pick<InboxEintrag, 'echt'>): string => (e.echt === true ? 'Auftrag von dir' : 'Auftrag ohne Nachweis');
+const STATUS_TEXT: Record<string, string> = { offen: 'Offen', beantwortet: 'Beantwortet', erledigt: 'Erledigt', zurueckgezogen: 'Zurückgezogen' };
+/** Status-Chip im Detail: Ein laufender Auftrag heißt „Läuft“ (K5: „Offen“ heißt im Cockpit „wartet auf dich“). */
+export const statusText = (e: Pick<InboxEintrag, 'art' | 'status'>): string => (e.art === 'auftrag' && e.status === 'offen' ? 'Läuft' : STATUS_TEXT[e.status] ?? e.status);
+/** Kasten über einem Ergebnis: „deinem Auftrag“ nur mit Nachweis (K10); ohne den Auftrag nur „Ergebnis zum Auftrag“. */
+export function bezugText(a: Pick<InboxEintrag, 'echt' | 'erstellt'> | null | undefined): string {
+  if (!a) return 'Ergebnis zum Auftrag';
+  return `${a.echt === true ? 'Ergebnis zu deinem Auftrag' : 'Ergebnis zum Auftrag'} vom ${dayTime(a.erstellt)}`;
+}
+/** Esc mit Text in der Auftrag-Eingabe: die Knöpfe sagen, was passiert. */
+export const VERWERFEN = { frage: 'Entwurf verwerfen?', ja: 'Verwerfen', nein: 'Weiter schreiben' } as const;
 
 /** Abschluss 4 (Design-Review B1): Der Inhaber heißt „Du“ bzw. „dir“ nur mit Nachweis, sonst „unbestätigt“. */
 export const UNBESTAETIGT = 'unbestätigt';
@@ -84,10 +99,9 @@ export function vonText(k: Kern, e: InboxEintrag): string {
   if (e.art === 'auftrag' && e.echt === true) return 'dir, aus dem Cockpit';
   return werText(k, e.von.agent, false);
 }
-const VERLAUF_STATUS: Record<string, string> = { offen: 'Offen', beantwortet: 'Beantwortet', erledigt: 'Erledigt', zurueckgezogen: 'Zurückgezogen' };
 /** Zeile im Verlauf: Status (Auftrag offen = „Läuft“, K5; Ticket: Freigegeben, Abgelehnt, Zurückgezogen, Ausgeführt, K2) und wer. */
 export function verlaufZeile(k: Kern, e: InboxEintrag, v: VerlaufSchritt): { status: string; wer: string } {
-  let status = VERLAUF_STATUS[v.status] ?? v.status;
+  let status = STATUS_TEXT[v.status] ?? v.status;
   if (e.art === 'auftrag' && v.status === 'offen') status = 'Läuft';
   const t = e.ticket;
   if (t) {
@@ -154,7 +168,7 @@ export function fehlerText(e: unknown, geraet = 'Passkey'): SendeFehler {
   if (code === 'nur_lesen') return { art: 'nur_lesen', text: 'Nicht gesendet: Diese Adresse ist nur zum Lesen. Antworten geht nur über Tailscale.' };
   if (code === 'frage_geaendert') return { art: 'geaendert', text: TEXT_FRAGE_GEAENDERT };
   if (code === 'ticket_geaendert') return { art: 'geaendert', text: TEXT_TICKET_GEAENDERT };
-  if (code === 'schon_verbraucht') return { art: 'geaendert', text: 'Das Ticket ist schon benutzt. Nichts wurde freigegeben.' };
+  if (code === 'schon_verbraucht') return { art: 'geaendert', text: 'Das Ticket wurde schon benutzt. Nichts wurde freigegeben.' };
   if (code === 'passkey_abgebrochen') return { art: 'abgebrochen', text: `${geraet} abgebrochen. Nichts wurde freigegeben.` };
   if (code === 'passkey') return { art: 'passkey', text: `Die Bestätigung mit ${geraet} hat nicht geklappt. Nichts wurde freigegeben.` };
   if (e instanceof TypeError) return { art: 'netz', text: 'Nicht gesendet: keine Verbindung zum Cockpit. Dein Text ist noch da.' };
@@ -255,7 +269,7 @@ export function ticketMehrAngaben(t: Pick<Ticket, 'aktion' | 'angaben'>): Angabe
   return i < 0 ? rest : [...rest.slice(0, i), ...rest.slice(i + 1)];
 }
 /** Hinweis, wenn sich der Inhalt eines offenen Tickets ändert, während die Karte zu sehen ist (ohne 409). */
-export const TEXT_TICKET_NEU = 'Das Ticket hat sich geändert. Bitte prüfe Befehl und Angaben neu.';
+export const TEXT_TICKET_NEU = 'Das Ticket wurde inzwischen geändert. Bitte lies es neu.';
 /** Hat sich geändert, was freigegeben würde – Befehl, Aktion, Projekt, Angaben oder der Titel der Karte (`kurz`)?
  *  Version, Titel des Eintrags und Zustand zählen nicht. */
 export function ticketGeaendert(alt: Pick<InboxEintrag, 'projekt' | 'ticket'>, neu: Pick<InboxEintrag, 'projekt' | 'ticket'>): boolean {
@@ -297,7 +311,7 @@ export function ticketEnde(t: Pick<Ticket, 'zustand'> & Partial<Pick<Ticket, 've
   const um = (z: string | null | undefined) => (z ? ` um ${time(z)}` : '');
   if (t.zustand === 'ausgefuehrt') return { haupt: `Ausgeführt${um(t.verbraucht)}.`, zusatz: 'Das Ticket ist verbraucht und gilt nicht noch einmal.' };
   if (t.zustand === 'abgelaufen') return { haupt: `Abgelaufen${um(t.gueltig_bis)}, nicht ausgeführt.`, zusatz: 'Braucht der Agent die Aktion noch, fragt er neu.' };
-  if (t.zustand === 'abgelehnt' && t.zurueckgezogen) return { haupt: 'Von dir zurückgezogen, bevor es benutzt wurde.', zusatz: null };
+  if (t.zustand === 'abgelehnt' && t.zurueckgezogen) return { haupt: `Zurückgezogen${um(t.abgelehnt)}, bevor es benutzt wurde.`, zusatz: null };
   if (t.zustand === 'abgelehnt') return { haupt: `Abgelehnt${um(t.abgelehnt)}.`, zusatz: t.grund ? `Grund: ${t.grund}` : 'Ohne Grund.' };
   if (t.zustand === 'unbekannt') return { haupt: 'Stand nur im Tailnet prüfbar.', zusatz: 'Diese Adresse kann die Freigabe nicht prüfen.' };
   return null;
@@ -321,7 +335,7 @@ export type TicketFolge =
   | { art: 'stand'; eintrag: InboxEintrag; hinweis: string; pruefen: boolean }
   | { art: 'fehler'; fehler: SendeFehler };
 const TICKET_BENUTZT: Record<TicketWeg, string> = {
-  freigabe: 'Das Ticket ist schon benutzt. Nichts wurde freigegeben.',
+  freigabe: 'Das Ticket wurde schon benutzt. Nichts wurde freigegeben.',
   ablehnung: 'Das Ticket wurde schon benutzt. Ablehnen geht nicht mehr.',
   zurueckziehen: 'Das Ticket wurde schon benutzt. Zurückziehen geht nicht mehr.',
 };
@@ -382,8 +396,8 @@ export const AUFNAHME_FEHLER = {
   kein_mikrofon: 'Kein Mikrofon gefunden. Schließ eines an oder tippe den Text.',
   belegt: 'Das Mikrofon ist gerade belegt oder gestört. Bitte noch einmal versuchen oder tippen.',
   browser: 'Dieser Browser kann hier keinen Ton aufnehmen. Bitte tippe den Text.',
-  unterbrochen: 'Die Aufnahme wurde unterbrochen. Der Ton ist verworfen. Bitte noch einmal aufnehmen oder tippen.',
-  zu_oft: 'Gerade läuft noch eine Umwandlung, oder es waren zu viele Aufnahmen in kurzer Zeit. Bitte kurz warten und noch einmal aufnehmen.',
+  unterbrochen: 'Die Aufnahme wurde unterbrochen. Der Ton ist gelöscht. Bitte noch einmal aufnehmen oder tippen.',
+  zu_oft: 'Es läuft noch eine Umwandlung oder es waren zu viele Aufnahmen. Bitte kurz warten und noch einmal aufnehmen.',
 } as const;
 /** Fehler beim Öffnen des Mikrofons (Name der DOMException von getUserMedia, „fehlt“ = Browser ohne getUserMedia/MediaRecorder) → Text. */
 export function aufnahmeFehlerVon(name: string | null | undefined): string {

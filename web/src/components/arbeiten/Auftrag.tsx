@@ -11,8 +11,8 @@ import { schreiben } from '../../api/client';
 import { useApp } from '../../app/AppContext';
 import { useDaten, useKern } from '../../data/Daten';
 import { byId, unterwegs } from '../../data/ableitungen';
-import { auftragZiel, fehlerText, pruefeEingabe, type SendeFehler } from '../../data/arbeiten';
-import { dayTime, rel, time } from '../../lib/time';
+import { VERWERFEN, auftragZiel, bezugText, fehlerText, pruefeEingabe, type SendeFehler } from '../../data/arbeiten';
+import { rel, time } from '../../lib/time';
 import { href } from '../../lib/router';
 import { Icon } from '../Icon';
 import { FehlerZeile, KurzFeld, ZielKapsel, ZielMarke, ZustellZeile, useSchreiben, useZiel } from './basis';
@@ -121,10 +121,10 @@ export function AuftragFeld({ ziel, ruf, onZu, autoFocus = false }: { ziel: stri
       {verwerfen && (
         <div className="zust zust--warn" role="alert">
           <Icon name="alert" size={18} />
-          <div className="zust__t"><b>Entwurf verwerfen?</b>
+          <div className="zust__t"><b>{VERWERFEN.frage}</b>
             <span className="zust__aktionen">
-              <button type="button" className="btn btn-glass zust__btn" onClick={() => { setzeEntwurf(ziel, ''); onZu(); }}>Ja, verwerfen</button>
-              <button ref={nein} type="button" className="btn btn-glass zust__btn" onClick={() => { setVerwerfen(false); zurueckInsFeld(); }}>Nein</button>
+              <button type="button" className="btn btn-glass zust__btn" onClick={() => { setzeEntwurf(ziel, ''); onZu(); }}>{VERWERFEN.ja}</button>
+              <button ref={nein} type="button" className="btn btn-glass zust__btn" onClick={() => { setVerwerfen(false); zurueckInsFeld(); }}>{VERWERFEN.nein}</button>
             </span>
           </div>
         </div>
@@ -168,7 +168,7 @@ export function UnterwegsListe({ ziel, max = 3 }: { ziel?: string; max?: number 
   );
 }
 
-/** Ergebnis-Eintrag (`bezug` = Kennung des Auftrags): Kasten „Ergebnis zu deinem Auftrag vom …“ mit dem Auftragstext, Link zurück */
+/** Ergebnis-Eintrag (`bezug` = Kennung des Auftrags): Kasten mit bezugText (data/arbeiten.ts) mit dem Auftragstext, Link zurück */
 export function ErgebnisBezug({ e }: { e: InboxEintrag }) {
   const k = useKern();
   if (!e.bezug) return null;
@@ -177,7 +177,7 @@ export function ErgebnisBezug({ e }: { e: InboxEintrag }) {
     return (
       <div className="bezug">
         <span className="bezug__ic" aria-hidden="true"><Icon name="reply" size={18} /></span>
-        <span className="bezug__b"><span className="bezug__k">Ergebnis zu deinem Auftrag</span><span className="bezug__t">Auftrag nicht mehr vorhanden</span></span>
+        <span className="bezug__b"><span className="bezug__k">{bezugText(null)}</span><span className="bezug__t">Auftrag nicht mehr vorhanden</span></span>
       </div>
     );
   }
@@ -185,7 +185,7 @@ export function ErgebnisBezug({ e }: { e: InboxEintrag }) {
     <a className="bezug" href={href('inbox', a.id)}>
       <span className="bezug__ic" aria-hidden="true"><Icon name="reply" size={18} /></span>
       <span className="bezug__b">
-        <span className="bezug__k">Ergebnis zu deinem Auftrag vom {dayTime(a.erstellt)}</span>
+        <span className="bezug__k">{bezugText(a)}</span>
         <span className="bezug__t">„{a.frage}“</span>
       </span>
       <Icon name="chev" size={16} />

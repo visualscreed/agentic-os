@@ -324,7 +324,7 @@ async function bereich1() {
     await page.unroute('**/api/kern', kernSpaet); await page.waitForFunction(() => document.querySelector('.antw .wahl')?.textContent.includes('Variante C'), null, { timeout: 10000 }); await zeige(page, '.antw');
     inboxKommando(s.heim, ['erledigt', x.id, '--agent', 'designer']); // bleibt sonst offen und verschiebt „Als Nächstes“
   } });
-  // Zusatz: Antwort über Kanal cockpit per Kommando (ohne Nachweis des Servers) → Chip „Nicht aus dem Cockpit bestätigt“
+  // Zusatz: Antwort über Kanal cockpit per Kommando (ohne Nachweis des Servers) → Chip „Ohne Cockpit-Nachweis“
   await zustand('antwort-ohne-nachweis', { extra: true, vorAlle: async () => {
     const id = frischeFarbwahl(); const r = inboxKommando(s.heim, ['antwort', id, '--option', 'a', '--text', 'Ja, Variante A', '--kanal', 'cockpit'], { cwd: path.join(s.heim, 'projects/alpha') });
     if (r.code !== 0) throw new Error(r.fehler); return { id };

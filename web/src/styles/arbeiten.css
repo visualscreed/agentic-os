@@ -155,6 +155,7 @@
 .tk__zurueck { justify-self: start; min-height: 44px; font-size: 14px; font-weight: 600; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
 .tk__ende { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.45; color: var(--ink-2); } .tk__ende b { color: var(--ink); font-weight: 600; } .tk__ende .ic { flex: none; margin-top: 1px; }
 .tk__ende--ok .ic { color: var(--s-bereit-ink); }
+.tk__ende .nurlesen__a { display: flex; width: fit-content; } /* K8: eigene Zeile unter „Stand nur im Tailnet prüfbar“ */
 .tk__ablehnen { display: grid; gap: 10px; }
 .tk--freigegeben { --tk-rand: color-mix(in srgb, var(--s-arbeitet) 60%, var(--line-strong)); }
 .tk--ausgefuehrt, .tk--abgelaufen, .tk--abgelehnt, .tk--unbekannt { --tk-rand: var(--line-strong); }

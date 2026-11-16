@@ -8,7 +8,7 @@ import { REPO } from './hilfen.mjs';
 const WEB = path.join(REPO, 'web');
 const W = await import('../web/src/data/arbeiten.ts');
 const A = await import('../web/src/data/ableitungen.ts');
-const { time } = await import('../web/src/lib/time.ts');
+const { time, dayTime } = await import('../web/src/lib/time.ts');
 const C = await import('../web/src/api/client.ts');
 
 const jetzt = Date.now();
@@ -134,7 +134,7 @@ test('Fehlertexte für Ticket und Passkey; „Erneut senden“ nur, wo ein zweit
   assert.deepEqual(W.fehlerText({ code: 'passkey_abgebrochen' }, 'Face ID'), { art: 'abgebrochen', text: 'Face ID abgebrochen. Nichts wurde freigegeben.' });
   assert.deepEqual(W.fehlerText({ code: 'passkey_abgebrochen' }), { art: 'abgebrochen', text: 'Passkey abgebrochen. Nichts wurde freigegeben.' });
   assert.deepEqual(W.fehlerText({ status: 403, code: 'passkey' }, 'Touch ID'), { art: 'passkey', text: 'Die Bestätigung mit Touch ID hat nicht geklappt. Nichts wurde freigegeben.' });
-  assert.deepEqual(W.fehlerText({ code: 'schon_verbraucht' }), { art: 'geaendert', text: 'Das Ticket ist schon benutzt. Nichts wurde freigegeben.' });
+  assert.deepEqual(W.fehlerText({ code: 'schon_verbraucht' }), { art: 'geaendert', text: 'Das Ticket wurde schon benutzt. Nichts wurde freigegeben.' });
   assert.equal(W.fehlerText({ code: 'ticket_geaendert' }).art, 'geaendert');
   assert.equal(W.fehlerText({ code: 'frage_geaendert' }).art, 'geaendert');
   assert.equal(W.fehlerText({ status: 502, code: 'werkzeug' }).text, 'Nicht gesendet: Das Cockpit hat die Anfrage abgelehnt. Dein Text ist noch da.');
@@ -300,10 +300,10 @@ test('Antwortfeld sendet Version und Prüfwert der angezeigten Frage; geänderte
   assert.match(s, /schreiben\.antwort\([^)]*version:\s*\w+\.version,\s*frage_pruefwert:\s*\w+\.frage_pruefwert/);
   assert.match(s, /nachAblehnung\(sendeErgebnis\(/);
   assert.ok(!s.includes('Die Frage wurde inzwischen geändert'), 'Text nur in arbeiten.ts');
-  assert.match(s, /Nicht aus dem Cockpit bestätigt/);
+  assert.match(s, /Ohne Cockpit-Nachweis/); assert.ok(!s.includes('Nicht aus dem Cockpit'));
   const inbox = fs.readFileSync(path.join(WEB, 'src/views/Inbox.tsx'), 'utf8');
   assert.match(inbox, /inGruppe\(/); assert.match(inbox, /laufendeAuftraege\(/);
-  assert.match(inbox, /Nicht aus dem Cockpit</);
+  assert.match(inbox, /Ohne Cockpit-Nachweis</); assert.ok(!inbox.includes('Nicht aus dem Cockpit'));
   assert.match(inbox, /<ErgebnisBezug/); assert.match(inbox, /<AuftragDetail/);
   assert.match(inbox, /'Zusammenfassung'/);
 });
@@ -396,8 +396,8 @@ test('Aufnahme-Fehler: klare Texte je Ursache (Erlaubnis, kein Mikrofon, belegt,
   assert.equal(W.aufnahmeFehlerVon('AbortError'), F.belegt);
   assert.equal(W.aufnahmeFehlerVon('fehlt'), 'Dieser Browser kann hier keinen Ton aufnehmen. Bitte tippe den Text.');
   assert.equal(W.aufnahmeFehlerVon('irgendwas'), F.erlaubnis);
-  assert.equal(F.unterbrochen, 'Die Aufnahme wurde unterbrochen. Der Ton ist verworfen. Bitte noch einmal aufnehmen oder tippen.');
-  assert.equal(W.umwandelnFehlerVon({ status: 429, code: 'zu_oft' }), 'Gerade läuft noch eine Umwandlung, oder es waren zu viele Aufnahmen in kurzer Zeit. Bitte kurz warten und noch einmal aufnehmen.');
+  assert.equal(F.unterbrochen, 'Die Aufnahme wurde unterbrochen. Der Ton ist gelöscht. Bitte noch einmal aufnehmen oder tippen.');
+  assert.equal(W.umwandelnFehlerVon({ status: 429, code: 'zu_oft' }), 'Es läuft noch eine Umwandlung oder es waren zu viele Aufnahmen. Bitte kurz warten und noch einmal aufnehmen.');
   assert.equal(W.umwandelnFehlerVon({ status: 500, code: 'umwandeln' }), F.umwandeln);
   assert.equal(W.umwandelnFehlerVon(new TypeError('Failed to fetch')), F.umwandeln);
 });
@@ -544,7 +544,7 @@ test('Ticket-Texte als reine Funktionen (F10)', () => {
   assert.equal(W.ticketEndText({ zustand: 'abgelaufen', gueltig_bis: Z }), `Abgelaufen um ${time(Z)}, nicht ausgeführt. Braucht der Agent die Aktion noch, fragt er neu.`);
   assert.equal(W.ticketEndText({ zustand: 'abgelehnt', abgelehnt: Z, grund: 'Erst nach dem Test' }), `Abgelehnt um ${time(Z)}. Grund: Erst nach dem Test`);
   assert.equal(W.ticketEndText({ zustand: 'abgelehnt', abgelehnt: Z, grund: '' }), `Abgelehnt um ${time(Z)}. Ohne Grund.`);
-  assert.equal(W.ticketEndText({ zustand: 'abgelehnt', zurueckgezogen: true, abgelehnt: Z }), 'Von dir zurückgezogen, bevor es benutzt wurde.');
+  assert.equal(W.ticketEndText({ zustand: 'abgelehnt', zurueckgezogen: true, abgelehnt: Z }), `Zurückgezogen um ${time(Z)}, bevor es benutzt wurde.`);
   assert.equal(W.ticketEndText({ zustand: 'offen' }), null);
 });
 test('Ticket-Karte: echte Freigabe, keine Simulation; überall statt der Lese-Anzeige', () => {
@@ -586,7 +586,7 @@ test('Ticket: Folgen eines Fehlers je Weg – Abbruch am Gerät, geänderter Bef
   assert.deepEqual(W.nachTicketFehler({ status: 400, code: 'passkey_abgebrochen', daten: {} }, 'freigabe', 'Face ID'), { art: 'abgebrochen' });
   assert.deepEqual(W.nachTicketFehler(fehler409('ticket_geaendert'), 'freigabe', 'Face ID'),
     { art: 'stand', eintrag: t, hinweis: 'Das Ticket wurde inzwischen geändert. Bitte lies es neu. Nichts wurde freigegeben.', pruefen: true });
-  assert.deepEqual(W.nachTicketFehler(fehler409('schon_verbraucht'), 'freigabe', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket ist schon benutzt. Nichts wurde freigegeben.', pruefen: false });
+  assert.deepEqual(W.nachTicketFehler(fehler409('schon_verbraucht'), 'freigabe', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket wurde schon benutzt. Nichts wurde freigegeben.', pruefen: false });
   assert.deepEqual(W.nachTicketFehler(fehler409('schon_verbraucht'), 'ablehnung', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket wurde schon benutzt. Ablehnen geht nicht mehr.', pruefen: false });
   assert.deepEqual(W.nachTicketFehler(fehler409('schon_verbraucht'), 'zurueckziehen', 'Face ID'), { art: 'stand', eintrag: t, hinweis: 'Das Ticket wurde schon benutzt. Zurückziehen geht nicht mehr.', pruefen: false });
   for (const c of ['schon_beantwortet', 'nicht_freigegeben'])
@@ -633,7 +633,7 @@ test('Ticket geändert? Befehl, Aktion, Projekt oder Angaben – nicht Version, 
   assert.equal(W.ticketGeaendert(alt, mit({ angaben: [{ k: 'Commit', v: 'abc123', mono: true }] })), false, 'gleiche Angaben als neue Objekte');
   assert.equal(W.ticketGeaendert(frage('f1'), frage('f1', { version: 5 })), false, 'ohne Ticket');
   assert.equal(W.ticketGeaendert(freigabe('t1'), alt), true, 'Ticket kommt dazu');
-  assert.equal(W.TEXT_TICKET_NEU, 'Das Ticket hat sich geändert. Bitte prüfe Befehl und Angaben neu.');
+  assert.equal(W.TEXT_TICKET_NEU, 'Das Ticket wurde inzwischen geändert. Bitte lies es neu.');
 });
 test('Ticket: Netzfehler nach dem Senden der Unterschrift ist unklar (Stand laden), nicht „nichts freigegeben“', () => {
   assert.deepEqual(W.nachTicketFehler(new TypeError('fetch'), 'freigabe', 'Face ID', { gesendet: true }), { art: 'unklar' });
@@ -811,4 +811,30 @@ test('Abschluss 4/6 (B1, K2): Verlauf eines Tickets – Freigegeben · Du nur mi
   const zurueck = freigabe('t5', { status: 'beantwortet', ticket: ticket('abgelehnt', { freigegeben: tf, zurueckgezogen: true }),
     verlauf: [...v, { zeit: tz, status: 'beantwortet', von: 'inhaber', notiz: 'Ticket zurückgezogen' }] });
   assert.deepEqual(W.verlaufZeile(k, zurueck, zurueck.verlauf[2]), { status: 'Zurückgezogen', wer: 'unbestätigt' });
+});
+
+test('Abschluss 6: Ersatztexte aus der Texttabelle des Design-Reviews (Liste, Status-Chip, Bezug, Esc, Stand nur im Tailnet)', () => {
+  assert.equal(W.auftragListenText(auftrag('a1', { echt: true })), 'Auftrag von dir');
+  assert.equal(W.auftragListenText(auftrag('a2', { echt: false })), 'Auftrag ohne Nachweis');
+  assert.equal(W.auftragListenText(auftrag('a3')), 'Auftrag ohne Nachweis');
+  assert.equal(W.statusText(auftrag('a4')), 'Läuft');
+  assert.equal(W.statusText(frage('f1')), 'Offen');
+  assert.equal(W.statusText(frage('f2', { status: 'beantwortet' })), 'Beantwortet');
+  assert.equal(W.statusText(auftrag('a5', { status: 'erledigt' })), 'Erledigt');
+  const Z = '2026-11-15T12:00:00Z';
+  assert.equal(W.bezugText({ echt: true, erstellt: Z }), `Ergebnis zu deinem Auftrag vom ${dayTime(Z)}`);
+  assert.equal(W.bezugText({ echt: false, erstellt: Z }), `Ergebnis zum Auftrag vom ${dayTime(Z)}`);
+  assert.equal(W.bezugText(null), 'Ergebnis zum Auftrag');
+  assert.deepEqual(W.VERWERFEN, { frage: 'Entwurf verwerfen?', ja: 'Verwerfen', nein: 'Weiter schreiben' });
+  const auftr = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Auftrag.tsx'), 'utf8');
+  assert.ok(!auftr.includes('Ja, verwerfen') && !auftr.includes('>Nein<') && !auftr.includes('deinem Auftrag'), 'Texte nur in arbeiten.ts');
+  assert.match(auftr, /VERWERFEN\.ja/); assert.match(auftr, /bezugText\(/);
+  const ui = fs.readFileSync(path.join(WEB, 'src/components/ui.tsx'), 'utf8');
+  assert.ok(!ui.includes('nicht aus dem Cockpit'), 'Listenzeile über auftragListenText');
+  assert.match(ui, /auftragListenText\(/);
+  const inbox = fs.readFileSync(path.join(WEB, 'src/views/Inbox.tsx'), 'utf8');
+  assert.match(inbox, /statusText\(e\)/);
+  // K8: „Stand nur im Tailnet prüfbar“ verlinkt den Weg, wenn die Instanz eine Tailnet-Adresse kennt
+  const ticket = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Ticket.tsx'), 'utf8');
+  assert.match(ticket, /zustand === 'unbekannt' && url && <a className="nurlesen__a"[^>]*>Im Tailnet öffnen/);
 });

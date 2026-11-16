@@ -36,7 +36,7 @@ const Zeile = ({ a }: { a: Angabe }) => <div><dt>{a.k}</dt><dd className={a.mono
 
 export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag; kompakt?: boolean }) {
   const k = useKern();
-  const { darf } = useSchreiben();
+  const { darf, url } = useSchreiben();
   const { neuLaden, takt } = useDaten();
   // Takt der Datenschicht (zählt jedes geladene /api/kern): zeigt nach einer unklaren Freigabe, ob der Stand inzwischen neu ist
   const taktJetzt = useRef(takt); taktJetzt.current = takt;
@@ -237,7 +237,10 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
         {ende && (
           <p ref={endeRef} tabIndex={-1} className={`tk__ende${t.zustand === 'ausgefuehrt' ? ' tk__ende--ok' : ''}`}>
             <Icon name={ENDE_ICON[t.zustand] ?? 'info'} size={18} />
-            <span><b>{ende.haupt}</b>{ende.zusatz && <> {ende.zusatz}</>}</span>
+            <span><b>{ende.haupt}</b>{ende.zusatz && <> {ende.zusatz}</>}
+              {/* K8: der Weg zur prüfenden Instanz, wie in der Zeile „Nur lesen“ (nur mit eingetragener Tailnet-Adresse) */}
+              {t.zustand === 'unbekannt' && url && <a className="nurlesen__a" href={url} target="_blank" rel="noopener noreferrer">Im Tailnet öffnen<Icon name="ext" size={14} /></a>}
+            </span>
           </p>
         )}
       </div>

@@ -4,6 +4,7 @@ import type { InboxEintrag, Kern } from '../api/typen';
 import { frist, rel } from '../lib/time';
 import { href, hrefQ } from '../lib/router';
 import { projektName } from '../data/ableitungen';
+import { auftragListenText } from '../data/arbeiten';
 
 export const ART: Record<string, string> = { frage: 'Frage', freigabe: 'Freigabe', info: 'Info', auftrag: 'Auftrag' };
 export const ART_ICON: Record<string, string> = { frage: 'msg', freigabe: 'seal', info: 'info', auftrag: 'send' };
@@ -72,7 +73,7 @@ export function InboxRow({ k, e, current = false, showProject = true }: { k: Ker
   // D1k: Aufträge zeigen die Zustellung bzw. „Ergebnis da“ („von dir“ nur mit Cockpit-Nachweis), Tickets ihren Zustand, Ergebnisse den Bezug
   const tz = e.ticket ? TICKET_ZEILE[e.ticket.zustand] ?? null : null;
   const zust = e.art === 'auftrag' ? (e.ergebnis ? 'Ergebnis da' : e.zustellung?.status === 'angekommen' ? 'angekommen · arbeitet' : e.zustellung?.status === 'nicht_erreicht' ? 'nicht erreicht' : 'wird zugestellt') : null;
-  const meta = [showProject ? projektName(k, e.projekt) : null, e.art === 'auftrag' ? (e.echt === true ? 'Auftrag von dir' : 'Auftrag, nicht aus dem Cockpit') : artVon(e), zust ?? tz ?? (e.status === 'offen' ? rel(e.erstellt) : STATUS[e.status] + ' ' + rel(e.aktualisiert))].filter(Boolean).join(' · ');
+  const meta = [showProject ? projektName(k, e.projekt) : null, e.art === 'auftrag' ? auftragListenText(e) : artVon(e), zust ?? tz ?? (e.status === 'offen' ? rel(e.erstellt) : STATUS[e.status] + ' ' + rel(e.aktualisiert))].filter(Boolean).join(' · ');
   return (
     <a className={cls.join(' ')} href={href('inbox', e.id)} aria-current={current ? 'true' : undefined}>
       <span className={`row__mark${markKind ? ' row__mark--' + markKind : ''}${e.ticket ? ' row__mark--ticket' : ''}`}><Icon name={e.ticket ? 'ticket' : e.bezug ? 'reply' : done ? 'check' : ART_ICON[e.art]} /></span>

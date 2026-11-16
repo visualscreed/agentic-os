@@ -9,7 +9,7 @@ import { AntwortFeld, AntwortKachel, OptionenLesen } from '../components/arbeite
 import { AuftragDetail, ErgebnisBezug } from '../components/arbeiten/Auftrag';
 import { TicketKarte } from '../components/arbeiten/Ticket';
 import { NurLesen, useSchreiben } from '../components/arbeiten/basis';
-import { auftragOhneNachweis, inGruppe, kannAntworten, laufendeAuftraege, verlaufZeile, vonText } from '../data/arbeiten';
+import { auftragOhneNachweis, inGruppe, kannAntworten, laufendeAuftraege, statusText, verlaufZeile, vonText } from '../data/arbeiten';
 import { dayTime, frist, plural, rel } from '../lib/time';
 import { href, hrefQ, zurueckMitFilter, type Route } from '../lib/router';
 
@@ -75,7 +75,7 @@ function Detail({ k, e, r }: { k: Kern; e: InboxEintrag; r: Route }) {
   const [hinweis, setHinweis] = useState<{ id: string; text: string } | null>(null);
   const konflikt = hinweis?.id === e.id ? hinweis.text : null;
   const auftrag = e.art === 'auftrag';
-  const statusChip = { offen: <Chip kind={auftrag ? 'cyan' : e.art === 'info' ? 'info' : 'acc'}>Offen</Chip>, beantwortet: <Chip kind="ok" icon="check">Beantwortet</Chip>, erledigt: <Chip kind="ok" icon="check">Erledigt</Chip>, zurueckgezogen: <Chip>Zurückgezogen</Chip> }[e.status];
+  const statusChip = { offen: <Chip kind={auftrag ? 'cyan' : e.art === 'info' ? 'info' : 'acc'}>{statusText(e)}</Chip>, beantwortet: <Chip kind="ok" icon="check">Beantwortet</Chip>, erledigt: <Chip kind="ok" icon="check">Erledigt</Chip>, zurueckgezogen: <Chip>Zurückgezogen</Chip> }[e.status];
   return (
     <>
       <ActionBar back={back}>
@@ -86,7 +86,7 @@ function Detail({ k, e, r }: { k: Kern; e: InboxEintrag; r: Route }) {
       <article className="detail">
         <div className="detail__eyebrow">
           <Chip kind="info">{projektName(k, e.projekt)}</Chip><Chip icon={e.ticket ? 'ticket' : undefined}>{artVon(e)}</Chip>{statusChip}
-          {auftragOhneNachweis(e) && <Chip icon="alert">Nicht aus dem Cockpit</Chip>}
+          {auftragOhneNachweis(e) && <Chip icon="alert">Ohne Cockpit-Nachweis</Chip>}
           {e.status === 'offen' && <DueChip e={e} />}
         </div>
         <h1 className="detail__title">{e.titel}</h1>

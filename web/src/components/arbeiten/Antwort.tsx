@@ -55,7 +55,7 @@ export function AntwortKachel({ e, kompakt = false, konflikt = null }: { e: Inbo
       <div className="answer">
         <b>{a.text}</b>
         <small>{a.kanal === 'app' ? 'Per Claude-App' : 'Per Cockpit'} · {dayTime(a.zeit)}</small>
-        {antwortOhneNachweis(e) && <Chip icon="alert">Nicht aus dem Cockpit bestätigt</Chip>}
+        {antwortOhneNachweis(e) && <Chip icon="alert">Ohne Cockpit-Nachweis</Chip>}
       </div>
       {a.kanal === 'cockpit' && e.zustellung && (
         <ZustellZeile z={e.zustellung} rc={e.von.rc_session} kurz={kompakt} onErneut={darf ? () => { void schreiben.erneut(e.id).then(neuLaden, neuLaden); } : undefined} />
