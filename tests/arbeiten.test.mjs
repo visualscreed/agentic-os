@@ -85,6 +85,7 @@ test('Eingabe: ohne Optionen ist Text Pflicht, mit Option reicht die Wahl, über
 test('Restzeit und Gerätename', () => {
   assert.equal(W.restMinuten('2026-11-15T12:30:00Z', Date.parse('2026-11-15T12:02:30Z')), 28);
   assert.equal(W.restMinuten('2026-11-15T12:30:00Z', Date.parse('2026-11-15T12:31:00Z')), 0);
+  for (const kaputt of ['', 'gestern', '2026-13-45']) assert.equal(W.restMinuten(kaputt, Date.parse('2026-11-15T12:00:00Z')), 0, `ungültig: „${kaputt}“`);
   assert.equal(W.passkeyName('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 5), 'Face ID');
   assert.equal(W.passkeyName('Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0)', 5), 'Face ID');
   assert.equal(W.passkeyName('Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0)', 0), 'Touch ID');
@@ -143,7 +144,7 @@ test('Konflikt-Text: Kanal Cockpit, eigener Entwurf leer, Eintrag ohne Antwort; 
   assert.equal(W.konfliktText(e('cockpit'), 'Ja'), `Schon beantwortet, im Cockpit auf einem anderen Gerät um ${time(zeit)}. Deine Antwort wurde nicht gesendet: „Ja“.`);
   assert.equal(W.konfliktText(e('app'), '  '), `Schon beantwortet, in der Claude-App um ${time(zeit)}. Deine Antwort wurde nicht gesendet.`);
   assert.equal(W.konfliktText({ antwort: null }, 'Ja'), 'Der Eintrag wurde inzwischen geändert. Deine Antwort wurde nicht gesendet: „Ja“.');
-  assert.deepEqual(W.zustellText({ status: 'nicht_erreicht', zeit, sitzung: null }), { stufe: 'nicht_erreicht', haupt: 'Gespeichert, aber die Sitzung hat nicht reagiert.', zusatz: 'Die Sitzung sieht es beim nächsten Start. Nichts ist verloren.' });
+  assert.deepEqual(W.zustellText({ status: 'nicht_erreicht', zeit, sitzung: null }), { stufe: 'nicht_erreicht', haupt: 'Gespeichert, aber keine Sitzung erreicht.', zusatz: 'Die Sitzung sieht es beim nächsten Start. Nichts ist verloren.' });
 });
 
 test('Zustell-Wache: beobachtet gespeicherte Zustellungen und freigegebene Tickets; neuer Fall setzt die 60 s neu', () => {

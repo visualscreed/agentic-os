@@ -54,6 +54,7 @@ export function erstelleSchreibRouten(abh) {
 
   async function fehler(req, res, code, id, hilfen) {
     if (code === 'konflikt') return schonBeantwortet(req, res, id, hilfen);
+    if (code === 'frage_geaendert') return konflikt(req, res, id, 'frage_geaendert', hilfen);
     if (code === 'geheimnis' || code === 'gesperrt') return hilfen.sendeJson(req, res, 422, { fehler: code });
     if (code === 'nicht_gefunden') return hilfen.sendeJson(req, res, 404, { fehler: 'nicht_gefunden' });
     if (code === 'eingabe') return hilfen.sendeJson(req, res, 400, { fehler: 'eingabe' });
@@ -81,9 +82,10 @@ export function erstelleSchreibRouten(abh) {
 
   /**
    * POST /api/inbox/:id/antwort { option: string|null, text: string, version: number, frage_pruefwert: string }
-   * frage_pruefwert = Prüfwert der angezeigten Frage (aus dem Kern). Weicht er von der Frage in der Datei ab – vor dem
-   * Werkzeug-Aufruf oder beim Abgleich danach –, antwortet der Weg 409 frage_geaendert mit dem aktuellen Eintrag: vorher wird
-   * nichts geschrieben; danach steht die Antwort zwar in der Datei, gilt aber nicht als echt und wird nicht zugestellt.
+   * frage_pruefwert = Prüfwert der angezeigten Frage (aus dem Kern). Weicht er von der Frage in der Datei ab, antwortet der Weg
+   * 409 frage_geaendert mit dem aktuellen Eintrag. Geprüft wird vor allen Prüfungen gegen den Inhalt der Datei (z. B. „gewählte
+   * Option gibt es“), im Werkzeug unter der Sperre (--erwartet-frage: nichts geschrieben) und beim Abgleich danach (Rest-Fenster
+   * zwischen Werkzeug und Nachlesen: die Antwort gilt dann nicht als echt und wird nicht zugestellt).
    */
   async function antwortWeg(req, res, m, hilfen) {
     const id = m[1];
@@ -96,12 +98,13 @@ export function erstelleSchreibRouten(abh) {
     const pruefwert = k.frage_pruefwert;
     const eingabe = (option !== null && typeof option !== 'string') || typeof text !== 'string' || !Number.isInteger(k.version) || k.version < 1
       || typeof pruefwert !== 'string' || !pruefwert
-      || roh.art === 'auftrag' || Boolean(roh.ticket) || text.length > MAX_ZEICHEN || (!option && !text.trim())
-      || (option !== null && !(Array.isArray(roh.optionen) ? roh.optionen : []).some((o) => o && o.id === option));
+      || roh.art === 'auftrag' || Boolean(roh.ticket) || text.length > MAX_ZEICHEN || (!option && !text.trim());
     if (eingabe) return hilfen.sendeJson(req, res, 400, { fehler: 'eingabe' });
     if (roh.status !== 'offen') return schonBeantwortet(req, res, id, hilfen);
+    // Erst die Frage, dann die Wahl: Fällt die gewählte Option weg, ist das eine geänderte Frage (409), kein Eingabefehler.
     if (echtHash(roh, 'frage') !== pruefwert) return konflikt(req, res, id, 'frage_geaendert', hilfen);
-    const r = await schreiber.antwort(id, { option, text: text.trim() ? text : '', version: k.version, vorher: roh });
+    if (option !== null && !(Array.isArray(roh.optionen) ? roh.optionen : []).some((o) => o && o.id === option)) return hilfen.sendeJson(req, res, 400, { fehler: 'eingabe' });
+    const r = await schreiber.antwort(id, { option, text: text.trim() ? text : '', version: k.version, frage: pruefwert, vorher: roh });
     if (!r.ok) return fehler(req, res, r.code, id, hilfen);
     const danach = liesRoh(config.inbox, id);
     if (echtHash(danach, 'frage') !== pruefwert) {

@@ -20,7 +20,7 @@ export function auftragZiel(ort: AuftragOrt): string {
 export const kannAntworten = (e: InboxEintrag): boolean => e.status === 'offen' && !e.ticket && e.art !== 'auftrag';
 
 /** Eingabe vor dem Senden: ohne Wahl ist Text Pflicht, mit Wahl optional; höchstens MAX_ZEICHEN. */
-export function pruefeEingabe({ option, text }: { optionen: number; option: string | null; text: string }): null | 'leer' | 'zu_lang' {
+export function pruefeEingabe({ option, text }: { option: string | null; text: string }): null | 'leer' | 'zu_lang' {
   if (text.length > MAX_ZEICHEN) return 'zu_lang';
   if (!option && !text.trim()) return 'leer';
   return null;
@@ -85,16 +85,16 @@ export function konfliktText(vorhanden: Pick<InboxEintrag, 'antwort'>, entwurf: 
   return `Schon beantwortet, ${a.kanal === 'cockpit' ? 'im Cockpit auf einem anderen Gerät' : 'in der Claude-App'} um ${time(a.zeit)}. ${nicht}`;
 }
 
-/** Zustell-Zeile: Gesendet → wird geweckt → angekommen bzw. nicht erreicht (K4). Ohne Ziel heißt die Sitzung „die Sitzung“. */
+/** Zustell-Zeile: Gesendet → wird geweckt → angekommen bzw. nicht erreicht (K4). Ohne Ziel (sitzung null) wurde niemand geweckt. */
 export function zustellText(z: Zustellung): { stufe: 'weckt' | 'angekommen' | 'nicht_erreicht'; haupt: string; zusatz: string | null } {
   const s = z.sitzung || 'die Sitzung';
   if (z.status === 'angekommen') return { stufe: 'angekommen', haupt: `Angekommen bei ${s} ${time(z.zeit)}`, zusatz: null };
-  if (z.status === 'nicht_erreicht') return { stufe: 'nicht_erreicht', haupt: `Gespeichert, aber ${s} hat nicht reagiert.`, zusatz: 'Die Sitzung sieht es beim nächsten Start. Nichts ist verloren.' };
+  if (z.status === 'nicht_erreicht') return { stufe: 'nicht_erreicht', haupt: z.sitzung ? `Gespeichert, aber ${z.sitzung} hat nicht reagiert.` : 'Gespeichert, aber keine Sitzung erreicht.', zusatz: 'Die Sitzung sieht es beim nächsten Start. Nichts ist verloren.' };
   return { stufe: 'weckt', haupt: `${s} wird geweckt …`, zusatz: null };
 }
 
-/** Restzeit eines freigegebenen Tickets in ganzen Minuten (aufgerundet, nie negativ). */
-export const restMinuten = (gueltig_bis: string, jetzt: number): number => Math.max(0, Math.ceil((Date.parse(gueltig_bis) - jetzt) / 60000));
+/** Restzeit eines freigegebenen Tickets in ganzen Minuten (aufgerundet, nie negativ; ungültige Zeit → 0). */
+export const restMinuten = (gueltig_bis: string, jetzt: number): number => { const m = Math.ceil((Date.parse(gueltig_bis) - jetzt) / 60000); return Number.isFinite(m) ? Math.max(0, m) : 0; };
 
 /** Name der Bestätigung am Gerät (K12): iPhone/iPad (auch iPad im Desktop-Modus) „Face ID“, Mac „Touch ID“, sonst „Passkey“. */
 export function passkeyName(ua: string, maxTouchPoints: number): 'Face ID' | 'Touch ID' | 'Passkey' {

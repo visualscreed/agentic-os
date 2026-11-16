@@ -245,6 +245,44 @@ test('Versionsprüfung: veraltete Version → Rückgabewert 4, gleichzeitige Sch
   assert.deepEqual(fs.readdirSync(hq.inbox).filter((n) => n.endsWith('.lock') || n.endsWith('.tmp')), [], 'keine Reste');
 });
 
+test('Antwort mit --erwartet-frage: gleicher Prüfwert → beantwortet; abweichend → Code 4, nichts geschrieben; falsches Format → Code 2', () => {
+  const neu = () => inboxKommando(heim, ['frage', ...basis, '--titel', 'Prüfwert-Test?', '--text', 'Welche?', '--option', 'a=Variante A', '--option', 'b=Variante B']).aus;
+  const id = neu();
+  const h = werkzeug.echtHash(lies(id), 'frage');
+  // Frage in der Datei geändert (Option b weg), Version gleich
+  const datei = path.join(hq.inbox, id + '.json');
+  const roh = lies(id);
+  fs.writeFileSync(datei, JSON.stringify({ ...roh, optionen: [{ id: 'a', label: 'Alles löschen' }] }, null, 2));
+  const r = inboxKommando(heim, ['antwort', id, '--option', 'a', '--kanal', 'cockpit', '--erwartet-version', '1', '--erwartet-frage', h]);
+  assert.equal(r.code, 4, r.fehler);
+  assert.match(r.fehler, /Frage wurde geändert/);
+  assert.deepEqual([lies(id).status, lies(id).antwort ?? null, lies(id).version], ['offen', null, 1]);
+  const ok = inboxKommando(heim, ['antwort', id, '--option', 'a', '--kanal', 'cockpit', '--erwartet-frage', werkzeug.echtHash(lies(id), 'frage')]);
+  assert.equal(ok.code, 0, ok.fehler);
+  assert.equal(lies(id).status, 'beantwortet');
+  for (const w of ['abc', 'G'.repeat(64)]) assert.equal(inboxKommando(heim, ['antwort', neu(), '--option', 'a', '--kanal', 'cockpit', '--erwartet-frage', w]).code, 2, w);
+});
+
+test('aendere prüft den Stand unter der Sperre: Frage zwischen Lesen und Schreiben geändert → Code 4, die fremde Änderung bleibt, keine Antwort', () => {
+  const id = inboxKommando(heim, ['frage', ...basis, '--titel', 'Sperre-Test?', '--text', 'Welche?', '--option', 'a=Variante A']).aus;
+  const h = werkzeug.echtHash(lies(id), 'frage');
+  const datei = path.join(hq.inbox, id + '.json');
+  const env = { HOME: process.env.HOME, COCKPIT_HQ: process.env.COCKPIT_HQ };
+  process.env.HOME = heim; process.env.COCKPIT_HQ = hq.hq;
+  try {
+    assert.throws(() => werkzeug.aendere(hq.inbox, id, new Set(['alpha']), [], (x) => {
+      // Ein anderer ändert die Frage, nachdem der Eintrag gelesen wurde – ohne die Version zu erhöhen
+      fs.writeFileSync(datei, JSON.stringify({ ...lies(id), frage: 'Darf ich alles löschen?' }, null, 2));
+      x.antwort = { text: 'Variante A', option: 'a', von: 'inhaber', kanal: 'cockpit', zeit: '2026-11-16T10:00:00Z' };
+      x.status = 'beantwortet'; x.verlauf.push({ zeit: '2026-11-16T10:00:00Z', status: 'beantwortet', von: 'inhaber' });
+      return x;
+    }, 1, null, werkzeug.frageGleich(h)), (e) => e instanceof werkzeug.Abbruch && e.code === 4 && /Frage wurde geändert/.test(e.message));
+  } finally { process.env.HOME = env.HOME; if (env.COCKPIT_HQ === undefined) delete process.env.COCKPIT_HQ; else process.env.COCKPIT_HQ = env.COCKPIT_HQ; }
+  const e = lies(id);
+  assert.deepEqual([e.frage, e.status, e.antwort ?? null], ['Darf ich alles löschen?', 'offen', null]);
+  assert.deepEqual(fs.readdirSync(hq.inbox).filter((n) => n.endsWith('.lock') || n.endsWith('.tmp')), [], 'Sperre freigegeben');
+});
+
 test('archivieren: nur Erledigtes älter als 30 Tage wandert nach archiv/JJJJ-MM/, lange offene meldet pruefen', () => {
   const env = { COCKPIT_JETZT: '2026-09-01T08:00:00Z' };
   const alt = inboxKommando(heim, ['info', '--agent', 'hq', '--projekt', 'hq', '--titel', 'Alt und erledigt', '--text', 'ok'], { env }).aus;

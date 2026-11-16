@@ -658,8 +658,9 @@ function leseEintrag(inbox, id) {
  * Ändert einen Eintrag mit Versionsprüfung: lesen, ändern, unter Sperre erneut lesen; hat sich die Version
  * inzwischen geändert, wird neu gelesen und die Änderung wiederholt (höchstens 5-mal).
  * `aktualisiert`: Zeit des Aufrufers (ISO); ohne sie gilt jetzt().
+ * `imStand`: optionale Prüfung des Stands, den die Datei unter der Sperre unmittelbar vor dem Schreiben hat (wirft einen Abbruch).
  */
-function aendere(inbox, id, slugs, sperrworte, fn, erwartet, aktualisiert) {
+function aendere(inbox, id, slugs, sperrworte, fn, erwartet, aktualisiert, imStand = null) {
   for (let versuch = 0; versuch < 5; versuch++) {
     const { datei, eintrag } = leseEintrag(inbox, id);
     if (erwartet != null && eintrag.version !== erwartet) throw new Abbruch(`Versionskonflikt: erwartet ${erwartet}, gefunden ${eintrag.version}. Bitte neu lesen.`, 4);
@@ -671,6 +672,7 @@ function aendere(inbox, id, slugs, sperrworte, fn, erwartet, aktualisiert) {
     if (fehler.length) throw new Abbruch('Änderung abgelehnt:\n  - ' + fehler.join('\n  - '), hatGeheimnisFehler(fehler) ? 3 : 1);
     const ok = mitSperre(datei, () => {
       const stand = JSON.parse(fs.readFileSync(datei, 'utf8'));
+      if (imStand) imStand(stand);
       if (stand.version !== v) return false;
       schreibeAtomar(datei, neu);
       return true;
@@ -679,6 +681,11 @@ function aendere(inbox, id, slugs, sperrworte, fn, erwartet, aktualisiert) {
   }
   throw new Abbruch('Versionskonflikt: Der Eintrag wurde mehrfach gleichzeitig geändert. Bitte neu lesen.', 4);
 }
+/** Prüfung für aendere(…, imStand) und vor der Änderung: Die Frage hat noch den erwarteten Prüfwert (echtHash „frage“).
+ *  Sonst Code 4 (Konflikt; der Server meldet 409 frage_geaendert). */
+const frageGleich = (hash) => (x) => {
+  if (echtHash(x, 'frage') !== hash) throw new Abbruch('Frage wurde geändert (Prüfwert weicht ab). Bitte neu lesen.', 4);
+};
 const hatGeheimnisFehler = (f) => f.some((x) => /Geheimnis-Muster|Gesperrtes Thema/.test(x));
 
 function alleDateien(inbox) {
@@ -970,7 +977,7 @@ Anlegen (gibt die Kennung aus):
   cockpit-inbox auftrag --projekt <slug|hq> --text "…" --agent <name>   Auftrag (Titel = Text gekürzt)
 
 Ändern:
-  cockpit-inbox antwort  <id> [--text "…"] [--option a] --kanal app|cockpit [--von <name>] [--erwartet-version N]
+  cockpit-inbox antwort  <id> [--text "…"] [--option a] --kanal app|cockpit [--von <name>] [--erwartet-version N] [--erwartet-frage <prüfwert>]
   cockpit-inbox erledigt <id> [--notiz "…"] [--agent <name>]
   cockpit-inbox zurueck  <id> --grund "…" [--agent <name>]
 
@@ -1074,6 +1081,10 @@ function hauptprogramm(argv, { eingabe = leseStdin } = {}) {
     if (!id || (!text && !option)) throw new Abbruch('Aufruf: cockpit-inbox antwort <id> [--text "…"] [--option a] --kanal app|cockpit', 2);
     const kanal = opt.kanal || 'app';
     if (!['app', 'cockpit'].includes(kanal)) throw new Abbruch('--kanal muss app oder cockpit sein.', 2);
+    // --erwartet-frage: Prüfwert der Frage, die der Antwortende gesehen hat (Cockpit). Geprüft vor der Änderung und unter der Sperre.
+    const frage = opt['erwartet-frage'] === undefined ? null : String(opt['erwartet-frage']);
+    if (frage !== null && !/^[0-9a-f]{64}$/.test(frage)) throw new Abbruch('--erwartet-frage muss ein Prüfwert aus 64 Hex-Zeichen sein.', 2);
+    const frageOk = frage === null ? null : frageGleich(frage);
     const zeit = iso(jetzt());
     const von = opt.von || nutzer;
     const e = aendere(ctx.inbox, id, ctx.slugs, ctx.sperrworte, (x) => {
@@ -1082,12 +1093,13 @@ function hauptprogramm(argv, { eingabe = leseStdin } = {}) {
       // Eine Antwort gibt es nur aus „offen“ – über jeden Kanal. Sonst könnte ein Agent die Antwort des Inhabers mit
       // --kanal app überschreiben (Task 8, Fix-Runde 5). Code 4 = Konflikt (der Server meldet 409).
       if (x.status !== 'offen') throw new Abbruch(`Eintrag ist schon ${x.status}.`, 4);
+      if (frageOk) frageOk(x);
       const gewaehlt = (x.optionen || []).find((o) => o.id === option);
       if (!text && !gewaehlt) throw new Abbruch(`Option „${option}“ gibt es nicht.`, 1);
       x.antwort = { text: text || gewaehlt.label, option, von, kanal, zeit };
       x.status = 'beantwortet'; x.verlauf.push({ zeit, status: 'beantwortet', von });
       return x;
-    }, erwartet);
+    }, erwartet, null, frageOk);
     return { text: `${e.id} beantwortet (Version ${e.version})`, code: 0 };
   }
 
@@ -1195,7 +1207,7 @@ module.exports = {
   SCHEMA, SCHEMA_NAME, ARTEN, STATUS, MASKE, ENDUNGEN, SPERR_ORDNERNAMEN, SPERR_DATEIMUSTER, MAX_BYTES, GEHEIMNIS_MUSTER,
   ausschlussGrund, maskiere, hatGeheimnis, findeSperrwort, pruefeSchema, pruefeEintrag, normalisiere, hauptprogramm, anlegen, aendere, Abbruch,
   orte, projektVonOrt, ticketVerbrauchen, markenOrdner, markeZeit, leseRegister, alleDateien, sperrOrte, imSperrOrt,
-  ID_MUSTER, SPERRE_FEST, festGesperrt, zielSlug, echtHash, kurzTitel,
+  ID_MUSTER, SPERRE_FEST, festGesperrt, zielSlug, echtHash, frageGleich, kurzTitel,
 };
 
 if (require.main === module) {

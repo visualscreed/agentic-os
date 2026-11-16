@@ -60,6 +60,7 @@ function fehlerCode(r) {
   const t = String(r.fehler || '');
   if (r.code === 3 && /Geheimnis-Muster/.test(t)) return 'geheimnis';
   if (r.code === 3 && /Gesperrtes Thema/.test(t)) return 'gesperrt';
+  if (r.code === 4 && /Frage wurde geändert/.test(t)) return 'frage_geaendert';
   if (r.code === 4) return 'konflikt';
   if (r.code === 1 && /Eintrag nicht gefunden/.test(t)) return 'nicht_gefunden';
   // Ticket schon abgelehnt, zurückgezogen, benutzt bzw. (beim Zurückziehen) nicht freigegeben: Stand hat sich geändert
@@ -83,7 +84,7 @@ function merkeWennGleich(zustand, log, name, art, roh, erwartet) {
 
 /**
  * abh: { config, kind, zustand, log? }. Jede Methode liefert Promise<{ ok: true, id } | { ok: false, code }>;
- * code: geheimnis | gesperrt | konflikt | zeitfenster | nicht_gefunden | eingabe | werkzeug.
+ * code: geheimnis | gesperrt | konflikt | frage_geaendert | zeitfenster | nicht_gefunden | eingabe | werkzeug.
  */
 export function erstelleInboxSchreiber({ config, kind, zustand, log = null }) {
   const env = {
@@ -102,10 +103,12 @@ export function erstelleInboxSchreiber({ config, kind, zustand, log = null }) {
     /**
      * `vorher`: der Eintrag, wie der Aufrufer ihn vor dem Schreiben gelesen hat. Die Frage (Titel, Text, Optionen, Anhänge)
      * muss danach gleich sein, damit die Antwort als echt gilt; ohne `vorher` gilt die nachgelesene Frage.
+     * `frage`: Prüfwert der angezeigten Frage (Pflicht); das Werkzeug vergleicht ihn unter der Sperre (--erwartet-frage).
      */
-    async antwort(id, { option = null, text = '', version, vorher = null } = {}) {
-      if (!istKennung(id) || (option !== null && (typeof option !== 'string' || !OPTION.test(option))) || typeof text !== 'string' || !versionOk(version)) return falsch('eingabe');
-      const r = await rufe(['antwort', id, '--kanal', 'cockpit', '--erwartet-version', String(version),
+    async antwort(id, { option = null, text = '', version, frage: pruefwert, vorher = null } = {}) {
+      if (!istKennung(id) || (option !== null && (typeof option !== 'string' || !OPTION.test(option))) || typeof text !== 'string' || !versionOk(version)
+        || typeof pruefwert !== 'string' || !HASH.test(pruefwert)) return falsch('eingabe');
+      const r = await rufe(['antwort', id, '--kanal', 'cockpit', '--erwartet-version', String(version), '--erwartet-frage', pruefwert,
         ...(option ? ['--option', option] : []), ...(text ? ['--text', text] : [])]);
       if (r.code) return falsch(r.code);
       const roh = liesRoh(config.inbox, id);

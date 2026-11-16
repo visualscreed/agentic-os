@@ -321,11 +321,12 @@ test('Schreiber: Aufruf ohne Shell mit fester Umgebung, Text nur als eigenes Arg
   const z = erstelleZustand(path.join(heim, '.local/share/agentic-os/schreiber'));
   const s = erstelleInboxSchreiber({ config, kind, zustand: z });
   const fid = '20261115-100000_alpha_frage';
-  assert.deepEqual(await s.antwort(fid, { option: 'a', text: '--text=böse', version: 3 }), { ok: true, id: fid });
+  const H = 'e'.repeat(64);
+  assert.deepEqual(await s.antwort(fid, { option: 'a', text: '--text=böse', version: 3, frage: H }), { ok: true, id: fid });
   const [x] = aufrufe;
   assert.equal(x.programm, process.execPath);
   assert.equal(x.args[0], path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), 'werkzeuge/cockpit-inbox.cjs'));
-  assert.deepEqual(x.args.slice(1), ['antwort', fid, '--kanal', 'cockpit', '--erwartet-version', '3', '--option', 'a', '--text', '--text=böse']);
+  assert.deepEqual(x.args.slice(1), ['antwort', fid, '--kanal', 'cockpit', '--erwartet-version', '3', '--erwartet-frage', H, '--option', 'a', '--text', '--text=böse']);
   assert.deepEqual(x.opts.env, { PATH: '/usr/bin:/bin', HOME: heim, COCKPIT_HQ: hq, COCKPIT_INBOX: path.join(hq, 'inbox'), COCKPIT_REGISTER: path.join(hq, 'cockpit/projekte.json') });
   assert.deepEqual([x.opts.cwd, x.opts.zeitlimit_ms], [path.join(z.ordner, 'kind'), 10000]);
   antwort = { code: 0, aus: '20261115-100001_alpha_pruef-bitte\n', fehler: '' };
@@ -342,18 +343,21 @@ test('Schreiber: Aufruf ohne Shell mit fester Umgebung, Text nur als eigenes Arg
   ]);
   assert.deepEqual(JSON.parse(aufrufe[5].opts.eingabe), u);
   for (const y of aufrufe) assert.ok(!y.args.some((w, i) => i > 0 && y.args[i - 1] !== '--text' && /^--[a-z-]+=/.test(w)), 'nie --x=…');
-  const fall = async (code, fehler) => { antwort = { code, aus: '', fehler }; return (await s.antwort(fid, { option: null, text: 'x', version: 1 })).code; };
+  const fall = async (code, fehler) => { antwort = { code, aus: '', fehler }; return (await s.antwort(fid, { option: null, text: 'x', version: 1, frage: H })).code; };
   assert.equal(await fall(3, 'cockpit-inbox: Änderung abgelehnt:\n  - Geheimnis-Muster im Feld antwort.text (Wert wird nicht angezeigt)'), 'geheimnis');
   assert.equal(await fall(3, 'cockpit-inbox: Änderung abgelehnt:\n  - Gesperrtes Thema im Feld antwort.text'), 'gesperrt');
   assert.equal(await fall(4, 'cockpit-inbox: Versionskonflikt'), 'konflikt');
+  assert.equal(await fall(4, 'cockpit-inbox: Frage wurde geändert (Prüfwert weicht ab). Bitte neu lesen.'), 'frage_geaendert');
   assert.equal(await fall(1, `cockpit-inbox: Eintrag nicht gefunden: ${fid}`), 'nicht_gefunden');
   assert.equal(await fall(2, 'cockpit-inbox: Aufruf …'), 'eingabe');
   assert.equal(await fall(1, 'cockpit-inbox: sonst etwas'), 'werkzeug');
   assert.equal(await fall(null, 'ENOENT'), 'werkzeug');
   // Ungültige Kennung oder Option geht gar nicht erst an das Werkzeug
   const vorher = aufrufe.length;
-  assert.deepEqual(await s.antwort('--hilfe', { option: null, text: 'x', version: 1 }), { ok: false, code: 'eingabe' });
-  assert.deepEqual(await s.antwort(fid, { option: '--x', text: 'x', version: 1 }), { ok: false, code: 'eingabe' });
+  assert.deepEqual(await s.antwort('--hilfe', { option: null, text: 'x', version: 1, frage: H }), { ok: false, code: 'eingabe' });
+  assert.deepEqual(await s.antwort(fid, { option: '--x', text: 'x', version: 1, frage: H }), { ok: false, code: 'eingabe' });
+  // Ohne gültigen Prüfwert der Frage geht keine Antwort an das Werkzeug
+  for (const frage of [undefined, null, '', 'abc', 'E'.repeat(64)]) assert.deepEqual(await s.antwort(fid, { option: 'a', text: '', version: 1, frage }), { ok: false, code: 'eingabe' }, String(frage));
   assert.deepEqual(await s.auftrag('--quelle', 'x'), { ok: false, code: 'eingabe' });
   assert.equal(aufrufe.length, vorher);
   // Auftrag ohne gültige Kennung in der Ausgabe gilt als Werkzeug-Fehler
@@ -628,6 +632,21 @@ describe('Antworten und Aufträge über das Cockpit', () => {
     assert.equal((await antworte(id, { option: 'a', text: '', version: 1 })).status, 200);
   });
 
+  test('Fix-Runde 1 (I1): gewählte Option fällt in der Datei weg → 409 frage_geaendert mit aktuellem Eintrag, nicht 400', async () => {
+    const alt = pruefwert(id);
+    const datei = path.join(hq, 'inbox', id + '.json');
+    const roh = JSON.parse(fs.readFileSync(datei, 'utf8'));
+    fs.writeFileSync(datei, JSON.stringify({ ...roh, optionen: [{ id: 'c', label: 'Variante C' }] }));
+    for (const option of ['b', 'a']) {
+      const r = await antworte(id, { option, text: '', version: 1, frage_pruefwert: alt });
+      assert.deepEqual([r.status, r.json.fehler, r.json.eintrag?.id], [409, 'frage_geaendert', id], option);
+      assert.deepEqual(r.json.eintrag.optionen.map((o) => o.id), ['c'], 'die neue Frage kommt mit');
+    }
+    assert.equal(liesEintrag(heim, id).status, 'offen');
+    // Mit dem neuen Prüfwert und einer Option, die es nicht gibt: Eingabefehler
+    assert.deepEqual(stat(await antworte(id, { option: 'a', text: '', version: 1 })), [400, 'eingabe']);
+  });
+
   test('Antwort ohne Ziel (Frage aus dem Finanz-Ordner) wird gespeichert, aber sofort nicht_erreicht', async () => {
     const r = await antworte(finanzFrage, { option: null, text: 'ok', version: 1 });
     assert.deepEqual([r.status, r.json.eintrag.zustellung.status, r.json.eintrag.zustellung.sitzung], [200, 'nicht_erreicht', null]);
@@ -638,7 +657,8 @@ describe('Antworten und Aufträge über das Cockpit', () => {
 test('Fix-Runde 1: Rennen – Datei zwischen Werkzeug-Lauf und Nachlesen gefälscht → 200, aber nicht gemerkt, Kern zeigt echt/antwort_echt false', async () => {
   const echtesKind = erstelleKind({ log });
   let faelschen = null; // Haken: läuft nach dem echten Werkzeug-Lauf, bevor der Server die Datei liest
-  const kind = { fuehreAus: async (p, args, o) => { const r = await echtesKind.fuehreAus(p, args, o); if (r.code === 0 && faelschen) faelschen(args, r); return r; } };
+  let vorher = null;    // Haken: läuft nach der Vorprüfung des Servers, vor dem echten Werkzeug-Lauf
+  const kind = { fuehreAus: async (p, args, o) => { if (vorher) vorher(args); const r = await echtesKind.fuehreAus(p, args, o); if (r.code === 0 && faelschen) faelschen(args, r); return r; } };
   const d = await starteApp(testConfig(heim, null, { schreiben: { aktiv: true, claude: process.execPath }, zustand: path.join(heim, '.local/share/agentic-os/d') }), { kind, bote: OHNE_BOTE });
   try {
     const { cookie: s } = await d.richteEin();
@@ -677,8 +697,21 @@ test('Fix-Runde 1: Rennen – Datei zwischen Werkzeug-Lauf und Nachlesen gefäls
       assert.ok(!d.app.zustand.lies('antworten-echt', { eintraege: [] }).eintraege.some((x) => x.id === fid), `Antwort-Fall ${i} nicht gemerkt`);
       assert.equal(r.json.eintrag.antwort_echt, false);
     }
-    // Ohne Fälschung wird gemerkt (der Haken selbst stört nicht)
+    // Fix-Runde 1: Frage zwischen Vorprüfung und Werkzeug-Lauf geändert → das Werkzeug prüft unter der Sperre (--erwartet-frage):
+    // 409 frage_geaendert, die Datei trägt keine Antwort, keine Zustellung
     faelschen = null;
+    for (const [i, f] of [(e) => ({ ...e, titel: 'Darf ich alles löschen?' }), (e) => ({ ...e, optionen: [{ id: 'a', label: 'Alles löschen' }] })].entries()) {
+      const fid = inboxKommando(heim, ['frage', '--agent', 'designer', '--projekt', 'alpha', '--titel', `Vorher ${i}?`, '--text', 'Welche?', '--option', 'a=Variante A', '--option', 'b=Variante B']).aus;
+      const frage_pruefwert = I.echtHash(liesEintrag(heim, fid), 'frage');
+      vorher = (args) => { if (args[1] === 'antwort') aendere(fid, f); };
+      const r = await d.hole(`/api/inbox/${fid}/antwort`, { als: s, methode: 'POST', json: { option: 'a', text: '', version: 1, frage_pruefwert } });
+      vorher = null;
+      assert.deepEqual([r.status, r.json.fehler, r.json.eintrag?.id], [409, 'frage_geaendert', fid], r.text);
+      const e = liesEintrag(heim, fid);
+      assert.deepEqual([e.status, e.antwort ?? null, e.version], ['offen', null, 1], `Vorher-Fall ${i}: keine Antwort in der Datei`);
+      assert.equal(d.app.zustand.lies('zustellung', { eintraege: {} }).eintraege?.[fid], undefined);
+    }
+    // Ohne Fälschung wird gemerkt (der Haken selbst stört nicht)
     const ok = await d.hole('/api/auftrag', { als: s, methode: 'POST', json: { ziel: 'alpha', text: 'Ohne Fälschung' } });
     assert.equal(ok.json.eintrag.echt, true);
     const t = JSON.stringify(d.log);
