@@ -13,6 +13,8 @@ import { orbitObjekte, agentenLage, ORBIT_TAGE } from './orbit.mjs';
 import { projektLage } from './projekte.mjs';
 import { urheberName } from './urheber.mjs';
 import { baueSuchIndex } from './suche.mjs';
+import { ohneFalscheFreigabe } from './schreiben/kern.mjs';
+import { ticketSchluessel } from './auth/ticket.mjs';
 
 const QUELLEN = [
   { id: 'git', label: 'Git', modul: gitQuelle, ms: 12000, leer: { commits: {}, worktrees: [] } },
@@ -50,9 +52,11 @@ export function erstelleIndex({ config, pfade, text, zustand, log, abruf, uhr = 
     const sk = ergebnis.skills.daten || QUELLEN[3].leer;
     const ib = ergebnis.inbox.daten || QUELLEN[4].leer;
 
-    // Inbox-Anhänge auf Dateien des Index abbilden (nur dann anzeigbar)
+    // Inbox-Anhänge auf Dateien des Index abbilden (nur dann anzeigbar). Eine Ticket-Freigabe ohne gültige
+    // Passkey-Unterschrift zählt nicht: Der Eintrag bleibt für Liste, Zähler und Agenten-Lage offen (server/schreiben/kern.mjs).
+    const passkeySchluessel = ticketSchluessel(config, zustand);
     const inbox = ib.eintraege.map((e) => {
-      const { anhaenge_roh, ...rest } = e;
+      const { anhaenge_roh, ...rest } = ohneFalscheFreigabe(e, passkeySchluessel);
       const anhaenge = (anhaenge_roh || []).map((p) => {
         const abs = path.resolve(config.expandiere(p));
         const id = dat.proPfad.get(abs) || null;

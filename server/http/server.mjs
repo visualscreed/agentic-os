@@ -33,6 +33,7 @@ import { erstelleInboxSchreiber, echtListe, AUFTRAEGE_ECHT, ANTWORTEN_ECHT } fro
 import { erstelleZustellung } from '../schreiben/zustellung.mjs';
 import { erstelleBote, boteEinstellungen } from '../schreiben/bote.mjs';
 import { reichereAn } from '../schreiben/kern.mjs';
+import { schreibeTicketSchluessel, ticketSchluessel } from '../auth/ticket.mjs';
 import { erstelleKind } from '../kind.mjs';
 
 const REPO = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
@@ -55,6 +56,8 @@ export function erstelleApp(config, opts = {}) {
   const index = erstelleIndex({ config, pfade, text, zustand, log, abruf: opts.abruf, uhr });
   const sitzungen = erstelleSitzungen({ zustand, uhr });
   const passkeys = erstellePasskeys({ config, zustand, uhr });
+  // Schlüsseldatei für die Deploy-Wache bei jedem Start neu (nur die schreibende Instanz); danach bei jeder Änderung der Passkeys.
+  schreibeTicketSchluessel(config, zustand);
   const identitaet = erstelleIdentitaet({ config, abruf: opts.abruf, uhr, log });
   const gedaechtnis = erstelleGedaechtnis({ config, text, log, abruf: opts.abruf, uhr, projekte: () => ((index.aktuell() || {}).register || { projekte: [] }).projekte.map((p) => p.slug) });
   // Phase 2: Schreiben über das Werkzeug cockpit-inbox (Kindprozess), Zustellung an den Reiter des Ziels.
@@ -72,10 +75,10 @@ export function erstelleApp(config, opts = {}) {
   /** Inbox des Stands mit zustellung, ergebnis, echt und antwort_echt (server/schreiben/kern.mjs). */
   const anreichern = (s) => reichereAn(s.inbox, {
     zustellung: zustellung.alle(), auftraegeEcht: echtListe(zustand, AUFTRAEGE_ECHT), antwortenEcht: echtListe(zustand, ANTWORTEN_ECHT),
-    pruefwerte: s.inboxPruefwerte, jetzt: uhr(),
+    pruefwerte: s.inboxPruefwerte, ticketSchluessel: ticketSchluessel(config, zustand), jetzt: uhr(),
   });
   // opts.schreibRouten: nur Tests – ein Weg, der nach Tor und Häufigkeit antwortet (anstelle der echten Wege).
-  const routen = erstelleSchreibRouten({ config, weg: opts.schreibRouten || null, index, schreiber, zustellung, bote, anreichern, log });
+  const routen = erstelleSchreibRouten({ config, weg: opts.schreibRouten || null, index, schreiber, zustellung, bote, anreichern, passkeys, zustand, uhr, log });
   const statisch = ladeStatisch(config.web || path.join(REPO, 'web', 'dist'));
   const cookieName = `__Host-aos-${config.mandant}`;
   const basis = grundKopfzeilen(config);

@@ -62,6 +62,8 @@ function fehlerCode(r) {
   if (r.code === 3 && /Gesperrtes Thema/.test(t)) return 'gesperrt';
   if (r.code === 4) return 'konflikt';
   if (r.code === 1 && /Eintrag nicht gefunden/.test(t)) return 'nicht_gefunden';
+  // Ticket schon abgelehnt, zurückgezogen, benutzt bzw. (beim Zurückziehen) nicht freigegeben: Stand hat sich geändert
+  if (r.code === 1 && /Ticket/.test(t)) return 'konflikt';
   if (r.code === 2) return 'eingabe';
   return 'werkzeug';
 }
