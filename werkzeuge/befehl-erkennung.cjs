@@ -571,20 +571,33 @@ const DATEN_WERKZEUGE = new Set([...NUR_LESEN, 'ack', 'cd', 'pushd', 'popd', 'mk
 
 /** Prozessstart je Sprache (nur Code, der wirklich andere Programme startet). */
 const PROZESS = {
-  python: /\b(subprocess|os\.(system|popen|exec\w*|spawn\w*|posix_spawn\w*)|pty\.spawn|commands\.getoutput)\b|\bfrom[ \t]+os[ \t]+import\b[^\n]*\b(system|popen|exec\w*|spawn\w*)\b/,
+  python: /\b(subprocess|os\.(system|popen|exec\w*|spawn\w*|posix_spawn\w*)|pty\.spawn|commands\.getoutput)\b|__import__\(\s*['"](os|subprocess|pty)['"]|\.(system|popen)\s*\(|\bfrom[ \t]+os[ \t]+import\b[^\n]*\b(system|popen|exec\w*|spawn\w*)\b/,
   js: /child_process|(^|[^.\w$])(execSync|execFileSync|spawnSync|spawn|execFile|exec)\s*\(|\bBun\.(spawn|\$)|\bDeno\.(Command|run)\b|\$`/,
   perl: /\b(system|exec)\b|`|\bqx\s*[({[/]|\bopen\b[^;\n]*\|/,
   ruby: /\b(system|exec|spawn)\b|`|%x[({[]|\bIO\.popen\b|\bOpen3\b/,
   php: /\b(exec|system|shell_exec|passthru|proc_open|popen|pcntl_exec)\s*\(|`/,
+  awk: /\bsystem\s*\(|\|\s*getline|\|\s*"|\|&/,
 };
-const sprache = (name) => (/^(python|pypy)/.test(name) ? 'python' : /^(perl|ruby|php)$/.test(name) ? name : 'js');
+const sprache = (name) => (/^(python|pypy)/.test(name) ? 'python' : /^(perl|ruby|php|awk)$/.test(name) ? name : 'js');
 /** ftplib nur als echter Import, nicht als Wort in einem String. */
 const FTPLIB_IMPORT = /(^|[;:\n])[ \t]*(import[ \t]+[\w \t.,]*\bftplib\b|from[ \t]+ftplib\b)|(__import__|import_module)\s*\(\s*['"]ftplib/;
 /** Muster für Code mit Prozessstart: die bisherigen Muster, dazu Vercel vor dem allgemeinen „deploy“. */
 const TEXT_MUSTER = [...MUSTER.slice(0, -1), [/\bvercel\b/i, 'deploy', 'Vercel'], MUSTER[MUSTER.length - 1]];
 /** Rangfolge der festen Stichwörter (wie die Reihenfolge der Muster); verschleierte Befehle zählen erst danach. */
-const STICHWORT_REIHE = TEXT_MUSTER.map(([, , stichwort]) => stichwort);
-const AKTION_VON = Object.fromEntries(TEXT_MUSTER.map(([, aktion, stichwort]) => [stichwort, aktion]));
+const STICHWORT_REIHE = [...TEXT_MUSTER.slice(0, -1).map(([, , stichwort]) => stichwort), 'GitHub-Workflow', 'Deploy-API', 'deploy'];
+const AKTION_VON = { ...Object.fromEntries(TEXT_MUSTER.map(([, aktion, stichwort]) => [stichwort, aktion])), 'GitHub-Workflow': 'deploy', 'Deploy-API': 'deploy' };
+/** Bekannte Deploy-Schnittstellen (Fix-Runde 1): Aufruf über curl/wget/httpie zählt wie die Kommandozeile. */
+const DEPLOY_API = /\bapi\.netlify\.com\b|\bapi\.vercel\.com\b|\bapi\.cloudflare\.com\/\S*\/(pages\/|deployments)|\bapi\.github\.com\/\S*\/(dispatches|deployments)\b/i;
+const MERGE_API = /\bapi\.github\.com\/\S*\/(merges\b|pulls\/\d+\/merge\b)/i;
+const HTTP_WERKZEUGE = new Set(['curl', 'wget', 'wget2', 'http', 'https', 'xh', 'xhs', 'httpie']);
+const AWK = new Set(['awk', 'gawk', 'mawk', 'nawk', 'busybox-awk']);
+/** git-Unterbefehle, die einen Befehl als Argument ausführen, und der Schalter dafür (null = alles nach dem Wort). */
+const GIT_FUEHRT_AUS = {
+  rebase: /^(-x|--exec)$/, difftool: /^(-x|--extcmd)$/, mergetool: /^(-x|--extcmd)$/,
+  'filter-branch': /^--(tree|index|msg|env|commit|parent|tag-name)-filter$/,
+};
+/** Über so viele Zeichen wird nicht zerlegt, sondern sofort bewacht (Zeitlimit des Hooks, Fix-Runde 1). */
+const MAX_ZEICHEN = 32 * 1024;
 const GIT_PUSH_UNTERBEFEHLE = new Set(['push', 'send-pack', 'http-push', 'receive-pack']);
 /** gh api: Schalter mit eigenem Wert. */
 const GH_API_MIT_WERT = new Set(['-X', '--method', '-H', '--header', '-f', '--raw-field', '-F', '--field', '--input', '-q', '--jq', '-t', '--template',
@@ -842,6 +855,11 @@ function zerlege(s) {
       if (ers) for (const t of ers) verschachtelt.push({ text: t, art: '$(', befehl: cmd }); else unklar.push(s.slice(i + 1, e));
       wort.wert += s.slice(i, e + 1); wort.hatVar = true; i = e + 1; continue;
     }
+    if (c === '(' && s[i + 1] === '(') {
+      // ((…)) ist eine Rechnung: `<<` darin ist ein Bit-Shift, kein Heredoc. Die Zerlegung liest das nicht → strenge Prüfung.
+      const e = s.indexOf('))', i + 2);
+      if (e < 0 || s.slice(i + 2, e).includes('<<')) return null;
+    }
     if (c === '(' || c === ')') {
       if (c === '(' && (wort || cmd.woerter.length) && /^[ \t]*\)/.test(s.slice(i + 1, i + 40))) funktion = true; // name() …
       befehlEnde(i, false); i++; if (kaputt) return null; continue;
@@ -903,7 +921,7 @@ function mergeWort(text) {
 
 /** Eigentliches Befehlswort nach Zuweisungen, Schlüsselwörtern und Vorsätzen (sudo, env, timeout, xargs …). */
 function befehlsIndex(w) {
-  const r = { i: 0, bauer: false, nurSuche: false, unklar: false, shellOhneBefehl: false };
+  const r = { i: 0, bauer: false, nurSuche: false, unklar: false, shellOhneBefehl: false, expandiert: false };
   let i = 0;
   while (i < w.length) {
     const wert = w[i].wert;
@@ -930,6 +948,8 @@ function befehlsIndex(w) {
     if (name === 'nice' && i < w.length && /^-\d+$/.test(w[i].wert)) i++;
   }
   r.i = i;
+  // Klammer-Expansion oder Glob in einem Schalter-Wert vor dem Befehl (`sudo -u {x,git} push`) verschiebt Wörter (Fix-Runde 1).
+  r.expandiert = w.slice(0, Math.min(i, w.length)).some((x) => !SCHLUESSELWOERTER.has(x.wert) && expandiert(x));
   return r;
 }
 
@@ -992,7 +1012,13 @@ function pruefeArgumentWoerter(args, ctx) {
   }
 }
 
-function pruefeGit(args, meta, tiefe, ctx) {
+function pruefeGit(args, meta, tiefe, ctx, kontext) {
+  /** Befehlstext, den git selbst ausführt (submodule foreach, rebase --exec …): wie Shell-Text prüfen. */
+  const ausfuehren = (woerter) => {
+    if (!woerter.length) return;
+    if (woerter.some((x) => x.hatVar || x.ansi)) return ctx.immer(kontext);
+    pruefeShell(woerter.map((x) => x.wert).join(' '), tiefe + 1, ctx, false);
+  };
   const einstellung = (wert, wort) => {
     if (wort && wort.hatVar) { ctx.verschleiert('push'); return; } // git -c "$X": unbekannte Einstellung
     if (typeof wert !== 'string') return;
@@ -1012,6 +1038,8 @@ function pruefeGit(args, meta, tiefe, ctx) {
     else if (/^-c./.test(a)) einstellung(a.slice(2));
     j += GIT_MIT_WERT.has(a) ? 2 : 1;
   }
+  // Klammer-Expansion oder Glob vor dem Unterbefehl (`git -C {.,push}`) verschiebt Wörter (Fix-Runde 1).
+  if (args.slice(0, j).some(expandiert)) return ctx.immer(kontext);
   if (args.some((x) => /^alias\./i.test(x.wert))) ctx.verschleiert('push'); // git config alias.x push
   const unter = args[j];
   if (!unter) return;
@@ -1022,6 +1050,27 @@ function pruefeGit(args, meta, tiefe, ctx) {
     // Unterbefehl aus Variable, Glob, Klammer, $'…' oder Quoting: nicht sicher erkennbar
     const t = entschaerft(u);
     return ctx.verschleiert(!koennteEnthalten(t, 'push', false) && koennteEnthalten(u, 'merge', false) ? 'merge' : 'push');
+  }
+  const rest = args.slice(j + 1);
+  const woerterOhneSchalter = rest.filter((x) => !x.wert.startsWith('-')).map((x) => x.wert.toLowerCase());
+  // Unterbefehle, die selbst pushen oder mergen (Fix-Runde 1)
+  if (u === 'subtree' && woerterOhneSchalter.includes('push')) fundVon(ctx, 'git push');
+  if (u === 'subtree' && woerterOhneSchalter.includes('merge')) fundVon(ctx, 'git merge');
+  if (u === 'lfs' && woerterOhneSchalter[0] === 'push') fundVon(ctx, 'git push');
+  // Unterbefehle, die einen Befehl ausführen (Fix-Runde 1)
+  if (u === 'submodule') {
+    const f = rest.findIndex((x) => x.wert === 'foreach');
+    if (f >= 0) { let k = f + 1; while (k < rest.length && rest[k].wert.startsWith('-')) k++; ausfuehren(rest.slice(k)); }
+  }
+  if (u === 'bisect' && rest[0] && rest[0].wert === 'run') ausfuehren(rest.slice(1));
+  if (GIT_FUEHRT_AUS[u]) {
+    for (let k = 0; k < rest.length; k++) {
+      const x = rest[k].wert;
+      const gleich = x.indexOf('=');
+      if (GIT_FUEHRT_AUS[u].test(x)) { if (rest[k + 1]) ausfuehren([rest[k + 1]]); k++; } else if (x.startsWith('-') && gleich > 0 && GIT_FUEHRT_AUS[u].test(x.slice(0, gleich))) {
+        ausfuehren([{ ...rest[k], wert: x.slice(gleich + 1) }]);
+      }
+    }
   }
   if (u === 'stash') {
     // `git stash` ist nur in der strengen Ganzbefehl-Form ausgenommen; sonst zählt push/merge in den Argumenten (Fix-Runde 4).
@@ -1050,10 +1099,17 @@ function pruefeGh(args, ctx) {
     // Pfad oder Feld aus Variable, Ersetzung oder Glob: nicht sicher erkennbar (Parkfall c)
     if ((pfad && unsauber(pfad)) || rest.some((x) => x.hatVar || x.ansi)) return ctx.verschleiert('merge');
     if (rest.some((x) => mergeWort(x.wert))) fundVon(ctx, 'gh pr merge');
+    // Workflow anstoßen oder Deployment anlegen (Fix-Runde 1): nur schreibend (Methode oder Felder, dann POST wie bei gh)
+    const methode = rest.map((x, n) => (/^(-X|--method)$/.test(x.wert) ? (rest[n + 1] || {}).wert : (/^--method=/.test(x.wert) ? x.wert.slice(9) : null)))
+      .find((m) => typeof m === 'string');
+    const felder = rest.some((x) => /^(-f|-F|--field|--raw-field|--input)$|^--(field|raw-field|input)=/.test(x.wert));
+    const schreibt = methode ? methode.toUpperCase() !== 'GET' : felder;
+    if (schreibt && pfad && /\/(dispatches|deployments)(\/|\?|$)/i.test(pfad.wert)) fundVon(ctx, 'GitHub-Workflow');
     return;
   }
   if (unter.some((x) => unsauber(x) || !/^[a-z][a-z-]*$/.test(x.wert.toLowerCase()))) return ctx.verschleiert('merge');
   if (unter[0] && unter[0].wert === 'pr' && unter[1] && unter[1].wert.toLowerCase() === 'merge') return fundVon(ctx, 'gh pr merge');
+  if (unter[0] && unter[0].wert === 'workflow' && unter[1] && unter[1].wert === 'run') return fundVon(ctx, 'GitHub-Workflow');
   if (unter[0] && unter[0].wert === 'alias' && args.some((x) => mergeWort(x.wert))) return fundVon(ctx, 'gh pr merge');
 }
 
@@ -1085,7 +1141,11 @@ function pruefeShellAufruf(args, meta, kontext, tiefe, ctx, fremd) {
     if (deployName(d.wert)) fundVon(ctx, 'deploy');
     return;
   }
-  // Die Shell liest ihre Befehle aus der Eingabe.
+  eingabeAlsShell(meta, kontext, tiefe, ctx, fremd);
+}
+
+/** Ein Programm liest Shell-Befehle aus seiner Eingabe (Shell ohne Skript, `sudo -s`, `at`, `batch`). */
+function eingabeAlsShell(meta, kontext, tiefe, ctx, fremd) {
   if (meta.stdin.length) {
     for (const t of meta.stdin) { if (t.hatVar) ctx.immer(kontext); else pruefeShell(t.text, tiefe + 1, ctx, false); }
     return;
@@ -1148,7 +1208,8 @@ function pruefeBefehl(woerter, meta, kontext, tiefe, ctx, fremd) {
   }
   const idx = befehlsIndex(woerter);
   if (idx.unklar) return ctx.unklar(kontext);
-  if (idx.i >= woerter.length) { if (idx.shellOhneBefehl && (fremd || meta.pipeIn || meta.eingabe)) ctx.immer(kontext); return; }
+  if (idx.expandiert) return ctx.immer(kontext);
+  if (idx.i >= woerter.length) { if (idx.shellOhneBefehl) eingabeAlsShell(meta, kontext, tiefe, ctx, fremd); return; }
   const wo = woerter[idx.i];
   if (wo.wert === '[' || wo.wert === '[[') return;
   // Befehlswort aus Variable, Ersetzung, Glob, Klammer oder $'…', mit Leer- oder Steuerzeichen: unklar
@@ -1197,7 +1258,8 @@ function pruefeBefehl(woerter, meta, kontext, tiefe, ctx, fremd) {
   // git und gh
   if (['git-push', 'git-send-pack', 'git-http-push', 'git-receive-pack'].includes(name)) fundVon(ctx, 'git push');
   if (name === 'git-merge') fundVon(ctx, 'git merge');
-  if (name === 'git') pruefeGit(argObjs, meta, tiefe, ctx);
+  if (name === 'git') pruefeGit(argObjs, meta, tiefe, ctx, kontext);
+  if (name === 'git-lfs' && nichtSchalter(args)[0] === 'push') fundVon(ctx, 'git push');
   if (name === 'gh') pruefeGh(argObjs, ctx);
 
   // Upload und Deploy
@@ -1206,7 +1268,19 @@ function pruefeBefehl(woerter, meta, kontext, tiefe, ctx, fremd) {
   if (name === 'rsync') fundVon(ctx, 'rsync');
   if (name === 'scp') fundVon(ctx, 'scp');
   if (name === 'netlify' || name === 'netlify-cli') fundVon(ctx, 'Netlify');
-  if (name === 'vercel') fundVon(ctx, 'Vercel');
+  if (name === 'vercel' || name === 'vc') fundVon(ctx, 'Vercel');
+  if (name === 'wrangler' && nichtSchalter(args).slice(0, 3).includes('publish')) fundVon(ctx, 'deploy');
+  if (HTTP_WERKZEUGE.has(name)) {
+    if (args.some((a) => DEPLOY_API.test(a))) fundVon(ctx, 'Deploy-API');
+    if (args.some((a) => MERGE_API.test(a))) fundVon(ctx, 'gh pr merge');
+  }
+  if (name === 'at' || name === 'batch') {
+    const f = args.findIndex((a) => a === '-f');
+    if (f >= 0 && args[f + 1] !== undefined) { if (deployName(args[f + 1])) fundVon(ctx, 'deploy'); } else if (!args.some((a) => /^-[lrdc]$/.test(a))) {
+      eingabeAlsShell(meta, kontext, tiefe, ctx, fremd);
+    }
+  }
+  if (AWK.has(name)) for (const a of argObjs) if (!a.wert.startsWith('-')) pruefeCode(a.wert, 'awk', ctx); // Programm oder Datei: jedes Wort
   if (deployName(name)) fundVon(ctx, 'deploy');
   if (DEPLOY_WERKZEUGE.has(name) && nichtSchalter(args).slice(0, 3).some((a) => /deploy/i.test(a))) fundVon(ctx, 'deploy');
 
@@ -1295,6 +1369,7 @@ function waehle(funde, text) {
  */
 function erkenne(befehl) {
   if (typeof befehl !== 'string' || befehl.trim() === '') return null;
+  if (befehl.length > MAX_ZEICHEN) return { stichwort: STICHWORT_VERSCHLEIERT, aktion: /\bgit\b/i.test(befehl) ? 'push' : 'deploy' };
   const ctx = neuerKontext();
   try {
     pruefeShell(befehl, 0, ctx, false);

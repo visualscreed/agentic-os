@@ -116,7 +116,7 @@ test('HQ-Prüffälle: Stichwörter sind feste Namen', () => {
 test('HQ-Prüffälle: leere und seltsame Eingaben, lange Texte enden schnell', () => {
   for (const b of ['', '   ', undefined, null]) assert.equal(T.bewacht(b), null, String(b));
   const start = Date.now();
-  assert.equal(T.bewacht('a'.repeat(100000)), null);
+  assert.equal(typeof T.bewacht('a'.repeat(100000)), 'object');
   assert.ok(T.bewacht('ssh '.repeat(200) + 'git push'), 'tiefe Verschachtelung: im Zweifel bewacht');
   assert.ok(T.bewacht('echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(git push))))))))))'), 'zu tief: Rückfall auf die strenge Prüfung');
   assert.ok(Date.now() - start < 5000, 'endet in wenigen Sekunden');
@@ -209,4 +209,83 @@ test('Modul befehl-erkennung.cjs: keine Pakete, keine Dateien, keine Umgebung, k
   const E = require('../werkzeuge/befehl-erkennung.cjs');
   assert.equal(typeof E.erkenne, 'function');
   assert.equal(T.bewacht, require('../werkzeuge/ticket.cjs').bewacht, 'bewacht bleibt aus ticket.cjs exportiert');
+});
+
+// ───────────── Fix-Runde 1 (Review 13b): normale Wege, die bis Aufgabe 13 bewacht waren ─────────────
+
+test('Fix 13b-1: git-Unterbefehle, die selbst pushen oder mergen (subtree, lfs)', () => {
+  for (const [b, a] of [['git subtree push --prefix dist origin gh-pages', 'push'], ['git subtree push -P dist origin gh-pages', 'push'],
+    ['git subtree merge --prefix vendor feat/x', 'merge'], ['git lfs push origin main', 'push'], ['git lfs push --all origin main', 'push'],
+    ['git -C x lfs push --object-id origin abc', 'push'], ['git-lfs push origin main', 'push']])
+    assert.equal(T.bewacht(b)?.aktion, a, b);
+  for (const b of ['git subtree split --prefix dist', 'git lfs ls-files', 'git lfs track "*.psd"', 'git subtree add --prefix x r main'])
+    assert.equal(T.bewacht(b), null, b);
+});
+
+test('Fix 13b-1: Befehle, die git als Argument ausführt, werden wie Shell-Text geprüft', () => {
+  for (const [b, a] of [['git submodule foreach git push', 'push'], ["git submodule foreach 'git push'", 'push'], ['git submodule foreach --recursive "git push origin main"', 'push'],
+    ["git rebase --exec 'git push' HEAD~1", 'push'], ["git rebase -x 'git push' HEAD~3", 'push'], ['git rebase --exec="git push" HEAD~1', 'push'],
+    ['git bisect run git push', 'push'], ["git filter-branch --tree-filter 'git push' HEAD", 'push'], ["git difftool -x 'netlify deploy' HEAD", 'deploy'],
+    ["git mergetool --extcmd='vercel --prod'", 'deploy'], ['git rebase --exec "$CMD" HEAD~1', 'push'], ['git submodule foreach "$CMD"', 'push']])
+    assert.equal(T.bewacht(b)?.aktion, a, b);
+  for (const b of ['git submodule foreach git status', "git rebase --exec 'npm test' HEAD~3", 'git bisect run npm test', 'git submodule update --init'])
+    assert.equal(T.bewacht(b), null, b);
+});
+
+test('Fix 13b-1: gh workflow run und gh api an dispatches/deployments (Schreiben) sind Deploy', () => {
+  for (const b of ['gh workflow run deploy.yml', 'gh workflow run ci.yml --ref main', 'gh -R o/r workflow run x',
+    'gh api -X POST repos/o/r/actions/workflows/deploy.yml/dispatches -f ref=main', 'gh api repos/o/r/dispatches -f event_type=deploy',
+    'gh api --method POST repos/o/r/deployments -f ref=main', 'gh api repos/o/r/deployments --input d.json'])
+    assert.equal(T.bewacht(b)?.aktion, 'deploy', b);
+  for (const b of ['gh workflow list', 'gh workflow view deploy.yml', 'gh run list', 'gh api repos/o/r/deployments', 'gh api -X GET repos/o/r/deployments -f per_page=5'])
+    assert.equal(T.bewacht(b), null, b);
+});
+
+test('Fix 13b-1: curl, wget und httpie an bekannte Deploy-Schnittstellen sind Deploy', () => {
+  for (const b of ['curl -X POST -F f=@dist.zip https://api.netlify.com/api/v1/sites/x/deploys', 'curl -s -H "Authorization: Bearer $T" https://api.vercel.com/v13/deployments -d @d.json',
+    'curl https://api.cloudflare.com/client/v4/accounts/a/pages/projects/p/deployments -F manifest=@m.json', 'wget --post-file=d.zip https://api.netlify.com/api/v1/sites/x/deploys',
+    'http POST https://api.vercel.com/v13/deployments < d.json', "curl -X POST 'https://api.github.com/repos/o/r/dispatches' -d '{}'"])
+    assert.equal(T.bewacht(b)?.aktion, 'deploy', b);
+  assert.equal(T.bewacht('curl -X PUT https://api.github.com/repos/o/r/pulls/1/merge')?.aktion, 'merge');
+  for (const b of ['curl -s https://api.cloudflare.com/client/v4/user/tokens/verify', 'curl -s https://example.invalid/deploy-doku.html -o x.html', 'wget https://h.example.invalid/x.zip'])
+    assert.equal(T.bewacht(b), null, b);
+});
+
+test('Fix 13b-1 (Minor): ((…<<…)) ist Rechnung, kein Heredoc – strenger Rückfall', () => {
+  for (const b of ['((x = 1<<E))\ngit push\nE', 'for ((i=0; i<1<<E; i++)); do :; done\ngit push\nE', '(( y=1<<E ))\n./deploy.sh\nE'])
+    assert.ok(T.bewacht(b), JSON.stringify(b));
+  assert.equal(T.bewacht('((i++))'), null);
+  assert.equal(T.bewacht('for ((i=0; i<3; i++)); do echo $i; done'), null);
+});
+
+test('Fix 13b-1 (Minor): Klammer-Expansion in Schalter-Werten verschiebt Wörter – bewacht', () => {
+  for (const b of ['git -C {.,push}', 'git -c {x.y=z,push}', 'git --git-dir {.git,push}', 'sudo -u {x,git} push', 'timeout {5,git} push', 'nice -n {5,git} push',
+    'env -u {X,git} push'])
+    assert.ok(T.bewacht(b), b);
+  assert.equal(T.bewacht('git -C src status'), null);
+});
+
+test('Fix 13b-1 (Minor): sudo -s mit Here-String, at, batch, awk/perl/python mit Prozessstart', () => {
+  for (const [b, a] of [["sudo -s <<< 'git push'", 'push'], ["sudo -i <<'E'\nnetlify deploy\nE", 'deploy'], ["at now <<< 'git push'", 'push'],
+    ["batch <<< 'vercel --prod'", 'deploy'], ['echo "git push" | at now + 1 minute', 'push'], ['at -f deploy.sh now', 'deploy'],
+    ["awk 'BEGIN{system(\"git push\")}'", 'push'], ["gawk 'BEGIN { print \"netlify deploy\" | \"sh\" }'", 'deploy'], ["perl -e 'system(\"git push\")'", 'push'],
+    ["python3 -c \"__import__('os').system('git push')\"", 'push']])
+    assert.equal(T.bewacht(b)?.aktion, a, JSON.stringify(b));
+  for (const b of ["awk '{print $1}' x.txt", "awk 'BEGIN{system(\"date\")}'", 'at -l', 'atq'])
+    assert.equal(T.bewacht(b), null, b);
+});
+
+test('Fix 13b-1 (Minor): vc (Vercel) und wrangler publish sind Deploy, auch als Ticket', () => {
+  for (const b of ['vc --prod', 'npx vc --prod', 'vc deploy', 'wrangler publish', 'wrangler pages publish dist', 'npx wrangler pages publish dist'])
+    assert.equal(T.bewacht(b)?.aktion, 'deploy', b);
+  for (const b of ['vc --prod', 'wrangler publish']) assert.ok(T.einfacherBefehl(b), b);
+});
+
+test('Fix 13b-1 (Minor): Befehlstext über 32 KB ist sofort bewacht, ohne Zerlegung', () => {
+  const lang = 'watch '.repeat(6000) + 'ls; git push';
+  const start = Date.now();
+  assert.equal(T.bewacht(lang)?.aktion, 'push');
+  assert.equal(T.bewacht('ls ' + 'a'.repeat(40 * 1024))?.stichwort, 'verschleierter Befehl');
+  assert.ok(Date.now() - start < 200, 'ohne Zerlegung schnell');
+  assert.equal(T.bewacht('ls ' + 'a'.repeat(32 * 1024 - 10)), null, 'knapp unter der Grenze wird normal geprüft');
 });

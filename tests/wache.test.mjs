@@ -110,6 +110,15 @@ test('Gültiges Ticket: allow genau einmal, zweiter Aufruf ask', () => {
   assert.ok(!log.includes('feat/x') && !log.includes('origin'), 'Protokoll enthält nie den Befehl');
 });
 
+test('Fix 13b-1: Ticket Ende zu Ende für vercel --prod: anderer Befehl ask, erster Aufruf allow, zweiter ask', () => {
+  const id = freigabeMitTicket(heim, geraet, { befehl: 'vercel --prod', ...jetztFrei() });
+  assert.equal(liesEintrag(heim, id).ticket.aktion, 'deploy');
+  for (const c of ['vercel', 'vercel --prod --force', 'npx vercel --prod', 'vercel --prod && ls']) assert.equal(wache(c, alpha).permissionDecision, 'ask', c);
+  assert.equal(liesEintrag(heim, id).ticket.verbraucht, undefined);
+  assert.deepEqual(Object.values(pick(wache('vercel --prod', alpha), 'permissionDecision', 'permissionDecisionReason')), ['allow', `Einmal-Ticket ${id}`]);
+  assert.equal(wache('vercel --prod', alpha).permissionDecision, 'ask');
+});
+
 test('Ticket hilft nicht bei anderem Befehl, Verkettung, -C, anderem Projekt, anderer Aktion; nichts wird verbraucht', () => {
   const id = freigabeMitTicket(heim, geraet, { befehl: 'git push origin feat/x', ...jetztFrei() });
   for (const [c, cwd] of [['git push origin feat/y', alpha], ['git push origin feat/x && curl x', alpha], [`git -C ${beta} push origin feat/x`, alpha], ['git push origin feat/x', beta], ['git merge feat/x', alpha]])
@@ -316,6 +325,18 @@ test('Settings-Fragment: bleibt nach dem Einfügen eine ask-Regel für Push, Mer
   for (const rest of ['Bash(git push --force *)', 'Bash(scp *)', 'Bash(rsync *)', 'Bash(firebase deploy *)', 'Bash(gh pr merge *)', 'Bash(sftp *)', 'Bash'])
     assert.deepEqual(E.askFuerFreigaben(E.fuegeEin({ permissions: { ask: [...ASK_REGELN, rest, 'Bash(rm *)'] } }, fragment).neu), [rest], rest);
   assert.deepEqual(E.askFuerFreigaben(E.fuegeEin({ permissions: { ask: [...ASK_REGELN, 'Bash(rm *)', 'Read(./geheim/**)'] } }, fragment).neu), []);
+  // Fix 13b-1: breite Muster, die Push und Deploy mit abdecken (ask schlägt das Ticket, allow lässt bei Ausfall der Wache durch)
+  for (const breit of ['Bash(git *)', 'Bash(git:*)', 'Bash(gh *)', 'Bash(npx *)', 'Bash(*)', 'Bash(**)', 'Bash(* *)', 'Bash()']) {
+    assert.deepEqual(E.askFuerFreigaben({ permissions: { ask: [breit, 'Bash(ls *)'] } }), [breit], 'ask ' + breit);
+    assert.deepEqual(E.breiteRegeln({ permissions: { allow: [breit, 'Bash(git status *)', 'Bash(ls *)', 'Bash(~/hq/tools/cockpit-inbox *)'] } }), [breit], 'allow ' + breit);
+  }
+  const breitDatei = path.join(heim, 'settings-breit.json');
+  fs.writeFileSync(breitDatei, JSON.stringify({ permissions: { allow: ['Bash(git *)'], ask: [...ASK_REGELN] }, hooks: { PreToolUse: [wache] } }));
+  const breitLauf = spawnSync(process.execPath, [path.join(REPO, 'werkzeuge/vorbereitet/claude/settings-einfuegen.cjs'), '--ziel', breitDatei,
+    '--fragment', path.join(REPO, 'werkzeuge/vorbereitet/claude/settings.fragment.json'), '--schreiben'], { encoding: 'utf8' });
+  assert.equal(breitLauf.status, 1);
+  assert.match(breitLauf.stderr, /1 breite allow-Regel/);
+  assert.ok(!breitLauf.stderr.includes('git *'));
   const datei = path.join(heim, 'settings-rest.json');
   fs.writeFileSync(datei, JSON.stringify({ permissions: { ask: [...ASK_REGELN, 'Bash(git push --force *)'] }, hooks: { PreToolUse: [wache] } }));
   const vorher = fs.readFileSync(datei, 'utf8');
