@@ -19,6 +19,28 @@ export function auftragZiel(ort: AuftragOrt): string {
 /** F12: Antwortfeld nur bei offenen Fragen, Freigaben und Infos ohne Ticket; Aufträge bekommen keine Antwort. */
 export const kannAntworten = (e: InboxEintrag): boolean => e.status === 'offen' && !e.ticket && e.art !== 'auftrag';
 
+/** Inbox-Segmente (SPEC 7): Offen · Aufträge · Beantwortet · Erledigt. Aufträge stehen in jedem Status nur unter „Aufträge“
+ *  (sie warten nie auf den Nutzer); „Erledigt“ umfasst auch Zurückgezogenes. */
+export type InboxGruppe = 'offen' | 'auftraege' | 'beantwortet' | 'erledigt';
+const GRUPPE_STATUS: Record<string, readonly string[]> = { offen: ['offen'], beantwortet: ['beantwortet'], erledigt: ['erledigt', 'zurueckgezogen'] };
+export function inGruppe(e: InboxEintrag, gruppe: InboxGruppe | string): boolean {
+  if (gruppe === 'auftraege') return e.art === 'auftrag';
+  return e.art !== 'auftrag' && Object.hasOwn(GRUPPE_STATUS, gruppe) && GRUPPE_STATUS[gruppe].includes(e.status);
+}
+/** Zahl am Segment „Aufträge“: laufende Aufträge (Status offen) */
+export const laufendeAuftraege = (liste: InboxEintrag[]): number => liste.filter((e) => e.art === 'auftrag' && e.status === 'offen').length;
+
+/** Auftrag ohne Cockpit-Nachweis (Server: `echt` fehlt oder ist nicht true) → Chip „Nicht aus dem Cockpit“ */
+export const auftragOhneNachweis = (e: InboxEintrag): boolean => e.art === 'auftrag' && e.echt !== true;
+/** Antwort über den Kanal cockpit, die der Server nicht als echt bestätigt (`antwort_echt === false`) → Chip „Nicht aus dem Cockpit bestätigt“ */
+export const antwortOhneNachweis = (e: InboxEintrag): boolean => e.antwort?.kanal === 'cockpit' && e.antwort_echt === false;
+
+/** Entwurf nach 409 frage_geaendert: Der Text bleibt; die Wahl bleibt nur, wenn die neue Frage diese Option noch hat. */
+export function nachGeaendert(entwurf: { option: string | null; text: string }, neu: Pick<InboxEintrag, 'optionen'>): { option: string | null; text: string } {
+  const gibt = entwurf.option !== null && neu.optionen.some((o) => o.id === entwurf.option);
+  return { option: gibt ? entwurf.option : null, text: entwurf.text };
+}
+
 /** Eingabe vor dem Senden: ohne Wahl ist Text Pflicht, mit Wahl optional; höchstens MAX_ZEICHEN. */
 export function pruefeEingabe({ option, text }: { option: string | null; text: string }): null | 'leer' | 'zu_lang' {
   if (text.length > MAX_ZEICHEN) return 'zu_lang';
@@ -83,6 +105,27 @@ export function konfliktText(vorhanden: Pick<InboxEintrag, 'antwort'>, entwurf: 
   const a = vorhanden.antwort;
   if (!a) return `Der Eintrag wurde inzwischen geändert. ${nicht}`;
   return `Schon beantwortet, ${a.kanal === 'cockpit' ? 'im Cockpit auf einem anderen Gerät' : 'in der Claude-App'} um ${time(a.zeit)}. ${nicht}`;
+}
+
+/** Eigener Entwurf als ein Text („Variante B – Bitte bis Freitag“): Beschriftung der gewählten Option und Text (getrimmt). */
+export const entwurfText = (e: Pick<InboxEintrag, 'optionen'>, d: { option: string | null; text: string }): string =>
+  [e.optionen.find((o) => o.id === d.option)?.label, d.text.trim()].filter(Boolean).join(' – ');
+
+/** Was das Antwortfeld nach einer abgelehnten Sendung zeigt (Eingabe: sendeErgebnis des Fehlers):
+ *  neu_lesen   – der Eintrag ist noch offen, lautet aber anders (409 frage_geaendert) oder hat eine neue Version
+ *                (409 schon_beantwortet mit offenem Eintrag): der neue Eintrag ersetzt die Anzeige, der Entwurf bleibt (nachGeaendert)
+ *  beantwortet – schon beantwortet: vorhandene Antwort mit Warnzeile, der Entwurf wurde nicht gesendet
+ *  fehler      – Fehlerzeile, der Text bleibt im Feld */
+export type AntwortAblehnung =
+  | { art: 'neu_lesen'; eintrag: InboxEintrag; warnung: string; entwurf: { option: string | null; text: string } }
+  | { art: 'beantwortet'; eintrag: InboxEintrag; warnung: string }
+  | { art: 'fehler'; fehler: SendeFehler };
+export function nachAblehnung(r: SendeErgebnis, alt: Pick<InboxEintrag, 'optionen'>, entwurf: { option: string | null; text: string }): AntwortAblehnung {
+  if (r.art === 'fehler') return r;
+  if (r.art === 'geaendert') return { art: 'neu_lesen', eintrag: r.eintrag, warnung: r.text, entwurf: nachGeaendert(entwurf, r.eintrag) };
+  const warnung = konfliktText(r.eintrag, entwurfText(alt, entwurf));
+  if (kannAntworten(r.eintrag)) return { art: 'neu_lesen', eintrag: r.eintrag, warnung, entwurf: nachGeaendert(entwurf, r.eintrag) };
+  return { art: 'beantwortet', eintrag: r.eintrag, warnung };
 }
 
 /** Zustell-Zeile: Gesendet → wird geweckt → angekommen bzw. nicht erreicht (K4). Ohne Ziel (sitzung null) wurde niemand geweckt. */

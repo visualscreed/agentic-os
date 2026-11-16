@@ -234,3 +234,83 @@ test('Stile: arbeiten.css lädt zuletzt; Ticket-Tokens hell in beiden Blöcken d
   for (const n of ['plus', 'send', 'stop', 'ticket', 'faceid', 'server', 'retry', 'reply', 'lock', 'clock']) assert.match(icon, new RegExp(`^\\s+${n}: '`, 'm'), n);
   assert.match(fs.readFileSync(path.join(WEB, 'src/app/App.tsx'), 'utf8'), /<ZustellWache \/>/);
 });
+
+// ---------- Aufgabe 10: Antworten in der Inbox, Segment „Aufträge“, Ergebnis ↔ Auftrag ----------
+
+test('Inbox-Gruppen: Aufträge nur unter „Aufträge“, Zahl = laufende', () => {
+  const alle = [frage('f1'), { ...freigabe('t1'), ticket: ticketOffen }, auftrag('a1'), auftrag('a2', { status: 'erledigt' }), frage('f2', { status: 'beantwortet' }), frage('e1', { status: 'zurueckgezogen' })];
+  assert.deepEqual(['offen', 'auftraege', 'beantwortet', 'erledigt'].map((g) => alle.filter((e) => W.inGruppe(e, g)).map((e) => e.id)),
+    [['f1', 't1'], ['a1', 'a2'], ['f2'], ['e1']]);
+  assert.equal(W.laufendeAuftraege(alle), 1);
+});
+test('Inbox-Detail: Antwortfeld nur über kannAntworten und Schreibrecht; Ticket bis Aufgabe 12 nur lesend (F12)', () => {
+  const s = fs.readFileSync(path.join(WEB, 'src/views/Inbox.tsx'), 'utf8');
+  assert.match(s, /kannAntworten\(e\)\s*&&\s*darf\s*\?\s*<AntwortFeld/);
+  assert.match(s, /<OptionenLesen/);
+  assert.match(s, /<NurLesen/);
+});
+test('Antwortfeld: echte Radios in radiogroup, nichts vorgewählt, Senden nur während der Sendung gesperrt', () => {
+  const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Antwort.tsx'), 'utf8');
+  assert.match(s, /type="radio"/); assert.match(s, /role="radiogroup"/);
+  assert.ok(!/defaultChecked/.test(s));
+  for (const m of s.matchAll(/disabled=\{([^}]*)\}/g)) assert.match(m[1], /sendet/, m[0]);
+  assert.match(s, /sendeErgebnis\(/);
+});
+
+// Ergänzungen des Controllers (Aufgabe 10)
+test('Inbox-Gruppen: Auftrag jeden Status nur unter „Aufträge“; Ergebnis und Info wie Fragen; unbekannte Gruppe leer', () => {
+  const st = ['offen', 'beantwortet', 'erledigt', 'zurueckgezogen'];
+  for (const s of st) assert.deepEqual(['offen', 'auftraege', 'beantwortet', 'erledigt'].filter((g) => W.inGruppe(auftrag('a', { status: s }), g)), ['auftraege'], s);
+  assert.equal(W.inGruppe(frage('r1', { bezug: 'a1' }), 'offen'), true);
+  assert.equal(W.inGruppe(info('i1'), 'offen'), true);
+  assert.equal(W.inGruppe(frage('f1'), 'gibtsnicht'), false);
+  assert.equal(W.laufendeAuftraege([auftrag('a1'), auftrag('a2', { status: 'beantwortet' }), auftrag('a3', { status: 'zurueckgezogen' }), frage('f1')]), 1);
+});
+test('Geänderte Frage (409 frage_geaendert): Entwurfstext bleibt, Wahl bleibt nur, wenn es die Option noch gibt', () => {
+  const neu = frage('f1', { version: 3, optionen: [{ id: 'a', label: 'Variante A neu' }, { id: 'c', label: 'Variante C' }] });
+  assert.deepEqual(W.nachGeaendert({ option: 'b', text: 'Ja, aber …' }, neu), { option: null, text: 'Ja, aber …' });
+  assert.deepEqual(W.nachGeaendert({ option: 'a', text: '' }, neu), { option: 'a', text: '' });
+  assert.deepEqual(W.nachGeaendert({ option: null, text: 'Nur Text' }, info('i1')), { option: null, text: 'Nur Text' });
+  assert.deepEqual(W.nachGeaendert({ option: 'a', text: 'x' }, info('i1')), { option: null, text: 'x' });
+});
+test('Ohne Cockpit-Nachweis: Auftrag mit echt ≠ true, Antwort über Kanal cockpit mit antwort_echt = false', () => {
+  assert.equal(W.auftragOhneNachweis(auftrag('a1', { echt: true })), false);
+  assert.equal(W.auftragOhneNachweis(auftrag('a1', { echt: false })), true);
+  assert.equal(W.auftragOhneNachweis(auftrag('a1')), true);
+  assert.equal(W.auftragOhneNachweis(frage('f1')), false);
+  const ant = (kanal) => ({ text: 'Ja', option: 'a', von: 'inhaber', kanal, zeit: vorStunden(0) });
+  assert.equal(W.antwortOhneNachweis(frage('f1', { status: 'beantwortet', antwort: ant('cockpit'), antwort_echt: false })), true);
+  assert.equal(W.antwortOhneNachweis(frage('f1', { status: 'beantwortet', antwort: ant('cockpit'), antwort_echt: true })), false);
+  assert.equal(W.antwortOhneNachweis(frage('f1', { status: 'beantwortet', antwort: ant('app'), antwort_echt: false })), false);
+  assert.equal(W.antwortOhneNachweis(frage('f1', { status: 'beantwortet', antwort: ant('cockpit') })), false, 'ohne Angabe des Servers kein Chip');
+  assert.equal(W.antwortOhneNachweis(frage('f1')), false);
+});
+test('Antwortfeld sendet Version und Prüfwert der angezeigten Frage; geänderte Frage über nachGeaendert und Text aus sendeErgebnis', () => {
+  const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Antwort.tsx'), 'utf8');
+  assert.match(s, /schreiben\.antwort\([^)]*version:\s*\w+\.version,\s*frage_pruefwert:\s*\w+\.frage_pruefwert/);
+  assert.match(s, /nachAblehnung\(sendeErgebnis\(/);
+  assert.ok(!s.includes('Die Frage wurde inzwischen geändert'), 'Text nur in arbeiten.ts');
+  assert.match(s, /Nicht aus dem Cockpit bestätigt/);
+  const inbox = fs.readFileSync(path.join(WEB, 'src/views/Inbox.tsx'), 'utf8');
+  assert.match(inbox, /inGruppe\(/); assert.match(inbox, /laufendeAuftraege\(/);
+  assert.match(inbox, /Nicht aus dem Cockpit</);
+  assert.match(inbox, /<ErgebnisBezug/); assert.match(inbox, /<AuftragDetail/);
+  assert.match(inbox, /'Zusammenfassung'/);
+});
+test('Abgelehnte Antwort: geänderte Frage oder überholte Version → neu lesen (Entwurf bleibt), schon beantwortet → vorhandene Antwort, sonst Fehlerzeile', () => {
+  const alt = frage('f1', { version: 2 });
+  const entwurf = { option: 'b', text: ' Bitte bis Freitag ' };
+  const neu = frage('f1', { version: 3, optionen: [{ id: 'a', label: 'Variante A' }], frage_pruefwert: 'e'.repeat(64) });
+  assert.deepEqual(W.nachAblehnung(W.sendeErgebnis({ status: 409, code: 'frage_geaendert', daten: { eintrag: neu } }), alt, entwurf),
+    { art: 'neu_lesen', eintrag: neu, warnung: 'Die Frage wurde inzwischen geändert. Bitte lies sie neu.', entwurf: { option: null, text: ' Bitte bis Freitag ' } });
+  // Versionskonflikt ohne Antwort (Server: 409 schon_beantwortet mit offenem Eintrag)
+  assert.deepEqual(W.nachAblehnung(W.sendeErgebnis({ status: 409, code: 'schon_beantwortet', daten: { eintrag: neu } }), alt, entwurf),
+    { art: 'neu_lesen', eintrag: neu, warnung: 'Der Eintrag wurde inzwischen geändert. Deine Antwort wurde nicht gesendet: „Variante B – Bitte bis Freitag“.', entwurf: { option: null, text: ' Bitte bis Freitag ' } });
+  const zeit = '2026-11-15T13:57:00Z';
+  const fertig = frage('f1', { version: 3, status: 'beantwortet', antwort: { text: 'Variante A', option: 'a', von: 'inhaber', kanal: 'app', zeit } });
+  assert.deepEqual(W.nachAblehnung(W.sendeErgebnis({ status: 409, code: 'schon_beantwortet', daten: { eintrag: fertig } }), alt, { option: 'b', text: '' }),
+    { art: 'beantwortet', eintrag: fertig, warnung: `Schon beantwortet, in der Claude-App um ${time(zeit)}. Deine Antwort wurde nicht gesendet: „Variante B“.` });
+  assert.deepEqual(W.nachAblehnung(W.sendeErgebnis({ status: 422, code: 'geheimnis', daten: {} }), alt, entwurf), { art: 'fehler', fehler: W.fehlerText({ code: 'geheimnis' }) });
+  assert.equal(W.entwurfText(alt, { option: null, text: '  ' }), '');
+  assert.equal(W.entwurfText(alt, { option: 'a', text: 'Ja' }), 'Variante A – Ja');
+});

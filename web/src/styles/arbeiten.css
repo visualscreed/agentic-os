@@ -26,6 +26,7 @@
 .antw--kompakt .antw__senden, .auftr .antw__senden { min-height: 44px; font-size: 15px; padding: 0 16px; }
 .antw__info { font-size: 13px; line-height: 1.4; color: var(--ink-3); }
 .antw--fertig { gap: 10px; }
+.answer > .chip { justify-self: start; } /* „Nicht aus dem Cockpit bestätigt“ unter Kanal und Zeit, nicht über die ganze Breite */
 @media (max-width: 599.98px) { .antw__senden { flex: 1 1 100%; } .antw--kompakt .antw__senden, .auftr .antw__senden { flex: 1 1 auto; } }
 
 /* Optionen als Wahlknöpfe (echte Radios, sichtbar gemacht); zweites Tippen auf die gewählte Option hebt die Wahl auf */

@@ -69,10 +69,10 @@ export function InboxRow({ k, e, current = false, showProject = true }: { k: Ker
   if ((e.status === 'erledigt' || e.status === 'zurueckgezogen') && e.art !== 'auftrag') cls.push('row--done'); // D1k: erledigter Auftrag = Ergebnis da, bleibt voll lesbar
   const done = e.status === 'beantwortet' || e.status === 'erledigt';
   const markKind = done ? 'ok' : f?.over ? 'danger' : e.dringlichkeit === 'hoch' || f ? 'acc' : '';
-  // D1k: Aufträge zeigen die Zustellung bzw. „Ergebnis da“, Tickets ihren Zustand, Ergebnisse den Bezug
+  // D1k: Aufträge zeigen die Zustellung bzw. „Ergebnis da“ („von dir“ nur mit Cockpit-Nachweis), Tickets ihren Zustand, Ergebnisse den Bezug
   const tz = e.ticket ? TICKET_ZEILE[e.ticket.zustand] ?? null : null;
   const zust = e.art === 'auftrag' ? (e.ergebnis ? 'Ergebnis da' : e.zustellung?.status === 'angekommen' ? 'angekommen · arbeitet' : e.zustellung?.status === 'nicht_erreicht' ? 'nicht erreicht' : 'wird zugestellt') : null;
-  const meta = [showProject ? projektName(k, e.projekt) : null, e.art === 'auftrag' ? 'Auftrag von dir' : artVon(e), zust ?? tz ?? (e.status === 'offen' ? rel(e.erstellt) : STATUS[e.status] + ' ' + rel(e.aktualisiert))].filter(Boolean).join(' · ');
+  const meta = [showProject ? projektName(k, e.projekt) : null, e.art === 'auftrag' ? (e.echt === true ? 'Auftrag von dir' : 'Auftrag, nicht aus dem Cockpit') : artVon(e), zust ?? tz ?? (e.status === 'offen' ? rel(e.erstellt) : STATUS[e.status] + ' ' + rel(e.aktualisiert))].filter(Boolean).join(' · ');
   return (
     <a className={cls.join(' ')} href={href('inbox', e.id)} aria-current={current ? 'true' : undefined}>
       <span className={`row__mark${markKind ? ' row__mark--' + markKind : ''}${e.ticket ? ' row__mark--ticket' : ''}`}><Icon name={e.ticket ? 'ticket' : e.bezug ? 'reply' : done ? 'check' : ART_ICON[e.art]} /></span>

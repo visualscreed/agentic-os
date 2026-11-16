@@ -1,22 +1,29 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useDaten, useKern } from '../data/Daten';
 import { agentName, byId, projektName, sortWartet } from '../data/ableitungen';
 import type { InboxEintrag, Kern } from '../api/typen';
-import { ActionBar, ART, Banner, Chip, DATEI_ICON, DueChip, Empty, ErrorRow, FilterDisclosure, InboxRow, Sect, SegLink, Split, STATUS, Vorschau } from '../components/ui';
+import { ActionBar, artVon, Banner, Chip, DATEI_ICON, DueChip, Empty, ErrorRow, FilterDisclosure, InboxRow, Sect, SegLink, Split, STATUS, Vorschau } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { Markdown } from '../lib/Markdown';
+import { AntwortFeld, AntwortKachel, OptionenLesen } from '../components/arbeiten/Antwort';
+import { AuftragDetail, ErgebnisBezug } from '../components/arbeiten/Auftrag';
+import { NurLesen, useSchreiben } from '../components/arbeiten/basis';
+import { auftragOhneNachweis, inGruppe, kannAntworten, laufendeAuftraege } from '../data/arbeiten';
 import { dayTime, frist, plural, rel } from '../lib/time';
 import { href, hrefQ, zurueckMitFilter, type Route } from '../lib/router';
 
-const GRUPPEN: Record<string, string[]> = { offen: ['offen'], beantwortet: ['beantwortet'], erledigt: ['erledigt', 'zurueckgezogen'] };
+/** Segmente (SPEC D1k 7): Offen · Aufträge · Beantwortet · Erledigt; Zuordnung in inGruppe (data/arbeiten.ts) */
+const GRUPPEN = ['offen', 'auftraege', 'beantwortet', 'erledigt'];
 
 function ListView({ k, r, activeId }: { k: Kern; r: Route; activeId: string | null }) {
-  const status = GRUPPEN[r.q.get('status') || ''] ? (r.q.get('status') as string) : 'offen';
+  const status = GRUPPEN.includes(r.q.get('status') || '') ? (r.q.get('status') as string) : 'offen';
   const proj = r.q.get('projekt') || '';
   const qs = (o: Record<string, string | undefined>) => hrefQ(['inbox'], { status, projekt: proj, ...o });
-  const count = (st: string) => k.inbox.filter((e) => GRUPPEN[st].includes(e.status) && (!proj || e.projekt === proj)).length;
+  const imFilter = k.inbox.filter((e) => !proj || e.projekt === proj);
+  // Aufträge zählen mit den laufenden (sie warten nie auf den Nutzer)
+  const count = (st: string) => (st === 'auftraege' ? laufendeAuftraege(imFilter) : imFilter.filter((e) => inGruppe(e, st)).length);
   const slugs = [...new Set(k.inbox.map((e) => e.projekt))];
-  let items = k.inbox.filter((e) => GRUPPEN[status].includes(e.status) && (!proj || e.projekt === proj));
+  let items = imFilter.filter((e) => inGruppe(e, status));
   items = status === 'offen'
     ? [...items.filter((e) => e.art !== 'info').sort(sortWartet), ...items.filter((e) => e.art === 'info').sort(sortWartet)]
     : items.slice().sort((a, b) => Date.parse(b.aktualisiert) - Date.parse(a.aktualisiert));
@@ -27,6 +34,7 @@ function ListView({ k, r, activeId }: { k: Kern; r: Route; activeId: string | nu
       <div className="filters">
         <nav className="seg" aria-label="Status">
           <SegLink to={qs({ status: 'offen' })} active={status === 'offen'} count={count('offen')}>Offen</SegLink>
+          <SegLink to={qs({ status: 'auftraege' })} active={status === 'auftraege'} count={count('auftraege')}>Aufträge</SegLink>
           <SegLink to={qs({ status: 'beantwortet' })} active={status === 'beantwortet'} count={count('beantwortet')}>Beantwortet</SegLink>
           <SegLink to={qs({ status: 'erledigt' })} active={status === 'erledigt'} count={count('erledigt')}>Erledigt</SegLink>
         </nav>
@@ -46,7 +54,7 @@ function ListView({ k, r, activeId }: { k: Kern; r: Route; activeId: string | nu
         </>
       )}
       {!items.length ? (
-        <Empty title={status === 'offen' ? 'Nichts wartet auf dich' : 'Keine Einträge'} text={status === 'offen' ? 'Alle Fragen und Freigaben sind beantwortet.' : 'In dieser Auswahl gibt es nichts.'} icon={status === 'offen' ? 'check' : 'inbox'} tone={status === 'offen' ? '' : 'neutral'} action={proj ? { href: qs({ projekt: '' }), text: 'Alle Projekte zeigen' } : undefined} level={2} />
+        <Empty title={status === 'offen' ? 'Nichts wartet auf dich' : status === 'auftraege' ? 'Keine Aufträge' : 'Keine Einträge'} text={status === 'offen' ? 'Alle Fragen und Freigaben sind beantwortet.' : status === 'auftraege' ? 'Aufgaben stößt du mit „+“ beim HQ oder im Projekt an.' : 'In dieser Auswahl gibt es nichts.'} icon={status === 'offen' ? 'check' : 'inbox'} tone={status === 'offen' ? '' : 'neutral'} action={proj ? { href: qs({ projekt: '' }), text: 'Alle Projekte zeigen' } : undefined} level={2} />
       ) : (
         <>
           {status === 'offen' && items.length > 6 && <p className="sect__sub">{items.length} Einträge, dringende zuerst</p>}
@@ -61,44 +69,48 @@ function Detail({ k, e, r }: { k: Kern; e: InboxEintrag; r: Route }) {
   const f = frist(e.frist);
   const back = zurueckMitFilter(r, 'inbox');
   const rc = e.von.rc_session;
-  const gewaehlt = e.antwort?.option;
-  const statusChip = { offen: <Chip kind={e.art === 'info' ? 'info' : 'acc'}>Offen</Chip>, beantwortet: <Chip kind="ok" icon="check">Beantwortet</Chip>, erledigt: <Chip kind="ok" icon="check">Erledigt</Chip>, zurueckgezogen: <Chip>Zurückgezogen</Chip> }[e.status];
+  const { darf } = useSchreiben();
+  // Warnzeile „Schon beantwortet …“ aus dem Antwortfeld; bleibt stehen, wenn danach die lesende Ansicht erscheint
+  const [hinweis, setHinweis] = useState<{ id: string; text: string } | null>(null);
+  const konflikt = hinweis?.id === e.id ? hinweis.text : null;
+  const auftrag = e.art === 'auftrag';
+  const statusChip = { offen: <Chip kind={auftrag ? 'cyan' : e.art === 'info' ? 'info' : 'acc'}>Offen</Chip>, beantwortet: <Chip kind="ok" icon="check">Beantwortet</Chip>, erledigt: <Chip kind="ok" icon="check">Erledigt</Chip>, zurueckgezogen: <Chip>Zurückgezogen</Chip> }[e.status];
   return (
     <>
       <ActionBar back={back}>
-        {rc ? <a className="btn btn-primary" href={'https://claude.ai/code/' + encodeURIComponent(rc)} target="_blank" rel="noopener noreferrer">In Claude öffnen<Icon name="ext" size={18} /></a> : <span className="btn btn-secondary" aria-disabled="true">Keine Sitzung verknüpft</span>}
+        {/* Wo das Antwortfeld steht, ist „Antwort senden“ der Hauptknopf; sonst (auch auf der lesenden Instanz) „In Claude öffnen“ */}
+        {auftrag ? null : rc ? <a className={`btn ${darf && kannAntworten(e) ? 'btn-glass' : 'btn-primary'}`} href={'https://claude.ai/code/' + encodeURIComponent(rc)} target="_blank" rel="noopener noreferrer">In Claude öffnen<Icon name="ext" size={18} /></a> : <span className="btn btn-secondary" aria-disabled="true">Keine Sitzung verknüpft</span>}
       </ActionBar>
       <article className="detail">
-        <div className="detail__eyebrow"><Chip kind="info">{projektName(k, e.projekt)}</Chip><Chip>{ART[e.art]}</Chip>{statusChip}{e.status === 'offen' && <DueChip e={e} />}</div>
+        <div className="detail__eyebrow">
+          <Chip kind="info">{projektName(k, e.projekt)}</Chip><Chip icon={e.ticket ? 'ticket' : undefined}>{artVon(e)}</Chip>{statusChip}
+          {auftragOhneNachweis(e) && <Chip icon="alert">Nicht aus dem Cockpit</Chip>}
+          {e.status === 'offen' && <DueChip e={e} />}
+        </div>
         <h1 className="detail__title">{e.titel}</h1>
         <dl className="detail__meta">
-          <dt>Von</dt><dd>{agentName(k, e.von.agent)}{e.von.sitzung_name ? ` · Sitzung ${e.von.sitzung_name}` : ''}</dd>
+          <dt>Von</dt><dd>{auftrag && e.echt === true ? 'dir, aus dem Cockpit' : agentName(k, e.von.agent)}{e.von.sitzung_name ? ` · Sitzung ${e.von.sitzung_name}` : ''}</dd>
           <dt>Erstellt</dt><dd>{dayTime(e.erstellt)} · {rel(e.erstellt)}</dd>
           {f && <><dt>Frist</dt><dd>{f.over ? <b className="is-danger-text">{f.long}</b> : f.long}</dd></>}
         </dl>
-        <Sect id="h-fr" title={e.art === 'info' ? 'Mitteilung' : 'Frage'}>
-          <div className="card prose"><Markdown src={e.frage} /></div>
-          {e.empfehlung?.grund && <div className="reco"><Icon name="info" size={18} /><div><b>Empfehlung: </b>{e.empfehlung.grund}</div></div>}
-        </Sect>
-        {e.optionen.length > 0 && (
-          <Sect id="h-opt" title="Optionen">
-            <div className="opts">{e.optionen.map((o) => {
-              const rec = e.empfehlung?.option === o.id;
-              const cls = 'opt' + (gewaehlt === o.id ? ' opt--chosen' : rec && e.status === 'offen' ? ' opt--rec' : '');
-              return (
-                <div key={o.id} className={cls}>
-                  <span className="opt__key" aria-hidden="true">{o.id.length <= 2 ? o.id : o.id[0]}</span>
-                  <div className="opt__body"><span className="opt__label">{o.label}{rec && <Chip kind="acc">Empfohlen</Chip>}{gewaehlt === o.id && <Chip kind="ok" icon="check">Deine Wahl</Chip>}</span>{o.beschreibung && <span className="opt__desc">{o.beschreibung}</span>}</div>
-                </div>
-              );
-            })}</div>
-          </Sect>
+        {/* D1k: Auftrag → eigener Aufbau; Ergebnis → Bezug oben, „Zusammenfassung“; offene Einträge → Antwortfeld (nur mit Schreibrecht);
+            sonst Optionen lesend und die Antwort. Ticket-Einträge bleiben bis zur Ticket-Karte nur lesend (F12). */}
+        {auftrag ? <div className="sect"><AuftragDetail e={e} /></div> : (
+          <>
+            <ErgebnisBezug e={e} />
+            <Sect id="h-fr" title={e.art === 'info' ? 'Mitteilung' : e.bezug ? 'Zusammenfassung' : 'Frage'}>
+              <div className="card prose"><Markdown src={e.frage} /></div>
+              {e.empfehlung?.grund && <div className="reco"><Icon name="info" size={18} /><div><b>Empfehlung: </b>{e.empfehlung.grund}</div></div>}
+            </Sect>
+            {kannAntworten(e) && darf ? <AntwortFeld key={e.id} e={e} onGesendet={(text) => setHinweis(text ? { id: e.id, text } : null)} /> : (
+              <>
+                {e.optionen.length > 0 && <Sect id="h-opt" title="Optionen"><OptionenLesen e={e} /></Sect>}
+                {e.antwort || konflikt ? <Sect id="h-ant" title="Deine Antwort"><AntwortKachel e={e} konflikt={konflikt} /></Sect>
+                  : e.status === 'offen' && !darf ? <div className="sect"><NurLesen was={e.ticket ? 'Freigeben' : 'Antworten'} /></div> : null}
+              </>
+            )}
+          </>
         )}
-        {e.antwort ? (
-          <Sect id="h-ant" title="Deine Antwort"><div className="answer"><b>{e.antwort.text}</b><small>Per {e.antwort.kanal === 'app' ? 'Claude-App' : 'Cockpit'} · {dayTime(e.antwort.zeit)}{e.status === 'beantwortet' ? ' · der Agent setzt sie beim nächsten Schritt um' : ''}</small></div></Sect>
-        ) : e.status === 'offen' && e.art !== 'info' ? (
-          <div className="sect"><Banner kind="info" title="Antworten gibst du in der Claude-App" text="Der Agent trägt deine Antwort danach hier ein." /></div>
-        ) : null}
         {e.anhaenge.length > 0 && (
           <Sect id="h-anh" title="Anhänge" count={e.anhaenge.length}>
             <div className="attach">{e.anhaenge.map((a, i) => {
