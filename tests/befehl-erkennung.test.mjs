@@ -289,3 +289,22 @@ test('Fix 13b-1 (Minor): Befehlstext über 32 KB ist sofort bewacht, ohne Zerleg
   assert.ok(Date.now() - start < 200, 'ohne Zerlegung schnell');
   assert.equal(T.bewacht('ls ' + 'a'.repeat(32 * 1024 - 10)), null, 'knapp unter der Grenze wird normal geprüft');
 });
+
+test('Fix-Welle 5: von git ausgeführte Shell-Aufrufe (Wortgrenzen bleiben) und gh api mit zusammengezogenen Schaltern sind bewacht', () => {
+  for (const [b, a] of [["git submodule foreach sh -c 'git push'", 'push'], ["git bisect run bash -c 'git push origin main'", 'push'],
+    ["git submodule foreach --recursive bash -lc 'netlify deploy --prod'", 'deploy'], ["git rebase -x \"sh -c 'git push'\" HEAD~2", 'push'],
+    ["git rebase --exec=\"bash -c 'git push'\" HEAD~2", 'push'], ['gh api -XPOST repos/o/r/dispatches -fref=main', 'deploy'],
+    ['gh api -XPOST repos/o/r/actions/workflows/deploy.yml/dispatches -Fref=main', 'deploy'], ['gh api repos/o/r/dispatches -fevent_type=deploy', 'deploy'],
+    ['gh api -Xpost repos/o/r/deployments -fref=main', 'deploy']])
+    assert.equal(T.bewacht(b)?.aktion, a, b);
+  for (const b of ['git submodule foreach git status', "git submodule foreach sh -c 'git status'", "git bisect run bash -c 'npm test'", 'gh api repos/o/r',
+    'gh api -XGET repos/o/r/deployments -fper_page=5', 'gh api repos/o/r/deployments'])
+    assert.equal(T.bewacht(b), null, b);
+});
+
+test('Fix-Welle 7: Glob oder Klammer in einer Umgebungs-Zuweisung vor einem Befehl ohne git-/Deploy-Bezug ist frei; mit Bezug weiter bewacht', () => {
+  for (const b of ['X=*.ts npm test', 'FILES=src/*.js node build.mjs', 'MUSTER={a,b} npm run lint', 'X=*.ts Y=1 npx vitest run'])
+    assert.equal(T.bewacht(b), null, b);
+  for (const b of ['X=*.sh git push', 'X=*.ts git push origin main', 'sudo -u {x,git} push', 'X=*.ts npm run deploy', 'X={a,b} netlify deploy'])
+    assert.ok(T.bewacht(b), b);
+});

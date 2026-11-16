@@ -921,15 +921,19 @@ function mergeWort(text) {
 
 /** Eigentliches Befehlswort nach Zuweisungen, Schlüsselwörtern und Vorsätzen (sudo, env, timeout, xargs …). */
 function befehlsIndex(w) {
-  const r = { i: 0, bauer: false, nurSuche: false, unklar: false, shellOhneBefehl: false, expandiert: false };
+  const r = { i: 0, bauer: false, nurSuche: false, unklar: false, shellOhneBefehl: false, expandiert: false, zuweisungExpandiert: false };
   let i = 0;
+  // Zuweisungen der Shell selbst (vor dem ersten Vorsatz): ihr Wert wird weder als Glob noch als Klammer erweitert (Fix-Welle 7)
+  const shellZuweisung = new Set();
+  let vorsatzGesehen = false;
   while (i < w.length) {
     const wert = w[i].wert;
-    if (zuweisungsWort(wert) || SCHLUESSELWOERTER.has(wert)) { i++; continue; }
+    if (zuweisungsWort(wert) || SCHLUESSELWOERTER.has(wert)) { if (!vorsatzGesehen && zuweisungsWort(wert)) shellZuweisung.add(i); i++; continue; }
     if (wert === 'function') { i += 2; continue; }
     const name = basis(wert);
     const mitArg = Object.prototype.hasOwnProperty.call(VORSAETZE, name) ? VORSAETZE[name] : null;
     if (!mitArg || w[i].hatVar) break;
+    vorsatzGesehen = true;
     if (name === 'xargs' || name === 'parallel') r.bauer = true;
     i++;
     const schalter = [];
@@ -949,7 +953,9 @@ function befehlsIndex(w) {
   }
   r.i = i;
   // Klammer-Expansion oder Glob in einem Schalter-Wert vor dem Befehl (`sudo -u {x,git} push`) verschiebt Wörter (Fix-Runde 1).
-  r.expandiert = w.slice(0, Math.min(i, w.length)).some((x) => !SCHLUESSELWOERTER.has(x.wert) && expandiert(x));
+  const vorne = w.slice(0, Math.min(i, w.length)).map((x, k) => [x, k]).filter(([x]) => !SCHLUESSELWOERTER.has(x.wert) && expandiert(x));
+  r.expandiert = vorne.some(([, k]) => !shellZuweisung.has(k));
+  r.zuweisungExpandiert = vorne.some(([, k]) => shellZuweisung.has(k));
   return r;
 }
 
@@ -1012,12 +1018,20 @@ function pruefeArgumentWoerter(args, ctx) {
   }
 }
 
+/** Ein Wort so schreiben, dass die Shell es wieder als genau dieses eine Wort liest (einfache Anführungszeichen, wo nötig). */
+const shellWort = (w) => (/^[A-Za-z0-9_.\/+@%=:,-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`);
+
 function pruefeGit(args, meta, tiefe, ctx, kontext) {
-  /** Befehlstext, den git selbst ausführt (submodule foreach, rebase --exec …): wie Shell-Text prüfen. */
+  /**
+   * Befehlstext, den git selbst ausführt (submodule foreach, bisect run, rebase --exec …): wie Shell-Text prüfen.
+   * Ein Wort ist selbst Shell-Text (git gibt es an sh -c); mehrere Wörter sind ein Befehl mit Argumenten – die Wortgrenzen
+   * bleiben erhalten (Fix-Welle 5: `foreach sh -c 'git push'` ist sh mit dem Text „git push“, nicht „sh -c git push“).
+   */
   const ausfuehren = (woerter) => {
     if (!woerter.length) return;
     if (woerter.some((x) => x.hatVar || x.ansi)) return ctx.immer(kontext);
-    pruefeShell(woerter.map((x) => x.wert).join(' '), tiefe + 1, ctx, false);
+    const text = woerter.length === 1 ? woerter[0].wert : woerter.map((x) => shellWort(x.wert)).join(' ');
+    pruefeShell(text, tiefe + 1, ctx, false);
   };
   const einstellung = (wert, wort) => {
     if (wort && wort.hatVar) { ctx.verschleiert('push'); return; } // git -c "$X": unbekannte Einstellung
@@ -1100,9 +1114,11 @@ function pruefeGh(args, ctx) {
     if ((pfad && unsauber(pfad)) || rest.some((x) => x.hatVar || x.ansi)) return ctx.verschleiert('merge');
     if (rest.some((x) => mergeWort(x.wert))) fundVon(ctx, 'gh pr merge');
     // Workflow anstoßen oder Deployment anlegen (Fix-Runde 1): nur schreibend (Methode oder Felder, dann POST wie bei gh)
-    const methode = rest.map((x, n) => (/^(-X|--method)$/.test(x.wert) ? (rest[n + 1] || {}).wert : (/^--method=/.test(x.wert) ? x.wert.slice(9) : null)))
+    // Schalter auch zusammengezogen wie gh sie annimmt (Fix-Welle 5): -XPOST, -fref=main, -Fref=main
+    const methode = rest.map((x, n) => (/^(-X|--method)$/.test(x.wert) ? (rest[n + 1] || {}).wert
+      : /^--method=/.test(x.wert) ? x.wert.slice(9) : /^-X./.test(x.wert) ? x.wert.slice(2) : null))
       .find((m) => typeof m === 'string');
-    const felder = rest.some((x) => /^(-f|-F|--field|--raw-field|--input)$|^--(field|raw-field|input)=/.test(x.wert));
+    const felder = rest.some((x) => /^(-f|-F|--field|--raw-field|--input)$|^--(field|raw-field|input)=|^-[fF]./.test(x.wert));
     const schreibt = methode ? methode.toUpperCase() !== 'GET' : felder;
     if (schreibt && pfad && /\/(dispatches|deployments)(\/|\?|$)/i.test(pfad.wert)) fundVon(ctx, 'GitHub-Workflow');
     return;
@@ -1209,6 +1225,8 @@ function pruefeBefehl(woerter, meta, kontext, tiefe, ctx, fremd) {
   const idx = befehlsIndex(woerter);
   if (idx.unklar) return ctx.unklar(kontext);
   if (idx.expandiert) return ctx.immer(kontext);
+  // `X=*.ts npm test`: Glob oder Klammer nur im Wert einer Zuweisung der Shell → frei, außer der Befehl hat git- oder Deploy-Bezug
+  if (idx.zuweisungExpandiert && bezug([meta.roh || woerter.map((x) => x.wert).join(' ')]).ja) return ctx.immer(kontext);
   if (idx.i >= woerter.length) { if (idx.shellOhneBefehl) eingabeAlsShell(meta, kontext, tiefe, ctx, fremd); return; }
   const wo = woerter[idx.i];
   if (wo.wert === '[' || wo.wert === '[[') return;
