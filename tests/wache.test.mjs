@@ -271,6 +271,24 @@ test('Fehler machen nie allow: Eingabe kein JSON, Register kaputt, Dienst-Datei 
   }
 });
 
+test('Fix-Welle 1: Bash ohne Text-command oder ohne tool_name → aktiv ask (Grund eingabe), nie Schweigen', () => {
+  const orte = W().orteAus(path.dirname(WACHE()), heim);
+  const faelle = [{ tool_name: 'Bash' }, { tool_name: 'Bash', tool_input: null }, { tool_name: 'Bash', tool_input: [] }, { tool_name: 'Bash', tool_input: {} },
+    { tool_name: 'Bash', tool_input: { command: null } }, { tool_name: 'Bash', tool_input: { command: 5 } }, { tool_name: 'Bash', tool_input: { command: ['git', 'push'] } },
+    { tool_input: { command: 'git push' } }, { tool_name: null, tool_input: { command: 'ls' } }];
+  for (const f of faelle) {
+    const r = W().entscheide({ hook_event_name: 'PreToolUse', cwd: alpha, ...f }, orte, Date.now());
+    assert.equal(r.entscheidung, 'ask', JSON.stringify(f)); assert.equal(r.grund, 'eingabe', JSON.stringify(f));
+  }
+  // anderes Werkzeug und leerer Text bleiben ohne Ausgabe
+  assert.equal(W().entscheide({ tool_name: 'Edit', tool_input: { file_path: 'x' }, cwd: alpha }, orte, Date.now()).entscheidung, null);
+  assert.equal(W().entscheide({ tool_name: 'Bash', tool_input: { command: '' }, cwd: alpha }, orte, Date.now()).entscheidung, null);
+  // als Prozess: ebenso ask
+  const roh = spawnSync(process.execPath, [WACHE()], { input: JSON.stringify({ tool_name: 'Bash', tool_input: {}, cwd: alpha }), env: { HOME: heim, PATH: process.env.PATH }, encoding: 'utf8' });
+  assert.equal(roh.status, 0);
+  assert.equal(JSON.parse(roh.stdout).hookSpecificOutput.permissionDecision, 'ask');
+});
+
 test('Installer --hooks: Wache, Ticket-Regeln, cockpit-dienst.json im HQ des Test-Homes', () => {
   for (const f of ['tools/ticket.cjs', 'tools/befehl-erkennung.cjs', 'tools/cockpit-inbox.cjs', 'tools/hooks/deploy-wache.cjs', 'tools/hooks/cockpit-dienst.json']) assert.ok(fs.existsSync(path.join(hq, f)), f);
   assert.equal(fs.readFileSync(path.join(hq, 'tools/befehl-erkennung.cjs'), 'utf8'), fs.readFileSync(path.join(REPO, 'werkzeuge/befehl-erkennung.cjs'), 'utf8'));

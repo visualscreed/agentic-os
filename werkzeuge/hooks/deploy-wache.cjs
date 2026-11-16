@@ -11,7 +11,8 @@
  *   - nicht bewacht (auch ein einfacher Aufruf des installierten cockpit-inbox) → keine Ausgabe;
  *   - bewacht und gültiges Einmal-Ticket des Projekts → Marke anlegen, Ticket als verbraucht eintragen, dann `allow`;
  *     scheitert das Eintragen (z. B. inzwischen zurückgezogen oder abgelehnt), `ask` – die Marke bleibt, das Ticket ist verbrannt;
- *   - sonst, bei jedem Fehler und bei nicht lesbarer Eingabe → aktiv `ask` (nie Schweigen, nie `allow` im Fehlerfall).
+ *   - sonst, bei jedem Fehler und bei nicht lesbarer Eingabe (auch Bash ohne Text in `tool_input.command` oder ohne `tool_name`)
+ *     → aktiv `ask` (nie Schweigen, nie `allow` im Fehlerfall).
  *   Ort ohne Projekt (gesperrter Ordner wie die Finanz-Sitzung, unbekannt, gesperrter Slug nach zielSlug) → `ask`,
  *   ohne die Inbox zu lesen (F14). Fehlen SPERRE_FEST oder zielSlug im Werkzeug → `ask` (sperre_fehlt).
  *
@@ -124,11 +125,13 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
   let stichwort = 'unbekannt';
   const frage = (grund) => ({ entscheidung: 'ask', grund, stichwort });
   try {
-    if (!istObjekt(eingabe)) return frage('eingabe');
+    if (!istObjekt(eingabe) || typeof eingabe.tool_name !== 'string') return frage('eingabe');
     if (eingabe.tool_name !== 'Bash') return { entscheidung: null, grund: '' };
+    // Bash ohne lesbaren Befehlstext: nicht schweigen, sondern nachfragen (Fix-Welle 1)
+    const befehl = istObjekt(eingabe.tool_input) ? eingabe.tool_input.command : undefined;
+    if (typeof befehl !== 'string') return frage('eingabe');
     const T = lade('ticket.cjs');
     const I = lade('cockpit-inbox.cjs');
-    const befehl = istObjekt(eingabe.tool_input) ? eingabe.tool_input.command : undefined;
     const werkzeug = [path.join(orte.hq, 'tools', 'cockpit-inbox'), path.join(orte.hq, 'tools', 'cockpit-inbox.cjs')];
     const treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug });
     if (!treffer) return { entscheidung: null, grund: '' };
