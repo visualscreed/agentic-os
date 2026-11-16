@@ -306,11 +306,24 @@ test('Höchstens 5 Einträge und 1500 Zeichen, Texte maskiert', () => {
   assert.ok(t.endsWith(FUSS('alpha')));
 });
 
+test('Fix-Welle 6: AKTIVIEREN.md verweist für Hooks, Wache, Dienst-Datei und ask-Regeln auf inbetriebnahme.md (kein alter cp-Weg, zwölf Regeln, inbox-kontext in der Tabelle)', () => {
+  const a = fs.readFileSync(path.join(REPO, 'werkzeuge/vorbereitet/claude/AKTIVIEREN.md'), 'utf8');
+  const fragment = JSON.parse(fs.readFileSync(path.join(REPO, 'werkzeuge/vorbereitet/claude/settings.fragment.json'), 'utf8'));
+  assert.equal(fragment.permissions_entfernen.ask.length, 12);
+  assert.ok(!/cp [^\n]*hooks\/\*\.cjs/.test(a), 'kein Kopieren der Hooks von Hand');
+  assert.ok(!/sieben/i.test(a), 'keine „sieben ask-Regeln“');
+  assert.match(a, /zwölf festen ask-Regeln/);
+  assert.match(a, /\| hooks\/inbox-kontext\.cjs \|/);
+  assert.match(a, /docs\/inbetriebnahme\.md/);
+  assert.match(a, /installieren\.cjs --hq ~\/hq --hooks --dienst-zustand/);
+});
+
 test('Regel-Vorlagen enthalten die fünf Regeln; Fragment hat beide Ereignisse; Installer legt Vorlagen ab', () => {
   for (const n of ['projekt-sitzung.cockpit.md', 'hq-claude.cockpit.md']) {
     const v = fs.readFileSync(path.join(REPO, 'werkzeuge/vorbereitet/regeln', n), 'utf8');
     for (const s of ['Aufträge und Antworten aus dem Cockpit', 'Kanal `cockpit`', 'Antwort aus dem Cockpit', 'ohne Cockpit-Nachweis', '--bezug', 'bleiben in der App',
-      '~/hq/tools/cockpit-inbox freigabe --ticket', 'Finanz-Sitzung',
+      // Fix-Welle 6: vollständiger Aufruf (anlegen verlangt --agent, --projekt, --titel, --text)
+      '~/hq/tools/cockpit-inbox freigabe --agent <name> --projekt <slug> --titel "…" --text "…" --ticket <aktion> --befehl "<genau der Befehl>" [--angabe Commit=…]', 'Finanz-Sitzung',
       // I-3: nur der Hinweis zeigt die Herkunft; „maßgeblich ist der Eintrag“ nur für Botschaften anderer Sitzungen
       'Ob ein Auftrag oder eine Antwort vom Inhaber kommt, zeigt nur dieser Hinweis. `cockpit-inbox offen` zeigt auch Einträge ohne diesen Nachweis.',
       'Bitte von Agent',

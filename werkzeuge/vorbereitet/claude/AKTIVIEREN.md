@@ -1,6 +1,6 @@
 # Vorbereitet für Claude Code – noch NICHT aktiv
 
-Stand: 13.11.2026 · Coder · Quelle der Dateien: ~/projects/agentic-os/werkzeuge/ (dort liegen auch die Tests).
+Stand: 13.11.2026, abgeglichen mit Phase 2 am 16.11.2026 · Quelle der Dateien: ~/projects/agentic-os/werkzeuge/ (dort liegen auch die Tests).
 Nichts aus diesem Ordner wirkt, solange es nicht nach ~/.claude bzw. in die Projekt-Einstellungen übernommen ist.
 Das Aktivieren gehört zum Umzug (Paket B1), nach Tristans Anmeldung in Claude Code.
 
@@ -9,33 +9,37 @@ Das Aktivieren gehört zum Umzug (Paket B1), nach Tristans Anmeldung in Claude C
 | Datei | Ziel beim Aktivieren |
 |---|---|
 | CLAUDE.md.abschnitt.md | als Abschnitt in ~/.claude/CLAUDE.md |
-| settings.fragment.json | in ~/.claude/settings.json einfügen (allow-Regel, Deploy-Wache und drei Hooks; entfernt die sieben festen ask-Regeln für Push, Merge, Deploy, FTP und Netlify) |
+| settings.fragment.json | in ~/.claude/settings.json einfügen (allow-Regel, Deploy-Wache, Hooks für inbox-frage, skill-autocommit und inbox-kontext; entfernt die zwölf festen ask-Regeln für Push, Merge, Deploy, FTP und Netlify) – nur über `docs/inbetriebnahme.md`, Release Phase 2, Schritt 5 |
 | finanz-sitzung.settings.fragment.json | in die settings.json des Finanz-Projekts einfügen (deny für das Kommando) |
-| hooks/deploy-wache.cjs | nach ~/hq/tools/hooks/ (PreToolUse „Bash“): einziger Hook, der über Push, Merge und Deploy entscheidet |
+| hooks/deploy-wache.cjs | nach ~/hq/tools/hooks/ (PreToolUse „Bash“): einziger Hook, der über Push, Merge und Deploy entscheidet; braucht `ticket.cjs`, `befehl-erkennung.cjs` und `cockpit-inbox.cjs` in ~/hq/tools/ |
 | hooks/inbox-frage.cjs | nach ~/hq/tools/hooks/ (PreToolUse und PostToolUse „AskUserQuestion“) |
+| hooks/inbox-kontext.cjs | nach ~/hq/tools/hooks/ (SessionStart und UserPromptSubmit): blendet Antworten, Aufträge und Tickets aus dem Cockpit ein |
 | hooks/skill-autocommit.cjs | nach ~/hq/tools/hooks/ (PostToolUse „Write|Edit“) |
 | librarian-stand-vorlage.md | Text für Subagent librarian und Skill memory-filing |
 | settings-einfuegen.cjs | Hilfsskript: fügt ein Fragment in eine settings.json ein (Standard: nur anzeigen) |
 
-## Deploy-Wache und Einmal-Ticket (Phase 2)
+## Hooks, Deploy-Wache, Dienst-Datei und ask-Regeln: nur über `docs/inbetriebnahme.md`
 
-Die Wache, ihre Dienst-Datei und das Entfernen der festen ask-Regeln gehören zum Release-Schritt in
-`docs/inbetriebnahme.md` des Projekts (Aufgabe 13). Dort steht die Reihenfolge; hier wird nichts davon ausgeführt.
-Kurz: `node werkzeuge/installieren.cjs --hq ~/hq --hooks --dienst-zustand <Zustandsordner des Cockpit-Dienstes>`,
-danach `settings-einfuegen.cjs` erst ohne, dann mit `--schreiben`. Meldet das Skript einen weiteren Hook für Bash neben
-der Wache, bricht es ab (Ausgang 1, nichts geschrieben): Ein „ask“ eines zweiten Hooks schlägt das „allow“ der Wache.
+Seit Phase 2 gilt dafür allein der Abschnitt „Release Phase 2 (nur mit Freigabe)“ in `docs/inbetriebnahme.md` des Projekts.
+Dort stehen Reihenfolge, Proben und Rückweg; hier wird nichts davon ausgeführt. Kurz:
 
-## Schritte (in dieser Reihenfolge)
+1. `node werkzeuge/installieren.cjs --hq ~/hq` (Werkzeug, `ticket.cjs`, `befehl-erkennung.cjs`, Schema, Vorlagen),
+2. `node werkzeuge/installieren.cjs --hq ~/hq --hooks --dienst-zustand <Zustandsordner des Cockpit-Dienstes>` (alle Hooks samt
+   Wache und `cockpit-dienst.json`),
+3. Probe „Wache fällt aus“,
+4. erst danach `settings-einfuegen.cjs` (erst ohne, dann mit `--schreiben`).
 
-1. Hooks an ihren Ort kopieren:
-   `mkdir -p ~/hq/tools/hooks && cp ~/hq/vorbereitet/claude/hooks/*.cjs ~/hq/tools/hooks/ && chmod 700 ~/hq/tools/hooks/*.cjs`
+Hooks nie von Hand kopieren: Ohne `ticket.cjs` und `befehl-erkennung.cjs` neben der Wache fragt sie bei jedem Bash-Befehl nach.
+Meldet `settings-einfuegen.cjs` einen weiteren Hook für Bash neben der Wache, eine übrige ask-Regel für Push, Merge oder Deploy
+oder ein breites Muster (z. B. `Bash(git *)`, `Bash(sh -c *)`, `Bash(npm run *)`), bricht es ab (Ausgang 1, nichts geschrieben).
+
+## Übrige Schritte (in dieser Reihenfolge)
+
+1. *(ersetzt durch `docs/inbetriebnahme.md`, Release Phase 2, Schritt 2: Hooks mit dem Installer, nicht von Hand kopieren)*
 2. Abschnitt aus CLAUDE.md.abschnitt.md in ~/.claude/CLAUDE.md übernehmen.
-3. Einstellungen ansehen, dann einfügen:
-   `node ~/hq/vorbereitet/claude/settings-einfuegen.cjs --ziel ~/.claude/settings.json --fragment ~/hq/vorbereitet/claude/settings.fragment.json`
-   zeigt nur, was dazukäme. Mit `--schreiben` wird eingefügt; vorher entsteht eine Sicherung `settings.json.bak-<Zeit>`.
-   Vorhandene Regeln und Hooks bleiben erhalten, doppelte Einträge entstehen nicht.
+3. *(ersetzt durch `docs/inbetriebnahme.md`, Release Phase 2, Schritt 5: Einstellungen mit `settings-einfuegen.cjs`, erst nach der Probe „Wache fällt aus“)*
 4. Finanz-Projekt: dasselbe Skript mit `--ziel <settings.json des Finanz-Projekts> --fragment …/finanz-sitzung.settings.fragment.json`.
-   Das macht der Hauptagent oder Tristan. Der Coder fasst den Finanz-Ordner nicht an.
+   Das macht der Hauptagent oder Tristan. Die Umsetzung fasst den Finanz-Ordner nicht an.
 5. Skill- und Subagent-Git: ~/.claude/skills und ~/.claude/agents sind schon leere Git-Repos (ohne Remote).
    Nach dem Einspielen der Skills und Subagents einmal:
    `git -C ~/.claude/skills add -A && git -C ~/.claude/skills commit -m "Stand nach Umzug"` (ebenso für agents).
@@ -54,4 +58,5 @@ der Wache, bricht es ab (Ausgang 1, nichts geschrieben): Ein „ask“ eines zwe
 
 - Änderungen per Bash (z. B. `cp`) erfasst der Auto-Commit-Hook nicht. Das Cockpit erkennt sie über Prüfwerte.
 - Der Hook für AskUserQuestion gibt keine Entscheidung zurück. Die Frage erscheint wie gewohnt in der App.
-- Hook-Fehler brechen nie einen Agenten ab. Sie stehen nur im Protokoll.
+- Hook-Fehler brechen nie einen Agenten ab. Sie stehen nur im Protokoll. Ausnahme: Die Deploy-Wache fragt bei jedem eigenen
+  Fehler nach (`ask`), statt zu schweigen.
