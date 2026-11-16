@@ -119,7 +119,8 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
       if (a.art === 'fehler') setFehler(a.fehler);
       else {
         setVomServer(a.eintrag); setWarnung(a.warnung);
-        if (a.art === 'neu_lesen') { setWahl(a.eintrag.optionen.find((o) => o.id === a.entwurf.option) ?? null); setText(a.entwurf.text); } else onGesendet?.(a.warnung);
+        // Geänderte Frage: Sperre sofort neu (bei gleicher Version kommt die neue Frage erst mit dem nächsten /api/kern; bis dahin zählt kein Tipp)
+        if (a.art === 'neu_lesen') { setWahl(a.eintrag.optionen.find((o) => o.id === a.entwurf.option) ?? null); setText(a.entwurf.text); sperre.neuStart(); } else onGesendet?.(a.warnung);
         neuLaden();
       }
     } finally { setPhase('entwurf'); }

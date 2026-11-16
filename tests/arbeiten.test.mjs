@@ -637,3 +637,10 @@ test('Hinweis-Element bleibt stabil (Fokus nach 409), nur der Inhalt wird neu ei
   const b = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/basis.tsx'), 'utf8');
   assert.match(b, /neuStart/);
 });
+
+test('Browser-Beleg Aufgabe 13 (Tipp-Sperre nach 409 frage_geaendert): Antwortfeld startet die Sperre beim 409 selbst neu, nicht erst, wenn der Kern die neue Frage bringt', () => {
+  // Fälscher-Fall: Frage in der Datei getauscht, Version gleich. Der Eintrag aus der 409-Antwort ist nicht neuer (gleiche Version) und
+  // wird erst mit dem nächsten /api/kern sichtbar; ein Tipp in dieser Lücke darf nicht senden.
+  const an = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Antwort.tsx'), 'utf8');
+  assert.match(an, /if \(a\.art === 'neu_lesen'\) \{[^}]*sperre\.neuStart\(\)/);
+});
