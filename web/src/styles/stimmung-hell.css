@@ -44,6 +44,8 @@
   --lg-drop-s: 0 10px 24px -12px rgba(50, 30, 110, .34);
   --lg-sel: linear-gradient(158deg, rgba(255, 255, 255, .95), rgba(255, 255, 255, .55)), rgba(255, 255, 255, .4);
   --lg-scrim: rgba(46, 30, 96, .18);
+  /* D1k Einmal-Ticket: feste Fläche (kein Glas), Rand Bernstein, Schatten (dunkle Werte: arbeiten.css) */
+  --tk-flaeche: #fffdf8; --tk-rand: color-mix(in srgb, var(--s-wartet) 62%, #6a6359); --tk-schatten: rgba(60, 40, 90, .22);
 }
 /* Ohne JavaScript und vor dem ersten Skript folgt „Wie das Gerät“ der Vorgabe des Geräts: dieselben Werte wie oben (Test: beide Blöcke gleich). */
 @media (prefers-color-scheme: light) {
@@ -84,6 +86,8 @@
     --lg-drop-s: 0 10px 24px -12px rgba(50, 30, 110, .34);
     --lg-sel: linear-gradient(158deg, rgba(255, 255, 255, .95), rgba(255, 255, 255, .55)), rgba(255, 255, 255, .4);
     --lg-scrim: rgba(46, 30, 96, .18);
+    /* D1k Einmal-Ticket: feste Fläche (kein Glas), Rand Bernstein, Schatten (dunkle Werte: arbeiten.css) */
+    --tk-flaeche: #fffdf8; --tk-rand: color-mix(in srgb, var(--s-wartet) 62%, #6a6359); --tk-schatten: rgba(60, 40, 90, .22);
   }
 }
 

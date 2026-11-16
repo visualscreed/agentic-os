@@ -612,3 +612,12 @@ test('Gebaute Fassung D1i: Glas-Fallbacks und Tokens beider Stimmungen überlebe
   const haupt = lies(path.join(DIST, 'assets', namen.find((n) => /^index-.*\.js$/.test(n))));
   for (const f of ['#e03bc3', '#2f6bff', '#08a984', '#f5b320', '#2c3c6e']) assert.ok(haupt.includes(f), 'Körperton aus identitaeten.json im Paket: ' + f);
 });
+
+test('Agenten-Lage: offene Aufträge (D1k) zählen nie als „wartet auf deine Antwort“, Infos auch nicht', () => {
+  const e = (id, art, x = {}) => ({ id, art, status: 'offen', von: { agent: 'designer' }, verlauf: [], ...x });
+  const lage = S.agentenLage({ agenten: [{ id: 'designer', name: 'Designer' }], inbox: [e('f1', 'frage'), e('a1', 'auftrag'), e('a2', 'auftrag'), e('i1', 'info')], commits: {}, artefakte: [], skills: [] });
+  assert.equal(lage[0].offen, 1);
+  assert.equal(lage[0].detail, 'wartet auf deine Antwort');
+  const nurAuftrag = S.agentenLage({ agenten: [{ id: 'designer', name: 'Designer' }], inbox: [e('a1', 'auftrag')], commits: {}, artefakte: [], skills: [] });
+  assert.equal(nurAuftrag[0].offen, 0); assert.equal(nurAuftrag[0].zustand, 'bereit');
+});

@@ -34,6 +34,17 @@
     "tailscale_logins": ["name@example.com"],
     "tailscale_proxy_uid": 0
   },
+  "schreiben": {
+    "_erklaerung": "Phase 2: Antworten, Aufträge und Tickets direkt im Cockpit. Nur auf der Instanz mit auth.quelle tailscale; mit cloudflare-access ist Schreiben verboten (Konfigurationsfehler). aktiv: true braucht claude (Pfad zum claude-Programm für den Boten). hq_ordner: Standard ist der Ordner über inbox. bote_modell: optional. sprache: optional { python, ffmpeg, modell, woerter } für die Spracheingabe, sonst null.",
+    "aktiv": false,
+    "claude": "~/.local/bin/claude",
+    "bote_modell": null,
+    "sprache": null
+  },
+  "_erklaerung_tailnet_url": "Nur für die lesende Instanz: Adresse der schreibenden Instanz im Tailnet (nur https). Die Oberfläche verweist dorthin, wenn hier nicht geschrieben werden darf.",
+  "tailnet_url": "https://cockpit.example-tailnet.ts.net",
+  "_erklaerung_ticket_schluessel_datei": "Nur für die lesende Instanz: Schlüsseldatei der schreibenden Instanz (deren Zustandsordner, ticket-schluessel.json). Damit zeigt sie den Stand freigegebener Einmal-Tickets; ohne sie heißt der Stand „unbekannt“.",
+  "ticket_schluessel_datei": "~/.local/share/agentic-os/beispiel/ticket-schluessel.json",
   "port": 7310,
   "scan_sekunden": 30
 }

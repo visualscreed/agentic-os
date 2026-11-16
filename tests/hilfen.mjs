@@ -60,14 +60,17 @@ export function neuesHq(heim, extra = {}) {
   return { hq, inbox: path.join(hq, 'inbox'), register: path.join(hq, 'cockpit', 'projekte.json') };
 }
 
-/** Ruft das Kommando cockpit-inbox in einem Test-Home auf. */
+/** Ruft das Kommando cockpit-inbox in einem Test-Home auf. `opts.eingabe` geht als stdin an das Kommando. */
 export function inboxKommando(heim, args, opts = {}) {
   const r = spawnSync(process.execPath, [WERKZEUG, ...args], {
-    encoding: 'utf8', cwd: opts.cwd || heim,
+    encoding: 'utf8', cwd: opts.cwd || heim, ...(opts.eingabe !== undefined ? { input: opts.eingabe } : {}),
     env: { PATH: process.env.PATH, HOME: heim, COCKPIT_HQ: path.join(heim, 'hq'), ...(opts.env || {}) },
   });
   return { code: r.status, aus: r.stdout.trim(), fehler: r.stderr.trim() };
 }
+
+/** Liest einen Inbox-Eintrag aus `~/hq/inbox/<id>.json` des Test-Homes. */
+export const liesEintrag = (heim, id) => JSON.parse(fs.readFileSync(path.join(heim, 'hq', 'inbox', id + '.json'), 'utf8'));
 
 export const zufall = (n = 8) => crypto.randomBytes(n).toString('hex');
 /** Baut Test-Geheimnisse erst zur Laufzeit zusammen, damit im Repo selbst kein Muster steht. */

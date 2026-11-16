@@ -1,9 +1,12 @@
-// Zugriff auf die Server-API. Nur lesen (GET); POST gibt es für Anmeldung und die enge Gedächtnis-Suche.
+// Zugriff auf die Server-API. Lesen (GET); POST für Anmeldung, die enge Gedächtnis-Suche und (D1k) die Schreibwege in `schreiben`.
 // Unveränderte Antworten kommen als 304 zurück (ETag) und behalten ihre Identität: kein neues Rendern ohne neue Daten.
-import type { ArtefaktListe, Artefakt, AuthStatus, DateiText, EntwurfZugang, GedaechtnisAntwort, Kern, SkillDetail, SuchAntwort, SystemInfo } from './typen';
+import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
+import type { ArtefaktListe, Artefakt, AuthStatus, DateiText, EntwurfZugang, GedaechtnisAntwort, InboxEintrag, Kern, SkillDetail, SuchAntwort, SystemInfo } from './typen';
 
+// Ohne Parameter-Eigenschaften geschrieben, damit Node die Datei in den Tests ohne Übersetzer laden kann (nur Typen entfernen).
 export class ApiFehler extends Error {
-  constructor(public status: number, public code: string, public daten: Record<string, unknown> = {}) { super(code); this.name = 'ApiFehler'; }
+  status: number; code: string; daten: Record<string, unknown>;
+  constructor(status: number, code: string, daten: Record<string, unknown> = {}) { super(code); this.name = 'ApiFehler'; this.status = status; this.code = code; this.daten = daten; }
 }
 export const istAbbruch = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
 
@@ -65,6 +68,31 @@ export const api = {
   suche: (q: string, typ: string, limit: number, signal?: AbortSignal) => hole<SuchAntwort>('/api/suche' + qs({ q, typ, limit }), signal),
   gedaechtnis: (q: string, limit: number, signal?: AbortSignal) => sende<GedaechtnisAntwort>('/api/suche/gedaechtnis', { q, limit }, signal),
   abmelden: () => sende<{ ok: boolean }>('/auth/abmelden', {}),
+};
+/** D1k – Schreibwege (nur auf der Instanz mit `schreiben: true`; Passkey-Sitzung, Herkunft und Häufigkeit prüft der Server, SPEC 9).
+ *  Antwort und Auftrag liefern den Eintrag mit `zustellung.status = 'gespeichert'`; den weiteren Stand der Zustellung bringt `/api/kern`
+ *  (ZustellWache). Fehler kommen als ApiFehler (code = Fehlercode des Servers, daten.eintrag bei 409). */
+const k = encodeURIComponent;
+export const schreiben = {
+  /** frage_pruefwert: Prüfwert der angezeigten Frage aus dem Kern; weicht die Frage inzwischen ab, antwortet der Server 409 frage_geaendert. */
+  antwort: (id: string, d: { option: string | null; text: string; version: number; frage_pruefwert: string }) => sende<{ eintrag: InboxEintrag }>(`/api/inbox/${k(id)}/antwort`, d),
+  auftrag: (d: { ziel: string; text: string }) => sende<{ eintrag: InboxEintrag }>('/api/auftrag', d),
+  /** Wecken wiederholen (nur bei „nicht erreicht“) */
+  erneut: (id: string) => sende<{ ok: boolean }>(`/api/zustellung/${k(id)}/erneut`, {}),
+  /** Challenge für die Freigabe; version und befehl = das Ticket, wie es angezeigt wird (sonst 409 ticket_geaendert) */
+  ticketChallenge: (id: string, d: { version: number; befehl: string }) => sende<{ vorgang: string; optionen: PublicKeyCredentialRequestOptionsJSON; ausgestellt: string }>(`/api/ticket/${k(id)}/challenge`, d),
+  /** Freigabe mit der Passkey-Antwort auf die Challenge (api/passkey.ts, unterschreibeTicket) */
+  ticketFreigabe: (id: string, d: { vorgang: string; antwort: AuthenticationResponseJSON }) => sende<{ eintrag: InboxEintrag }>(`/api/ticket/${k(id)}/freigabe`, d),
+  ticketAblehnung: (id: string, grund: string) => sende<{ eintrag: InboxEintrag }>(`/api/ticket/${k(id)}/ablehnung`, { grund }),
+  ticketZurueck: (id: string) => sende<{ eintrag: InboxEintrag }>(`/api/ticket/${k(id)}/zurueckziehen`, {}),
+  /** Ton → Text zum Prüfen (SPEC 5). Körper = Ton mit eigenem Content-Type (audio/mp4, audio/webm;codecs=opus …), höchstens 5 MB.
+   *  Leerer Text = nichts verstanden. Der Server löscht den Ton nach dem Umwandeln. */
+  sprache: async (ton: Blob, signal?: AbortSignal) => {
+    const r = await fetch('/api/sprache', { method: 'POST', credentials: 'same-origin', signal, headers: { 'Content-Type': ton.type || 'audio/webm', Accept: 'application/json' }, body: ton });
+    const j = await koerper(r);
+    if (!r.ok) throw fehlerAus(r, j, true);
+    return j as { text: string; dauer_ms: number };
+  },
 };
 /** Adresse einer Datei aus dem Index (Bild, PDF, Video, Dokument). HTML und Markdown gibt es hier bewusst nicht. */
 export const dateiUrl = (id: string) => '/f/' + encodeURIComponent(id);

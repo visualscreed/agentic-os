@@ -2,13 +2,24 @@
   "permissions": {
     "allow": ["Bash(~/hq/tools/cockpit-inbox *)"]
   },
+  "permissions_entfernen": {
+    "ask": ["Bash(lftp *)", "Bash(curl *ftp*)", "Bash(netlify deploy *)", "Bash(npx netlify *)", "Bash(git push *)", "Bash(git merge *)",
+      "Bash(npm run deploy*)", "Bash(./deploy*)", "Bash(wrangler deploy*)", "Bash(npx wrangler deploy*)", "Bash(vercel *)", "Bash(*deploy*)"]
+  },
   "hooks": {
     "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "\"$HOME/hq/tools/hooks/deploy-wache.cjs\"", "timeout": 10 }] },
       { "matcher": "AskUserQuestion", "hooks": [{ "type": "command", "command": "\"$HOME/hq/tools/hooks/inbox-frage.cjs\"", "timeout": 10 }] }
     ],
     "PostToolUse": [
       { "matcher": "AskUserQuestion", "hooks": [{ "type": "command", "command": "\"$HOME/hq/tools/hooks/inbox-frage.cjs\"", "timeout": 10 }] },
       { "matcher": "Write|Edit", "hooks": [{ "type": "command", "command": "\"$HOME/hq/tools/hooks/skill-autocommit.cjs\"", "timeout": 10 }] }
+    ],
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/hq/tools/hooks/inbox-kontext.cjs\"", "timeout": 10 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/hq/tools/hooks/inbox-kontext.cjs\"", "timeout": 10 }] }
     ]
   }
 }

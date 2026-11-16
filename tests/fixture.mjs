@@ -221,6 +221,8 @@ function weitereProjekte(p, menge) {
   return { register, fragen };
 }
 
+/** Gültige Test-Konfiguration (Identitätsquelle tailscale). `extra` ersetzt Schlüssel der obersten Ebene, z. B.
+ *  `{ schreiben: { aktiv: true, claude: process.execPath } }` für die schreibende Instanz oder `{ tailnet_url }` für die lesende. */
 export function testConfig(heim, hindsightUrl, extra = {}) {
   return pruefeConfig({
     mandant: 'test', anzeige_name: 'Testzentrale', home: heim,
@@ -251,13 +253,18 @@ export async function starteApp(config, opts = {}) {
   const app = erstelleApp(config, { log, ...opts });
   const port = await app.lausche(0);
   const basis = `http://127.0.0.1:${port}`;
-  /** Anfrage; `als` = Cookie-Zeile, `ts` = Tailscale-Konto (Standard: freigegebenes Konto, null = ohne Kopfzeile). */
-  async function hole(pfad, { als, ts = LOGIN, methode = 'GET', json, kopf = {} } = {}) {
+  /** Anfrage; `als` = Cookie-Zeile, `ts` = Tailscale-Konto (Standard: freigegebenes Konto, null = ohne Kopfzeile),
+   *  `kopf` = weitere Kopfzeilen (Wert null = weglassen, auch die sonst gesetzte Origin).
+   *  `roh` = Körper als Buffer (z. B. Ton für /api/sprache; Inhaltstyp über `kopf`), sonst `json`. */
+  async function hole(pfad, { als, ts = LOGIN, methode = 'GET', json, roh: rohKoerper, kopf = {} } = {}) {
     const h = { ...kopf };
     if (ts) h['tailscale-user-login'] = ts;
     if (als) h.cookie = als;
-    if (json !== undefined) { h['content-type'] = 'application/json'; if (!('origin' in h)) h.origin = config.auth.origin; }
-    const r = await fetch(basis + pfad, { method: methode, headers: h, body: json !== undefined ? JSON.stringify(json) : undefined, redirect: 'manual' });
+    if (json !== undefined) h['content-type'] = 'application/json';
+    if ((json !== undefined || rohKoerper !== undefined) && !('origin' in h)) h.origin = config.auth.origin;
+    for (const [n, w] of Object.entries(h)) if (w === null) delete h[n]; // Kopfzeile mit Wert null = weglassen (z. B. ohne Origin)
+    const body = rohKoerper !== undefined ? rohKoerper : json !== undefined ? JSON.stringify(json) : undefined;
+    const r = await fetch(basis + pfad, { method: methode, headers: h, body, redirect: 'manual' });
     const roh = Buffer.from(await r.arrayBuffer());
     let j = null;
     try { j = JSON.parse(roh.toString('utf8')); } catch { /* kein JSON */ }
@@ -278,4 +285,53 @@ export async function starteApp(config, opts = {}) {
     return { antwort: r, cookie: r.status === 200 ? r.kopf.get('set-cookie').split(';')[0] : null };
   }
   return { app, port, basis, hole, richteEin, meldeAn, log: zeilen, stopp: () => app.schliesse() };
+}
+
+// ───────────── Phase 2 (D1k): Testdaten für alle Zustände der Browser-Belege (tests/phase2-belege.mjs) ─────────────
+// Erfundene Inhalte zu den Testnamen aus tests/belege-namen.json (alpha = Nordlicht Studio, beta = Bergpfad Reisen, gamma = Kieselwerk,
+// delta = Testkontor, epsilon = Hofladen Sonnberg). Alles entsteht über das Kommando cockpit-inbox (wie bei einem Agenten), der
+// Arbeitsordner bestimmt das Ziel des Boten (Ort vor Projekt).
+const minuten = (m) => new Date(Date.now() + m * 60000).toISOString();
+/** Vorlagen: [art, projekt, agent, titel, text, { optionen: [[id, label, beschreibung?]], empfehlung, grund, frist (Minuten ab jetzt), sitzung, rc }] */
+export const PHASE2_VORLAGEN = {
+  farbwahl: ['frage', 'alpha', 'designer', 'Farbwahl Kalender: Variante A oder B?', 'Für den Buchungskalender gibt es zwei Farbvarianten. Beide sind im Entwurf `design/d2` zu sehen.',
+    { optionen: [['a', 'Variante A: Smaragd auf Weiß', 'ruhig, passt zur Startseite'], ['b', 'Variante B: Nachtblau mit Smaragd', 'kräftiger, freie Termine fallen mehr auf']],
+      empfehlung: 'a', grund: 'A ist am Handy besser lesbar; B wirkt abends unruhig.', frist: -40, sitzung: 'Nordlicht Studio', rc: 'rc_nordlicht' }],
+  startseite: ['frage', 'gamma', 'designer', 'Startseite: Video oder Fotostrecke?', 'Für den ersten Bildschirm von Kieselwerk gibt es drei Wege. Am Handy zählt die Ladezeit.',
+    { optionen: [['a', 'Kurzes Video, 8 s ohne Ton'], ['b', 'Fotostrecke mit 5 Bildern'], ['c', 'Erst messen, dann entscheiden']], empfehlung: 'b', grund: 'Die Fotostrecke lädt am Handy am schnellsten.', frist: 60 * 26 }],
+  oeffnungszeiten: ['frage', 'epsilon', 'designer', 'Öffnungszeiten im Winter?', 'Welche Öffnungszeiten sollen ab Dezember auf der Seite stehen? Eine kurze Antwort reicht.', { frist: 60 * 50 }],
+  sicherung: ['info', 'hq', 'hq', 'Sicherung der Nacht vollständig', 'Alle 5 Projekte und die Inbox sind gesichert (03:10, 1,2 GB).', {}],
+};
+const ortVon = (heim, projekt) => (projekt === 'hq' ? path.join(heim, 'hq') : fs.existsSync(path.join(heim, 'projects', projekt, '.git')) ? path.join(heim, 'projects', projekt) : heim);
+
+/** Legt einen Eintrag nach Vorlage an (frisch, mit eigener Kennung); `anders` überschreibt Felder der Vorlage (titel, frist …). Liefert die Kennung. */
+export function phase2Eintrag(heim, name, anders = {}) {
+  const [art, projekt, agent, titel0, text, o0] = PHASE2_VORLAGEN[name];
+  const o = { ...o0, ...anders };
+  const args = [art, '--agent', agent, '--projekt', projekt, '--titel', anders.titel ?? titel0, '--text', text];
+  for (const [id, label, beschreibung] of o.optionen || []) { args.push('--option', `${id}=${label}`); if (beschreibung) args.push('--option-text', `${id}=${beschreibung}`); }
+  if (o.empfehlung) args.push('--empfehlung', o.empfehlung, '--grund', o.grund);
+  if (o.frist !== undefined) args.push('--frist', minuten(o.frist));
+  if (o.sitzung) args.push('--sitzung', o.sitzung);
+  const r = inboxKommando(heim, args, { cwd: ortVon(heim, projekt), env: o.rc ? { CLAUDE_CODE_BRIDGE_SESSION_ID: o.rc } : {} });
+  if (r.code !== 0) throw new Error(`Vorlage ${name}: ${r.fehler}`);
+  return r.aus;
+}
+
+/** Einmal-Ticket per Kommando wie ein Agent (Arbeitsordner = Projekt): Deploy der Kontaktseite von Nordlicht Studio. */
+export function phase2Ticket(heim, { titel = 'Deploy Nordlicht Studio live?', befehl = 'npx netlify deploy --prod --dir dist', aktion = 'deploy', commit = '3f9c2a1 · Kontaktseite' } = {}) {
+  const r = inboxKommando(heim, ['freigabe', '--agent', 'coder', '--projekt', 'alpha', '--titel', titel, '--sitzung', 'Nordlicht Studio',
+    '--text', 'Die Kontaktseite mit Kalender ist fertig: Tests grün, Design-Review bestanden. Ich möchte genau diesen Stand live stellen.',
+    '--ticket', aktion, '--befehl', befehl, '--angabe', `Commit=${commit}`, '--angabe', 'Umfang=Kontaktseite mit Kalender, 3 Dateien'],
+  { cwd: path.join(heim, 'projects/alpha'), env: { CLAUDE_CODE_BRIDGE_SESSION_ID: 'rc_nordlicht' } });
+  if (r.code !== 0) throw new Error('Ticket: ' + r.fehler);
+  return r.aus;
+}
+
+/** Grundstand für die Phase-2-Belege: die Angriffs-Dateien der Inbox (kaputt, Geheimnis) und die ursprüngliche Farbwahl-Frage weg
+ *  (sonst stünden Fehler-Banner und eine Frage ohne Beschreibungen in jedem Bild), dazu Frage, Frage ohne Optionen, Info. */
+export function phase2Daten(f) {
+  for (const n of ['20261112-090000_alpha_kaputt.json', '20261112-090001_alpha_geheim.json']) fs.rmSync(path.join(f.hq.inbox, n), { force: true });
+  inboxKommando(f.heim, ['erledigt', f.ids.frage, '--agent', 'designer']);
+  return { farbwahl: phase2Eintrag(f.heim, 'farbwahl'), startseite: phase2Eintrag(f.heim, 'startseite'), oeffnungszeiten: phase2Eintrag(f.heim, 'oeffnungszeiten'), sicherung: phase2Eintrag(f.heim, 'sicherung') };
 }

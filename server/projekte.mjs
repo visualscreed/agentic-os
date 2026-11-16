@@ -35,7 +35,8 @@ export function zeichenAus(name) {
 /** Register-Feld `zeichen`: ein oder zwei Buchstaben oder Ziffern; sonst null (dann gilt die Ableitung aus dem Namen). */
 export const pruefeZeichen = (z) => (typeof z === 'string' && /^[\p{L}\p{N}]{1,2}$/u.test(z.trim()) ? z.trim().toLocaleUpperCase('de-DE') : null);
 
-const offenFuer = (inbox, slug) => inbox.filter((e) => e.projekt === slug && e.status === 'offen' && e.art !== 'info');
+// Offen = Fragen und Freigaben, die auf eine Entscheidung warten. Infos und Aufträge (Phase 2: an ein Projekt, nicht an den Nutzer) zählen nicht.
+const offenFuer = (inbox, slug) => inbox.filter((e) => e.projekt === slug && e.status === 'offen' && e.art !== 'info' && e.art !== 'auftrag');
 
 /**
  * Teilnehmer in Register-Reihenfolge, daraus der Platz-Index. Bewegung = offene Frage oder ein Orbit-Objekt des Projekts

@@ -1,0 +1,7 @@
+This session is bote-0d [b2d170] — the name other sessions use to message it (it is not listed below; a message to it would be a message to yourself).
+
+Peer sessions (4):
+  trading-6f [a1b2c3]  ·  interactive  ·  idle  ·  tmux rc-finanzen:@0.%0  ·  started 1d ago
+  alpha-6e [d4e5f6]  ·  interactive  ·  idle  ·  tmux rc-alpha:@0.%0  ·  started 1d ago
+  Notizen zur Gestaltung [0a1b2c]  ·  interactive  ·  busy  ·  tmux rc-beta:@0.%0  ·  started 1d ago
+  hq-1c [3d4e5f]  ·  interactive  ·  busy  ·  tmux rc-hq:@0.%0  ·  started 1d ago

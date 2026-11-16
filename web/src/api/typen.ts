@@ -1,8 +1,10 @@
 // Formate der Server-API (server/http/server.mjs). Die Inbox folgt cockpit.inbox/1 (PLAN 3.3).
-export type Art = 'frage' | 'freigabe' | 'info';
+export type Art = 'frage' | 'freigabe' | 'info' | 'auftrag';   // D1k: 'auftrag' (vom Inhaber aus dem Cockpit, Ziel = Projekt oder hq)
 export type InboxStatus = 'offen' | 'beantwortet' | 'erledigt' | 'zurueckgezogen';
 
 export interface Anhang { name: string; datei: string | null; artefakt: string | null; art: string | null }
+/** Ein Schritt im Verlauf; `notiz` z. B. „Ticket benutzt“ (Wache) oder „Ticket zurückgezogen“. */
+export interface VerlaufSchritt { zeit: string; status: InboxStatus; von: string; notiz?: string }
 export interface InboxEintrag {
   schema: string; id: string; version: number; erstellt: string; aktualisiert: string;
   projekt: string; art: Art; titel: string; frage: string;
@@ -12,7 +14,35 @@ export interface InboxEintrag {
   von: { agent: string; sitzung_name?: string | null; session_id?: string | null; rc_session?: string | null };
   status: InboxStatus;
   antwort: { text: string; option: string | null; von: string; kanal: 'app' | 'cockpit'; zeit: string } | null;
-  verlauf: { zeit: string; status: InboxStatus; von: string }[];
+  verlauf: VerlaufSchritt[];
+  /** D1k: Einmal-Ticket (nur bei art 'freigabe' für Deploy, Push, Merge) */
+  ticket?: Ticket | null;
+  /** D1k: Ergebnis-Eintrag → Kennung des Auftrags, auf den er antwortet */
+  bezug?: string | null;
+  /** D1k: Auftrag → Kennung des Ergebnis-Eintrags, sobald es ihn gibt (vom Server aus `bezug` abgeleitet) */
+  ergebnis?: string | null;
+  /** D1k: letzte Zustellung aus dem Cockpit (Antwort oder Auftrag): gespeichert → angekommen bzw. nicht erreicht */
+  zustellung?: Zustellung | null;
+  /** D1k: Auftrag echt aus dem Cockpit (Liste des Servers und gleicher Prüfwert) */
+  echt?: boolean;
+  /** D1k: Antwort echt über das Cockpit gegeben (Liste des Servers und gleicher Prüfwert) */
+  antwort_echt?: boolean;
+  /** D1k: Prüfwert der angezeigten Frage; nur bei Einträgen, die man beantworten kann. Geht mit der Antwort zurück an den Server. */
+  frage_pruefwert?: string;
+  /** D1k: Herkunft eines Auftrags ('cockpit' oder 'agent') */
+  quelle?: string;
+}
+/** D1k: Zustellung einer Antwort oder eines Auftrags an die Sitzung (Bote). `sitzung` = Anzeigename („HQ“, Projektname); null ohne Ziel. */
+export interface Zustellung { status: 'gespeichert' | 'angekommen' | 'nicht_erreicht'; zeit: string; sitzung: string | null }
+/** D1k: Zustand eines Einmal-Tickets (vom Server). 'unbekannt' = lesende Instanz ohne Schlüsseldatei: Stand nur im Tailnet prüfbar. */
+export type TicketZustand = 'offen' | 'freigegeben' | 'ausgefuehrt' | 'abgelaufen' | 'abgelehnt' | 'unbekannt';
+/** D1k: Einmal-Ticket. `kurz` = genaue Aktion in einem Satz, `angaben` = Zeilen der Karte, `befehl` = Befehl, den die Wache prüft. */
+export interface Ticket {
+  aktion: 'deploy' | 'push' | 'merge'; kurz: string;
+  angaben: { k: string; v: string; mono?: boolean }[];
+  befehl: string; gueltig_min: number; zustand: TicketZustand;
+  freigegeben?: string | null; gueltig_bis?: string | null; verbraucht?: string | null; abgelehnt?: string | null; grund?: string | null;
+  zurueckgezogen?: boolean;
 }
 export interface InboxFehler { datei: string; grund: string }
 
@@ -80,7 +110,8 @@ export interface ProjektLage {
 
 export interface Kern {
   system: { anzeige_name: string; version: string; index_zeit: string; generation: number; scan_sekunden: number; letzter_besuch: string; quellen: Quelle[]; gedaechtnis: boolean; agenten_live: boolean };
-  register: { projekte: Projekt[] };
+  /** nutzer: Name des Inhabers aus dem Register (Antworten und Aufträge aus dem Cockpit tragen ihn); Anzeige „Du“ */
+  register: { projekte: Projekt[]; nutzer?: string | null };
   inbox: InboxEintrag[]; fehler: InboxFehler[];
   stand: Record<string, Stand>; commits: Record<string, CommitInfo>; skills: Skill[];
   erkannt: { name: string; art: string; zeit: string }[];
@@ -100,6 +131,12 @@ export interface AuthStatus {
   /** Fehlt, solange die Identität (Tailscale bzw. Cloudflare Access) nicht geprüft ist. */
   name?: string; angemeldet: boolean; tailscale: 'ok' | 'aus' | 'nicht_freigegeben'; eingerichtet: boolean;
   sitzung_grund: string | null; darf_registrieren: boolean; gesperrt_s: number; passkeys?: number; sitzung_bis?: string;
+  /** D1k: Diese Instanz darf schreiben (Antworten, Aufträge, Tickets). Cloudflare-Instanz: false. */
+  schreiben?: boolean;
+  /** D1k: Adresse der schreibenden Instanz im Tailnet (nur Anzeige als Link „Im Tailnet öffnen“), optional */
+  schreib_url?: string | null;
+  /** D1k: Sprache in Text umwandeln ist auf dieser Instanz eingerichtet */
+  sprache?: boolean;
 }
 
 export type Gruppe = 'inbox' | 'projekte' | 'artefakte' | 'skills' | 'commits' | 'gedaechtnis';

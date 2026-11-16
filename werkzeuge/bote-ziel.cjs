@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Hook im Boten (claude -p nur mit ListAgents und SendMessage), eingetragen in <zustand>/bote/settings.json:
+ *   PostToolUse „ListAgents“: stellt das Ziel fest und merkt es als „<name> [<ref>]“ in <marke>/ziel (die Ref ist eindeutig,
+ *                             Namen sind es nicht und können selbst gewählt werden).
+ *   PreToolUse „SendMessage“: `allow` nur, wenn `to` genau „<name> [<ref>]“ ist, nur mit dem festen Text und nur einmal
+ *                             (<marke>/gesendet, „wx“), ohne andere Felder als to, message und summary (Text ≤ 200);
+ *                             sonst `deny` mit Grund kein_ziel | anderes_ziel | anderer_text | zusatzfelder |
+ *                             schon_gesendet | gesperrt. Der Bote hat SendMessage nicht in --allowedTools: ohne dieses `allow`
+ *                             (auch bei stummem oder abgestürztem Hook) lehnt Claude Code die Sendung ab.
+ * Die Umgebung setzt nur der Server: COCKPIT_BOTE_SLUG, COCKPIT_BOTE_TEXT, COCKPIT_BOTE_MARKE (absoluter Ordner je Lauf).
+ * Die feste Sperre (Finanz-Sitzung) kommt aus ./cockpit-inbox.cjs (festGesperrt), keine eigene Kopie.
+ * Fehler schließen: Jeder Fehler und jede unlesbare Eingabe ergibt `deny`. Kein Protokoll: Sitzungsliste und Namen bleiben im Lauf.
+ *
+ * Form der Hook-Eingabe (echter Lauf, Step 0, 15.11.2026, claude 2.1.311; nur Schlüssel und Typen):
+ *   {session_id:string,transcript_path:string,cwd:string,prompt_id:string,permission_mode:string,effort:object(1),
+ *    hook_event_name:string,tool_name:string,tool_input:object(0),tool_response:object(3),tool_use_id:string,duration_ms:number}
+ *   tool_response (ListAgents): {listing:string,sections:array(1),notes:array(0)}
+ *     listing  – Text: „This session is <name> [<ref>] — …“, „Peer sessions (n):“, dann je Sitzung eine Zeile
+ *                „  <name> [<ref>]  ·  <typ>  ·  <status>  ·  tmux rc-<slug>:@0.%0  ·  started 1d ago“
+ *                (tmux-Feld fehlt bei Sitzungen ohne tmux; <name> kann Leerzeichen enthalten).
+ *     sections – [{kind:'sessions', total, rows:[{name, ref, type, status}]}] (ohne tmux-Namen).
+ *   tool_input (SendMessage, Probe 15.11.2026): {to:string, message:string, …}; laut Werkzeug-Schema (16.11.2026) zusätzlich
+ *     optional summary:string (nur lokale Beschriftung) und notify_when_idle:boolean (wird abgelehnt). Im Release-Lauf prüfen.
+ *
+ * Zielerkennung (Review 6), von hinten verankert: Eine Zeile zählt nur in genau der Form oben – Felder von hinten
+ * „started …“ (optional), dann „tmux rc-<slug>[:<fenster>]“, davor genau <typ> und <status>; die Ref ist das [hex] direkt
+ * vor diesen Feldern. Der Namensteil darf weder „·“, „[“, „]“, „tmux“ noch Steuerzeichen enthalten. Kein Ziel, wenn
+ *   - nicht genau eine Zeile rc-<slug> nennt (auch unlesbare Zeilen zählen mit),
+ *   - derselbe Name auf einer anderen Zeile steht (auch „This session is …“, auch mit gesperrtem tmux-Namen),
+ *   - Slug oder Name die feste Sperre trifft,
+ *   - in der Objekt-Form sections.rows fehlt oder den Namen nicht genau einmal mit genau dieser Ref enthält
+ *     (fängt Namen mit Zeilenumbruch ab, die eine ganze Zeile vortäuschen).
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+
+const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const NAME = '([^·\\[\\]\\r\\n]+?)';
+const ZEILE = new RegExp(`^ {2}${NAME} \\[([0-9a-f]{4,64})\\]((?:\\s+·\\s+[^·\\[\\]]*)+)$`);
+const SELBST = new RegExp(`^This session is ${NAME} \\[([0-9a-f]{4,64})\\]`);
+const FELD = /^[a-z][a-z0-9_-]{0,30}$/; // Typ und Status, z. B. „interactive“, „requires_action“ (Fix-Welle 3)
+const TMUX = /^tmux (\S+?)(?::\S*)?$/;
+const MAX_NAME = 200;
+/** Felder, die SendMessage in tool_input tragen darf. `summary` ist laut Werkzeug-Schema nur die Beschriftung im eigenen
+ *  Verlauf (wird nicht übertragen, höchstens 200 Zeichen); alles andere (z. B. notify_when_idle) → deny zusatzfelder. */
+const FELDER_SENDMESSAGE = new Set(['to', 'message', 'summary']);
+const MAX_SUMMARY = 200;
+const istObjekt = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const festGesperrt = (name) => require(path.join(__dirname, 'cockpit-inbox.cjs')).festGesperrt(name);
+const nameGueltig = (n) => n.length <= MAX_NAME && !/[\x00-\x1f\x7f·[\]]/.test(n) && !/tmux/i.test(n) && n.trim() === n;
+
+/** Eine Sitzungszeile → { name, ref, tmux } (tmux null, wenn das Feld fehlt), sonst null (Form nicht erkannt). */
+function zeileLesen(zeile) {
+  const m = ZEILE.exec(zeile.trimEnd());
+  if (!m) return null;
+  const felder = m[3].split('·').slice(1).map((f) => f.trim());
+  if (felder.length && felder[felder.length - 1].startsWith('started ')) felder.pop();
+  let tmux = null;
+  if (felder.length && felder[felder.length - 1].startsWith('tmux ')) {
+    const t = TMUX.exec(felder.pop());
+    if (!t) return null;
+    tmux = t[1];
+  }
+  if (felder.length !== 2 || !felder.every((f) => FELD.test(f))) return null;
+  return { name: m[1], ref: m[2], tmux };
+}
+
+/**
+ * Ziel „<name> [<ref>]“ der einen Sitzung mit tmux-Namen rc-<slug>, sonst null (Regeln oben).
+ * `rows` (optional): sections.rows der echten Antwort; undefined = kein Abgleich (nur Text), alles andere als ein Array = kein Ziel.
+ */
+function zielAusListe(text, slug, rows) {
+  if (typeof text !== 'string' || typeof slug !== 'string' || !SLUG.test(slug) || festGesperrt(slug) || festGesperrt(`rc-${slug}`)) return null;
+  if (rows !== undefined && !Array.isArray(rows)) return null;
+  const tmux = `rc-${slug}`;
+  const nennt = new RegExp(`${tmux}(?![a-z0-9-])`);
+  const zeilen = text.split(/\r?\n/);
+  const gelesen = zeilen.map((z) => zeileLesen(z));
+  const selbst = zeilen.map((z) => SELBST.exec(z)).filter(Boolean).map((m) => m[1]);
+  const nennen = zeilen.map((z, i) => i).filter((i) => nennt.test(zeilen[i]));
+  if (nennen.length !== 1) return null;
+  const t = gelesen[nennen[0]];
+  if (!t || t.tmux !== tmux || !nameGueltig(t.name) || festGesperrt(t.name)) return null;
+  // Name eindeutig: keine andere gelesene Zeile, keine „This session is“-Zeile, keine andere Zeile, die mit „<name> [“ beginnt.
+  if (gelesen.some((g, i) => g && i !== nennen[0] && g.name === t.name) || selbst.includes(t.name)) return null;
+  if (zeilen.some((z, i) => i !== nennen[0] && z.trimStart().startsWith(`${t.name} [`))) return null;
+  if (rows !== undefined) {
+    const gleich = rows.filter((r) => istObjekt(r) && r.name === t.name);
+    if (gleich.length !== 1 || gleich[0].ref !== t.ref) return null;
+  }
+  return `${t.name} [${t.ref}]`;
+}
+
+/** Text und rows aus tool_response: Text (nur Tests) oder die echte Objekt-Form { listing, sections }. */
+function listeAus(antwort) {
+  if (typeof antwort === 'string') return { text: antwort, rows: undefined };
+  if (istObjekt(antwort) && typeof antwort.listing === 'string') {
+    const s = Array.isArray(antwort.sections) ? antwort.sections.filter((x) => istObjekt(x) && x.kind === 'sessions' && Array.isArray(x.rows)) : [];
+    return { text: antwort.listing, rows: s.length ? s.flatMap((x) => x.rows) : null };
+  }
+  return { text: null, rows: null };
+}
+
+/** Umgebung des Servers, geprüft; sonst null. */
+function umgebung(env) {
+  const slug = env && env.COCKPIT_BOTE_SLUG; const text = env && env.COCKPIT_BOTE_TEXT; const marke = env && env.COCKPIT_BOTE_MARKE;
+  if (typeof slug !== 'string' || !SLUG.test(slug) || typeof text !== 'string' || !text || typeof marke !== 'string' || !path.isAbsolute(marke)) return null;
+  return { slug, text, marke };
+}
+
+/** Gemerktes Ziel: nur eine echte Datei (kein Verweis), sonst null. */
+function liesZiel(datei) {
+  try {
+    if (!fs.lstatSync(datei).isFile()) return null;
+    return fs.readFileSync(datei, 'utf8') || null;
+  } catch { return null; }
+}
+
+/**
+ * Entscheidung für eine Hook-Eingabe. Liefert { entscheidung: 'allow'|'deny'|null, grund }.
+ * null = keine Ausgabe (PostToolUse und fremde Ereignisse).
+ */
+function entscheide(eingabe, env) {
+  const nein = (grund) => ({ entscheidung: 'deny', grund });
+  try {
+    if (!istObjekt(eingabe)) return nein('eingabe');
+    const u = umgebung(env);
+    if (eingabe.hook_event_name === 'PostToolUse' && eingabe.tool_name === 'ListAgents') {
+      if (!u) return { entscheidung: null, grund: 'kein_ziel' };
+      const datei = path.join(u.marke, 'ziel');
+      fs.rmSync(datei, { force: true });
+      const { text, rows } = listeAus(eingabe.tool_response);
+      const name = zielAusListe(text, u.slug, rows);
+      if (!name) return { entscheidung: null, grund: 'kein_ziel' };
+      fs.writeFileSync(datei, name, { mode: 0o600, flag: 'wx' });
+      return { entscheidung: null, grund: 'ziel_gemerkt' };
+    }
+    if (eingabe.hook_event_name !== 'PreToolUse' || eingabe.tool_name !== 'SendMessage') return { entscheidung: null, grund: 'nicht_zustaendig' };
+    const ti = istObjekt(eingabe.tool_input) ? eingabe.tool_input : {};
+    const an = typeof ti.to === 'string' ? ti.to : '';
+    if (an && festGesperrt(an)) return nein('gesperrt');
+    // Nur bekannte Felder (Fix-Welle 2): ein Zusatzfeld könnte mehr tun als den festen Text zustellen.
+    if (Object.keys(ti).some((k) => !FELDER_SENDMESSAGE.has(k))) return nein('zusatzfelder');
+    if ('summary' in ti && (typeof ti.summary !== 'string' || ti.summary.length > MAX_SUMMARY)) return nein('zusatzfelder');
+    if (!u) return nein('kein_ziel');
+    if (festGesperrt(u.slug)) return nein('gesperrt');
+    const ziel = liesZiel(path.join(u.marke, 'ziel'));
+    if (!ziel) return nein('kein_ziel');
+    if (an !== ziel) return nein('anderes_ziel');
+    if (ti.message !== u.text) return nein('anderer_text');
+    try { fs.writeFileSync(path.join(u.marke, 'gesendet'), '', { mode: 0o600, flag: 'wx' }); } catch { return nein('schon_gesendet'); }
+    return { entscheidung: 'allow', grund: 'ziel' };
+  } catch {
+    return nein('fehler');
+  }
+}
+
+function ausgabe(entscheidung, grund) {
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: entscheidung, permissionDecisionReason: `Bote-Ziel: ${grund}` } }));
+}
+
+function haupt() {
+  let eingabe;
+  try { eingabe = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { eingabe = undefined; }
+  const r = eingabe === undefined ? { entscheidung: 'deny', grund: 'eingabe' } : entscheide(eingabe, process.env);
+  if (r.entscheidung) ausgabe(r.entscheidung, r.grund);
+}
+
+module.exports = { zielAusListe, entscheide };
+if (require.main === module) {
+  try { haupt(); process.exitCode = 0; } catch {
+    // Lieber ablehnen als schweigen; gelingt nicht einmal das, blockiert Ausgang 2 den Aufruf.
+    try { ausgabe('deny', 'fehler'); process.exitCode = 0; } catch { process.exitCode = 2; }
+  }
+}

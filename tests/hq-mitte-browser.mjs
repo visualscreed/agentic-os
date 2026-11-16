@@ -192,7 +192,7 @@ async function dreiDTeil() {
     pruefe(!!a && la.offen > 0 && a.zeile === PJ.zeile(la) && / offen$|^überfällig$/.test(a.zeile) && !a.badge, `1440: alpha (${la.offen} offen) mit Zeile „${a?.zeile}“ und ohne Zahl-Abzeichen (H1)`);
     pruefe(!!b && b.cls.includes('o3tag--ged') && b.zeile === 'pausiert · 1 offen', `1440: beta gedämpft, Zeile „${b?.zeile}“`);
     // HQ-Kapsel unter den Ringen: Oberkante der Kapsel mindestens 2,2 Perlen-Radien unter der Mitte des HQ
-    const hq = await page.evaluate(() => { const c = document.querySelector('.o3core--hq'); const r = parseFloat(c.style.getPropertyValue('--r')); const k = c.getBoundingClientRect(); const l = c.querySelector('.o3core__label').getBoundingClientRect(); return { r, mitte: k.top + k.height / 2, oben: l.top }; });
+    const hq = await page.evaluate(() => { const c = document.querySelector('.o3core-w'); const r = parseFloat(c.style.getPropertyValue('--r')); const k = c.getBoundingClientRect(); const l = c.querySelector('.o3hq').getBoundingClientRect(); return { r, mitte: k.top + k.height / 2, oben: l.top }; });
     pruefe(hq.r > 0 && hq.oben - hq.mitte >= 2.2 * hq.r, `1440: Kapsel „HQ warten auf dich“ unter den Ringen (${Math.round(hq.oben - hq.mitte)} px unter der Mitte, Perle ${hq.r.toFixed(1)} px)`);
 
     console.log('[3d] Fokus');

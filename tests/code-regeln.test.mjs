@@ -1,5 +1,5 @@
-// Regeln am Quelltext selbst: E10 (kein fester Pfad, kein Name), E8 (kein claude-Prozess, keine Claude-Nutzung),
-// nur lesen (Phase 1), wenige Abhängigkeiten.
+// Regeln am Quelltext selbst: E10 (kein fester Pfad, kein Name), E8 (Kindprozesse nur über zwei Tore, keine Claude-Bibliothek),
+// Schreiben nur über zustand.mjs, wenige Abhängigkeiten.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -50,25 +50,34 @@ test('E10 Pfade kommen aus der Konfiguration: der Server nutzt das Heimatverzeic
   }
 });
 
-test('E8 Phase 1 startet keinen claude-Prozess: einziger Kindprozess ist git (nur lesend), keine Claude-Bibliothek', () => {
-  const mitKind = dateien('server', ['.mjs']).filter((p) => /child_process/.test(lies(p))).map(rel);
-  assert.deepEqual(mitKind, ['server/quellen/hilfen.mjs']);
+test('E8 Phase 2: Kindprozesse nur über hilfen.mjs (Git, lesend) und kind.mjs (ohne Shell), keine Claude-Bibliothek', () => {
+  const mitKind = dateien('server', ['.mjs']).filter((p) => /child_process/.test(lies(p))).map(rel).sort();
+  assert.deepEqual(mitKind, ['server/kind.mjs', 'server/quellen/hilfen.mjs']);
+  const k = lies(path.join(REPO, 'server/kind.mjs'));
+  assert.match(k, /shell: false/);
+  assert.ok(!/\bexec(Sync)?\(/.test(k));
+  for (const p of [...dateien('server', ['.mjs']), ...dateien('web/src', ['.ts', '.tsx'])]) assert.ok(!/anthropic|claude-agent-sdk|@anthropic-ai/i.test(lies(p)), rel(p));
+  // Git-Befehle unverändert nur lesend (wie bisher)
   const h = lies(path.join(REPO, 'server/quellen/hilfen.mjs'));
   assert.match(h, /execFile\('git', \['--no-pager'/);
   assert.equal((h.match(/execFile\(/g) || []).length, 1);
-  for (const p of [...dateien('server', ['.mjs']), ...dateien('web/src', ['.ts', '.tsx'])]) {
-    const t = lies(p);
-    assert.ok(!/(spawn|exec|execFile|fork)(Sync)?\([^)]*claude/i.test(t), `${rel(p)} startet claude`);
-    assert.ok(!/anthropic|claude-agent-sdk|@anthropic-ai/i.test(t), `${rel(p)} nennt eine Claude-Bibliothek`);
-  }
-  // Git-Befehle im Server: ausschließlich lesende Unterbefehle
   const befehle = new Set();
   for (const p of dateien('server', ['.mjs'])) for (const m of lies(p).matchAll(/git\([^,]+,\s*\['([a-z-]+)'/g)) befehle.add(m[1]);
   assert.deepEqual([...befehle].sort(), ['for-each-ref', 'log', 'rev-list', 'rev-parse', 'show', 'symbolic-ref', 'worktree']);
   assert.match(lies(path.join(REPO, 'server/quellen/git.mjs')), /\['worktree', 'list', '--porcelain'\]/);
 });
 
-test('Nur lesen: der Server schreibt ausschließlich in seinen eigenen Zustandsordner, kein fs.watch', () => {
+test('claude startet nur der Bote, über das Kindprozess-Tor, mit fester Werkzeugliste', () => {
+  const mit = dateien('server', ['.mjs']).filter((p) => /schreiben\.claude/.test(lies(p))).map(rel).sort();
+  assert.deepEqual(mit, ['server/config.mjs', 'server/schreiben/bote.mjs']);
+  const bote = lies(path.join(REPO, 'server/schreiben/bote.mjs'));
+  assert.match(bote, /'--tools', 'ListAgents,SendMessage'/);
+  // SendMessage nur über das Hook-allow (Review 6): nie ohne Rückfrage erlaubt
+  assert.match(bote, /'--allowedTools', 'ListAgents',/);
+  assert.ok(!/allowedTools[^\n]*SendMessage/.test(bote), 'SendMessage steht nicht in --allowedTools');
+});
+
+test('Der Server schreibt ausschließlich über zustand.mjs in seinen eigenen Zustandsordner, kein fs.watch', () => {
   const schreibend = /\b(writeFile|writeFileSync|appendFile|appendFileSync|renameSync|rename\(|unlink|rmSync|rm\(|mkdirSync|mkdir\(|chmodSync|symlink|copyFile|truncate|createWriteStream)\b/;
   const treffer = dateien('server', ['.mjs']).filter((p) => schreibend.test(lies(p))).map(rel);
   assert.deepEqual(treffer, ['server/zustand.mjs']);
@@ -96,4 +105,23 @@ test('Abhängigkeiten des Servers: genau zwei, fest versioniert', () => {
   assert.deepEqual(p.dependencies, { '@simplewebauthn/server': '14.1.0', 'markdown-it': '15.0.3' });
   assert.equal(p.devDependencies, undefined);
   assert.ok(fs.existsSync(path.join(REPO, 'package-lock.json')));
+});
+
+test('Sprache (Aufgabe 14): ffmpeg und Python startet nur sprache.mjs über das Kindprozess-Tor; whisper.py ohne Netz, ohne Schreiben, ohne Namen', () => {
+  const mit = dateien('server', ['.mjs']).filter((p) => /\.(python|ffmpeg)\b/.test(lies(p))).map(rel).sort();
+  assert.deepEqual(mit, ['server/config.mjs', 'server/sprache.mjs']);
+  const sp = lies(path.join(REPO, 'server/sprache.mjs'));
+  assert.equal((sp.match(/kind\.fuehreAus\(/g) || []).length, 2);
+  assert.match(sp, /\['-I', SKRIPT, roh, sp\.modell, woerter\]/);
+  assert.match(sp, /HF_HUB_OFFLINE: '1', OMP_NUM_THREADS: '2' \}, zeitlimit_ms, schwer: true/);
+  assert.match(sp, /'-protocol_whitelist', 'file', '-f', demuxer, '-i', tonDatei/);
+  assert.match(sp, /finally \{\s*for \(const rel of \[tonRel, rohRel\]\)[^\n]*zustand\.loesche\(rel\)/);
+  // Protokoll nur Dauer und Ergebnis: genau eine Zeile, ohne Text
+  assert.deepEqual(sp.match(/log\?\.\w+\(.*$/gm), ["log?.info('sprache', { dauer_ms: Date.now() - t0, ergebnis });"]);
+  const py = lies(path.join(REPO, 'server/sprache/whisper.py'));
+  assert.deepEqual([...py.matchAll(/^(?:import|from) (\S+)/gm)].map((m) => m[1]).sort(), ['faster_whisper', 'numpy', 'sys']);
+  assert.ok(!/open\(|tofile|urllib|requests|socket|subprocess|os\.system|download_root/.test(py), 'kein Schreiben, kein Netz, keine Programme');
+  assert.match(py, /WhisperModel\(modell, device='cpu', compute_type='int8', cpu_threads=2\)/);
+  assert.match(py, /language='de', initial_prompt=woerter or None, vad_filter=True/);
+  for (const v of [/\/home\//, /tristan/i, /beispielshop/i, /mtr[- ]tours/i, /beispielfirma/i]) assert.ok(!v.test(py), `whisper.py enthält ${v}`);
 });

@@ -9,7 +9,7 @@ const STATUS = ['aktiv', 'pausiert', 'abgeschlossen'];
 export function ladeRegister({ config, pfade, text }) {
   let roh;
   try { roh = JSON.parse(fs.readFileSync(config.register, 'utf8')); } catch (err) {
-    return { ok: false, detail: err.code === 'ENOENT' ? 'Register fehlt' : 'Register nicht lesbar', projekte: [], research: null, weitere: [], hinweise: [] };
+    return { ok: false, detail: err.code === 'ENOENT' ? 'Register fehlt' : 'Register nicht lesbar', projekte: [], research: null, weitere: [], hinweise: [], nutzer: null };
   }
   // Sperrliste des Registers gilt zusätzlich zur Konfiguration und zur Mindestliste im Code (Befund M2).
   pfade.setzeRegisterSperren(roh.sperr_ordner);
@@ -56,7 +56,9 @@ export function ladeRegister({ config, pfade, text }) {
     if (!abs) { hinweise.push('Ein weiterer Ordner fehlt, ist gesperrt oder versteckt'); continue; }
     weitere.push({ abs, projekt: gesehen.has(w.projekt) ? w.projekt : null, name: path.basename(abs) });
   }
-  return { ok: true, detail: `${projekte.length} Projekte`, projekte, research, weitere, hinweise };
+  // Name des Nutzers (Absender von Aufträgen aus dem Cockpit), nur zur Anzeige
+  const nutzer = typeof roh.nutzer === 'string' && roh.nutzer.trim() ? text.rein(roh.nutzer.trim().slice(0, 80)) : null;
+  return { ok: true, detail: `${projekte.length} Projekte`, projekte, research, weitere, hinweise, nutzer };
 }
 
 /** Öffentliche Form eines Projekts (ohne interne Pfade). */

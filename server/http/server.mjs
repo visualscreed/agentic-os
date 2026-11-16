@@ -1,4 +1,5 @@
 // HTTP-Dienst des Cockpits. Hört nur auf 127.0.0.1. Phase 1: nur lesen (GET), dazu Anmeldung und die enge Gedächtnis-Suche.
+// Phase 2: schreibende Wege (POST) nur über server/schreiben/routen.mjs mit Schreib-Tor (Schalter, Herkunft, Inhaltstyp, Häufigkeit).
 // Regeln (PLAN 3.5/3.6): jede /api-Adresse verlangt eine Passkey-Sitzung (sonst 401), Dateien nur über Kennungen aus dem Index,
 // HTML-Entwürfe nur auf eigenem Pfad mit Sandbox-CSP, Text-Filter auf allem, was angezeigt wird.
 import http from 'node:http';
@@ -25,7 +26,16 @@ import { verteile, mitNeu, BUDGET_MAX } from '../orbit.mjs';
 import { urheberNamen } from '../urheber.mjs';
 import { ladeStatisch } from './statisch.mjs';
 import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, cspEntwurf, MIME } from './kopfzeilen.mjs';
-import { ausschlussGrund, ENDUNGEN, MAX_BYTES } from '../gemeinsam.mjs';
+import { ausschlussGrund, ENDUNGEN, MAX_BYTES, leseRegister, markeZeit } from '../gemeinsam.mjs';
+import { schreibenErlaubt } from '../schreiben/tor.mjs';
+import { erstelleSchreibRouten } from '../schreiben/routen.mjs';
+import { erstelleInboxSchreiber, echtListe, passkeyHinweisText, AUFTRAEGE_ECHT, ANTWORTEN_ECHT } from '../schreiben/inbox.mjs';
+import { erstelleZustellung } from '../schreiben/zustellung.mjs';
+import { erstelleBote, boteEinstellungen } from '../schreiben/bote.mjs';
+import { reichereAn } from '../schreiben/kern.mjs';
+import { schreibeTicketSchluessel, pruefSchluessel } from '../auth/ticket.mjs';
+import { erstelleKind } from '../kind.mjs';
+import { erstelleSprache } from '../sprache.mjs';
 
 const REPO = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VERSION = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version;
@@ -47,8 +57,36 @@ export function erstelleApp(config, opts = {}) {
   const index = erstelleIndex({ config, pfade, text, zustand, log, abruf: opts.abruf, uhr });
   const sitzungen = erstelleSitzungen({ zustand, uhr });
   const passkeys = erstellePasskeys({ config, zustand, uhr });
+  // Schlüsseldatei für die Deploy-Wache bei jedem Start neu (nur die schreibende Instanz); danach bei jeder Änderung der Passkeys.
+  schreibeTicketSchluessel(config, zustand);
   const identitaet = erstelleIdentitaet({ config, abruf: opts.abruf, uhr, log });
   const gedaechtnis = erstelleGedaechtnis({ config, text, log, abruf: opts.abruf, uhr, projekte: () => ((index.aktuell() || {}).register || { projekte: [] }).projekte.map((p) => p.slug) });
+  // Phase 2: Schreiben über das Werkzeug cockpit-inbox (Kindprozess), Zustellung an den Reiter des Ziels.
+  // opts.kind: nur Tests – Haken zwischen Werkzeug-Lauf und Nachlesen (z. B. eine Datei fälschen).
+  const kind = opts.kind || erstelleKind({ log });
+  const schreiber = erstelleInboxSchreiber({ config, kind, zustand, log });
+  const zustellung = erstelleZustellung({ zustand, uhr });
+  zustellung.beimStart(); // nach einem Neustart bestätigt kein Bote mehr: „gespeichert“ wird „nicht_erreicht“
+  // Bote: Einstellungen (Hooks auf dieses Release) bei jedem Start neu schreiben. opts.bote / opts.boteZustellMs: nur Tests.
+  if (schreibenErlaubt(config)) zustand.schreibeRoh('bote/settings.json', JSON.stringify(boteEinstellungen(), null, 1));
+  const bote = opts.bote || erstelleBote({
+    config, kind, zustellung, zustand, log, uhr, register: () => { try { return leseRegister(config.register); } catch { return null; } },
+    ...(opts.boteZustellMs ? { zustellMs: opts.boteZustellMs } : {}),
+  });
+  /** Inbox des Stands mit zustellung, ergebnis, echt und antwort_echt (server/schreiben/kern.mjs). */
+  const anreichern = (s) => reichereAn(s.inbox, {
+    zustellung: zustellung.alle(), auftraegeEcht: echtListe(zustand, AUFTRAEGE_ECHT), antwortenEcht: echtListe(zustand, ANTWORTEN_ECHT),
+    pruefwerte: s.inboxPruefwerte, ticketSchluessel: pruefSchluessel(config, zustand), marke: (id) => markeZeit(config.home, id), jetzt: uhr(),
+  });
+  // Sprache (Aufgabe 14): nur mit schreiben.sprache. opts.spracheZeitlimitMs: nur Tests (Zeitlimit der Umwandlung).
+  // Beim Start immer leeren: Endete ein früherer Lauf mitten im Umwandeln (Neustart, Absturz), lägen Ton und Rohdaten sonst für immer da.
+  zustand.loesche('sprache');
+  const sprache = config.schreiben.sprache ? erstelleSprache({
+    config, kind, zustand, log, register: () => { try { return leseRegister(config.register); } catch { return null; } },
+    ...(opts.spracheZeitlimitMs ? { zeitlimit_ms: opts.spracheZeitlimitMs } : {}),
+  }) : null;
+  // opts.schreibRouten: nur Tests – ein Weg, der nach Tor und Häufigkeit antwortet (anstelle der echten Wege).
+  const routen = erstelleSchreibRouten({ config, weg: opts.schreibRouten || null, index, schreiber, zustellung, bote, anreichern, passkeys, zustand, sprache, uhr, log });
   const statisch = ladeStatisch(config.web || path.join(REPO, 'web', 'dist'));
   const cookieName = `__Host-aos-${config.mandant}`;
   const basis = grundKopfzeilen(config);
@@ -90,17 +128,36 @@ export function erstelleApp(config, opts = {}) {
   }
   const cookie = (wert, sek) => `${cookieName}=${wert}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${sek}`;
 
+  // JSON-Körper sind klein: höchstens 30 s zum Hochladen (das Zeitlimit des Dienstes ist wegen des Tons länger). opts.jsonZeitlimitMs: nur Tests.
+  const JSON_MS = opts.jsonZeitlimitMs || 30000;
   function leseJson(req, max = 64 * 1024) {
     return new Promise((ok, fehler) => {
       if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) return fehler(Object.assign(new Error('typ'), { status: 415 }));
+      const uhr0 = setTimeout(() => fehler(Object.assign(new Error('zeit'), { status: 408 })), JSON_MS);
+      uhr0.unref();
+      req.on('close', () => clearTimeout(uhr0));
       const teile = []; let n = 0;
       // Zu große Eingaben werden nicht gesammelt; die Antwort 413 geht trotzdem sauber hinaus. Ab 1 MB wird die Verbindung getrennt.
       req.on('data', (d) => { n += d.length; if (n > 1024 * 1024) req.destroy(); else if (n <= max) teile.push(d); });
       req.on('end', () => {
+        clearTimeout(uhr0);
         if (n > max) return fehler(Object.assign(new Error('gross'), { status: 413 }));
         try { const j = JSON.parse(Buffer.concat(teile).toString('utf8') || '{}'); ok(j && typeof j === 'object' && !Array.isArray(j) ? j : {}); } catch { fehler(Object.assign(new Error('json'), { status: 400 })); }
       });
       req.on('error', () => fehler(Object.assign(new Error('abbruch'), { status: 400 })));
+    });
+  }
+
+  /** Roher Körper (Ton für /api/sprache) als Buffer, höchstens `max` Bytes; größer → Fehler 413 (die Antwort geht noch sauber hinaus,
+   *  ab dem Doppelten wird die Verbindung getrennt). Den Inhaltstyp prüft vorher das Schreib-Tor. */
+  function leseRoh(req, max) {
+    return new Promise((ok, fehler) => {
+      const teile = []; let n = 0;
+      req.on('data', (d) => { n += d.length; if (n > 2 * max) req.destroy(); else if (n <= max) teile.push(d); });
+      req.on('end', () => (n > max ? fehler(Object.assign(new Error('gross'), { status: 413 })) : ok(Buffer.concat(teile))));
+      req.on('error', () => fehler(Object.assign(new Error('abbruch'), { status: 400 })));
+      // getrennt (zu groß oder vom Gerät abgebrochen): ohne „end“ – das Versprechen muss trotzdem enden (sonst bliebe die Sitzung „laufend“)
+      req.on('close', () => fehler(Object.assign(new Error('abbruch'), { status: 400 })));
     });
   }
 
@@ -159,6 +216,9 @@ export function erstelleApp(config, opts = {}) {
         eingerichtet: passkeys.anzahl() > 0, sitzung_grund: s ? null : ctx.sitzungGrund,
         darf_registrieren: Boolean(s) && s.registrieren_bis > uhr(), gesperrt_s: gesperrtSek(),
         ...(s && ctx.tsOk ? { passkeys: passkeys.anzahl(), sitzung_bis: new Date(s.erstellt + MAX_MS).toISOString() } : {}),
+        // Phase 2: Darf diese Instanz schreiben? Sonst der Verweis auf die schreibende Instanz im Tailnet (falls eingetragen).
+        schreiben: schreibenErlaubt(config), schreib_url: schreibenErlaubt(config) ? null : config.tailnet_url,
+        sprache: schreibenErlaubt(config) && config.schreiben.sprache !== null,
       });
     }
     if (req.method !== 'POST') return sendeJson(req, res, 405, { fehler: 'methode' }, { Allow: 'POST' });
@@ -199,6 +259,13 @@ export function erstelleApp(config, opts = {}) {
       if (!r.ok) { log.warn('registrierung_abgelehnt', { grund: r.grund }); return sendeJson(req, res, 400, { fehler: r.grund }); }
       if (mitEinladung.ok && !mitSitzung && !verbraucheEinladung(zustand, k.einladung, uhr)) { passkeys.entferne(r.id); return sendeJson(req, res, 403, { fehler: 'einladung_benutzt' }); }
       log.info('passkey_angelegt', { anzahl: r.anzahl });
+      // Abschluss 1 (H1b): Kommt ein Passkey zu vorhandenen hinzu, steht das sofort in der Inbox (nur die schreibende Instanz;
+      // die allererste Einrichtung ist der Inhaber selbst). Ein Fehler dabei hält die Registrierung nicht auf, steht aber im Protokoll.
+      if (r.anzahl > 1 && schreibenErlaubt(config)) {
+        const p = passkeys.liste().find((x) => x.kennung === r.id.slice(0, 8));
+        const h = p ? await schreiber.passkeyHinweis(passkeyHinweisText({ name: p.name, kennung: p.kennung, zeit: uhr(), anzahl: r.anzahl })) : { ok: false, code: 'fehlt' };
+        log[h.ok ? 'info' : 'warn']('passkey_hinweis', { ergebnis: h.ok ? 'ok' : h.code });
+      }
       if (mitSitzung) return sendeJson(req, res, 200, { ok: true, anzahl: r.anzahl });
       merkeBesuch();
       const token = sitzungen.neu(ctx.login, { registrieren_bis: uhr() + 10 * 60 * 1000, passkey: r.id });
@@ -316,7 +383,10 @@ export function erstelleApp(config, opts = {}) {
     const [a, b, c] = teile;
 
     if (req.method === 'POST') {
-      if (pfad !== '/api/suche/gedaechtnis') return sendeJson(req, res, 405, { fehler: 'methode' }, { Allow: 'GET' });
+      if (pfad !== '/api/suche/gedaechtnis') {
+        if (await routen.behandle(req, res, pfad, ctx, { sendeJson, rate, leseJson, leseRoh })) return res.statusCode;
+        return sendeJson(req, res, 405, { fehler: 'methode' }, { Allow: 'GET' });
+      }
       if (req.headers.origin !== config.auth.origin) return sendeJson(req, res, 403, { fehler: 'herkunft' });
       if (!gedaechtnis.aktiv) return sendeJson(req, res, 404, { fehler: 'gedaechtnis_aus' });
       let k;
@@ -352,7 +422,7 @@ export function erstelleApp(config, opts = {}) {
       for (const o of orbit.objekte) ids.add(o.agent);
       return sendeJson(req, res, 200, {
         system: { anzeige_name: config.anzeige_name, version: VERSION, index_zeit: new Date(s.zeit).toISOString(), generation: s.generation, scan_sekunden: config.scan_sekunden, letzter_besuch: seit, quellen: s.quellen, gedaechtnis: gedaechtnis.aktiv, agenten_live: false },
-        register: s.register, inbox: s.inbox, fehler: s.fehler, stand: s.stand, commits: s.commits, skills: s.skills, erkannt: s.erkannt,
+        register: s.register, inbox: anreichern(s), fehler: s.fehler, stand: s.stand, commits: s.commits, skills: s.skills, erkannt: s.erkannt,
         agenten: s.agenten, orbit, neu, artefakte_anzahl: s.artefakte.length, artefakte_letzte: letzte, urheber: urheberNamen(ids, config),
       });
     }
@@ -488,7 +558,9 @@ export function erstelleApp(config, opts = {}) {
       if (!res.headersSent) sendeJson(req, res, 500, { fehler: 'intern' }); else res.destroy();
     });
   });
-  server.requestTimeout = 30000; server.headersTimeout = 10000; server.maxHeadersCount = 60;
+  // Ganze Anfrage: höchstens 130 s – ein Ton von 2 min (bis 5 MB) braucht über eine langsame Leitung länger als 30 s; JSON-Körper begrenzt
+  // leseJson selbst auf 30 s, Kopfzeilen bleiben bei 10 s.
+  server.requestTimeout = 130000; server.headersTimeout = 10000; server.maxHeadersCount = 60;
 
   let takt = null;
   return {

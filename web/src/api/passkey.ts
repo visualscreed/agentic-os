@@ -1,6 +1,6 @@
 // Anmeldung mit Passkey (WebAuthn). Die Prüfung macht der Server; hier läuft nur die Abfrage am Gerät.
-import { browserSupportsWebAuthn, startAuthentication, startRegistration, WebAuthnError } from '@simplewebauthn/browser';
-import { ApiFehler, sende } from './client';
+import { browserSupportsWebAuthn, startAuthentication, startRegistration, WebAuthnError, type AuthenticationResponseJSON } from '@simplewebauthn/browser';
+import { ApiFehler, sende } from './client.ts';
 
 type AnmeldeOptionen = Parameters<typeof startAuthentication>[0]['optionsJSON'];
 type RegistrierOptionen = Parameters<typeof startRegistration>[0]['optionsJSON'];
@@ -28,6 +28,16 @@ export async function meldeAn(v: Vorbereitung<AnmeldeOptionen>): Promise<void> {
 export async function registriere(v: RegistrierVorbereitung, einladung: string | null, name: string): Promise<{ anzahl: number }> {
   const antwort = await startRegistration({ optionsJSON: v.optionen });
   return sende<{ ok: boolean; anzahl: number }>('/auth/registrierung/pruefen', { ...(einladung ? { einladung } : {}), vorgang: v.vorgang, antwort, name });
+}
+
+/** D1k – Einmal-Ticket: Unterschrift am Gerät über die Challenge des Servers (schreiben.ticketChallenge). Abbruch am Gerät
+ *  (NotAllowedError, auch Zeitablauf des Systemdialogs, oder AbortError) wird zu ApiFehler 400 „passkey_abgebrochen“ wie beim Server. */
+export async function unterschreibeTicket(optionen: AnmeldeOptionen): Promise<AuthenticationResponseJSON> {
+  try { return await startAuthentication({ optionsJSON: optionen }); } catch (e) {
+    const name = (e as { name?: unknown })?.name;
+    if (name === 'NotAllowedError' || name === 'AbortError') throw new ApiFehler(400, 'passkey_abgebrochen');
+    throw e;
+  }
 }
 
 export type AuthFehler = 'abgebrochen' | 'fehlgeschlagen' | 'gesperrt' | 'nicht-freigegeben' | 'nicht-eingerichtet' | 'einladung-abgelaufen' | 'einladung-benutzt' | 'einladung-ungueltig' | 'schon-vorhanden' | 'verbindung';

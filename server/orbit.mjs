@@ -104,7 +104,7 @@ export function mitNeu(projekte, objekte, seitMs) {
 /** Zustand je Agent, soweit er sich aus den fünf Quellen ableiten lässt (ohne Live-Status aus Sitzungen, siehe Schnittstellen-Doku). */
 export function agentenLage({ agenten, inbox, commits, artefakte, skills }) {
   return agenten.map((a) => {
-    const offen = inbox.filter((e) => e.von.agent === a.id && e.status === 'offen' && e.art !== 'info').length;
+    const offen = inbox.filter((e) => e.von.agent === a.id && e.status === 'offen' && e.art !== 'info' && e.art !== 'auftrag').length; // D1k: Aufträge warten nie auf dich
     const zeiten = [];
     for (const e of inbox) for (const v of e.verlauf) if (v.von === a.id) zeiten.push(v.zeit);
     for (const c of Object.values(commits)) for (const x of c.main || []) if (x.agent === a.id) zeiten.push(x.zeit);

@@ -45,6 +45,15 @@ export const PATHS: Record<string, string> = {
   orbit: 'M12 13.2a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4z M3 12c0-2.8 4-5 9-5s9 2.2 9 5-4 5-9 5-9-2.2-9-5z M18.5 6.5a1.1 1.1 0 1 0 0-.01',
   trash: 'M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6',
   logo: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3.5 12.5h6 M14.5 12.5h6 M12 6.5v3.2',
+  // D1k (Im Cockpit arbeiten)
+  plus: 'M12 5v14 M5 12h14',
+  send: 'M5 12h13 M13 6l6 6-6 6',
+  stop: 'M8 8h8v8H8z',
+  ticket: 'M4 7a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v3a2 2 0 0 0 0 4v3a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-3a2 2 0 0 0 0-4z M14 6v2 M14 11v2 M14 16v2',
+  faceid: 'M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8 M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8 M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16 M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16 M9 9.5v1 M15 9.5v1 M12 9.5v3.5h-1 M9.5 16a4 4 0 0 0 5 0',
+  server: 'M5 4h14a1 1 0 0 1 1 1v5H4V5a1 1 0 0 1 1-1z M4 10h16v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z M7.5 7h.01 M7.5 13h.01 M12 16v4 M8 20h8',
+  retry: 'M4 12a8 8 0 0 1 14-5.3 M18 3v4h-4 M20 12a8 8 0 0 1-14 5.3 M6 21v-4h4',
+  reply: 'M9 7l-5 5 5 5 M4 12h11a5 5 0 0 1 5 5v2',
 };
 
 export function Icon({ name, size = 24, className, ...rest }: { name: string; size?: number } & SVGProps<SVGSVGElement>) {

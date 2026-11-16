@@ -57,6 +57,13 @@ test('Lage: Farbe aus Register oder Satz nach Platz-Index, Zahlen je Projekt, In
   assert.deepEqual(P.projektLage({ projekte: [reg('x', 'pausiert')], inbox: [], objekte: [], jetzt }), [], 'nur Ruhendes: niemand kreist');
 });
 
+test('Lage: ein offener Auftrag zählt nicht als offen und regt ein pausiertes Projekt nicht an (Aufgabe 5)', () => {
+  const auftrag = frage('a', { art: 'auftrag', frist: iso(1) });
+  const [a] = P.projektLage({ projekte: [reg('a')], inbox: [auftrag], objekte: [], jetzt });
+  assert.deepEqual([a.offen, a.ueberfaellig, a.zustand], [0, 0, 'bereit']);
+  assert.deepEqual(P.projektLage({ projekte: [reg('b', 'pausiert')], inbox: [frage('b', { art: 'auftrag' })], objekte: [], jetzt }), []);
+});
+
 test('Register: farbe und zeichen geprüft, Slug „hq“ reserviert, Stand liefert die Lage', async () => {
   const f = baueHeim('projekte-register');
   try {
