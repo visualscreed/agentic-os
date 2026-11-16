@@ -3,7 +3,8 @@
     "allow": ["Bash(~/hq/tools/cockpit-inbox *)"]
   },
   "permissions_entfernen": {
-    "ask": ["Bash(lftp *)", "Bash(curl *ftp*)", "Bash(netlify deploy *)", "Bash(npx netlify *)", "Bash(git push *)", "Bash(git merge *)", "Bash(*deploy*)"]
+    "ask": ["Bash(lftp *)", "Bash(curl *ftp*)", "Bash(netlify deploy *)", "Bash(npx netlify *)", "Bash(git push *)", "Bash(git merge *)",
+      "Bash(npm run deploy*)", "Bash(./deploy*)", "Bash(wrangler deploy*)", "Bash(npx wrangler deploy*)", "Bash(vercel *)", "Bash(*deploy*)"]
   },
   "hooks": {
     "PreToolUse": [

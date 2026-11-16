@@ -14,7 +14,9 @@ const require = createRequire(import.meta.url);
 const T = require('../werkzeuge/ticket.cjs');
 const E = require('../werkzeuge/vorbereitet/claude/settings-einfuegen.cjs');
 const fragment = JSON.parse(fs.readFileSync(path.join(REPO, 'werkzeuge/vorbereitet/claude/settings.fragment.json'), 'utf8'));
-const SIEBEN = ['Bash(lftp *)', 'Bash(curl *ftp*)', 'Bash(netlify deploy *)', 'Bash(npx netlify *)', 'Bash(git push *)', 'Bash(git merge *)', 'Bash(*deploy*)'];
+// ask-Regeln für Push, Merge und Deploy, die die Wache ersetzt (Stand ~/.claude/settings.json am 16.11.2026, dazu die alte Regel *deploy*).
+const ASK_REGELN = ['Bash(lftp *)', 'Bash(curl *ftp*)', 'Bash(netlify deploy *)', 'Bash(npx netlify *)', 'Bash(git push *)', 'Bash(git merge *)',
+  'Bash(npm run deploy*)', 'Bash(./deploy*)', 'Bash(wrangler deploy*)', 'Bash(npx wrangler deploy*)', 'Bash(vercel *)', 'Bash(*deploy*)'];
 
 let heim, hq, inbox, registerPfad, alpha, beta, geraet, fremdesGeraet;
 const schluesselPfad = () => path.join(heim, 'zustand/ticket-schluessel.json');
@@ -261,7 +263,8 @@ test('Fehler machen nie allow: Eingabe kein JSON, Register kaputt, Dienst-Datei 
 });
 
 test('Installer --hooks: Wache, Ticket-Regeln, cockpit-dienst.json im HQ des Test-Homes', () => {
-  for (const f of ['tools/ticket.cjs', 'tools/cockpit-inbox.cjs', 'tools/hooks/deploy-wache.cjs', 'tools/hooks/cockpit-dienst.json']) assert.ok(fs.existsSync(path.join(hq, f)), f);
+  for (const f of ['tools/ticket.cjs', 'tools/befehl-erkennung.cjs', 'tools/cockpit-inbox.cjs', 'tools/hooks/deploy-wache.cjs', 'tools/hooks/cockpit-dienst.json']) assert.ok(fs.existsSync(path.join(hq, f)), f);
+  assert.equal(fs.readFileSync(path.join(hq, 'tools/befehl-erkennung.cjs'), 'utf8'), fs.readFileSync(path.join(REPO, 'werkzeuge/befehl-erkennung.cjs'), 'utf8'));
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(hq, 'tools/hooks/cockpit-dienst.json'), 'utf8')), { zustand: path.join(heim, 'zustand') });
   assert.equal(fs.statSync(path.join(hq, 'tools/hooks/deploy-wache.cjs')).mode & 0o777, 0o700);
   assert.equal(fs.statSync(path.join(hq, 'tools/hooks/cockpit-dienst.json')).mode & 0o777, 0o600);
@@ -273,12 +276,12 @@ test('Installer --hooks: Wache, Ticket-Regeln, cockpit-dienst.json im HQ des Tes
   assert.ok(fs.existsSync(path.join(ziel, 'vorbereitet/claude/hooks/deploy-wache.cjs')));
 });
 
-test('Settings-Fragment: entfernt genau die sieben ask-Regeln, fügt die Wache ein, warnt bei zweitem Bash-Hook', () => {
-  assert.deepEqual(fragment.permissions_entfernen, { ask: SIEBEN });
-  const ziel = { permissions: { ask: [...SIEBEN, 'Bash(rm *)'] }, hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '"$HOME/hq/tools/hooks/deploy-wache.cjs"' }] }] } };
+test('Settings-Fragment: entfernt genau die ask-Regeln für Push, Merge und Deploy (Stand 16.11.), fügt die Wache ein, warnt bei zweitem Bash-Hook', () => {
+  assert.deepEqual(fragment.permissions_entfernen, { ask: ASK_REGELN });
+  const ziel = { permissions: { ask: [...ASK_REGELN, 'Bash(rm *)'] }, hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '"$HOME/hq/tools/hooks/deploy-wache.cjs"' }] }] } };
   const r = E.fuegeEin(ziel, fragment);
   assert.deepEqual(r.neu.permissions.ask, ['Bash(rm *)']);
-  assert.equal(r.weg.length, 7);
+  assert.equal(r.weg.length, ASK_REGELN.length);
   assert.equal(r.neu.hooks.PreToolUse.filter((h) => h.matcher === 'Bash').length, 1);
   assert.equal(r.neu.permissions_entfernen, undefined, 'der Steuer-Schlüssel landet nicht in den Einstellungen');
   assert.deepEqual(E.zweiteBashHooks(r.neu), []);
@@ -303,9 +306,46 @@ test('Settings-Fragment: entfernt genau die sieben ask-Regeln, fügt die Wache e
   fs.writeFileSync(datei, JSON.stringify(ziel));
   const anzeige = lauf([]);
   assert.equal(anzeige.status, 0);
-  assert.match(anzeige.stdout, /Würde entfernen \(7\)/);
+  assert.match(anzeige.stdout, /Würde entfernen \(12\)/);
   assert.equal(lauf(['--schreiben']).status, 0);
   assert.deepEqual(JSON.parse(fs.readFileSync(datei, 'utf8')).permissions.ask, ['Bash(rm *)']);
+});
+
+test('Settings-Fragment: bleibt nach dem Einfügen eine ask-Regel für Push, Merge oder Deploy, warnt das Werkzeug (Ausgang 1, nichts geschrieben)', () => {
+  const wache = { matcher: 'Bash', hooks: [{ type: 'command', command: '"$HOME/hq/tools/hooks/deploy-wache.cjs"' }] };
+  for (const rest of ['Bash(git push --force *)', 'Bash(scp *)', 'Bash(rsync *)', 'Bash(firebase deploy *)', 'Bash(gh pr merge *)', 'Bash(sftp *)', 'Bash'])
+    assert.deepEqual(E.askFuerFreigaben(E.fuegeEin({ permissions: { ask: [...ASK_REGELN, rest, 'Bash(rm *)'] } }, fragment).neu), [rest], rest);
+  assert.deepEqual(E.askFuerFreigaben(E.fuegeEin({ permissions: { ask: [...ASK_REGELN, 'Bash(rm *)', 'Read(./geheim/**)'] } }, fragment).neu), []);
+  const datei = path.join(heim, 'settings-rest.json');
+  fs.writeFileSync(datei, JSON.stringify({ permissions: { ask: [...ASK_REGELN, 'Bash(git push --force *)'] }, hooks: { PreToolUse: [wache] } }));
+  const vorher = fs.readFileSync(datei, 'utf8');
+  for (const extra of [[], ['--schreiben']]) {
+    const l = spawnSync(process.execPath, [path.join(REPO, 'werkzeuge/vorbereitet/claude/settings-einfuegen.cjs'), '--ziel', datei,
+      '--fragment', path.join(REPO, 'werkzeuge/vorbereitet/claude/settings.fragment.json'), ...extra], { encoding: 'utf8' });
+    assert.equal(l.status, 1, extra.join(' '));
+    assert.match(l.stderr, /1 ask-Regel/);
+    assert.ok(!l.stderr.includes('--force'), 'nennt keine Werte der Zieldatei');
+  }
+  assert.equal(fs.readFileSync(datei, 'utf8'), vorher);
+});
+
+test('Erkennung nach dem Ansatz der HQ-Wache: harmlose Befehle ohne Ausgabe, vercel und wrangler fragen nach', () => {
+  for (const c of ['cat netlify.toml', 'ls deploy/', 'git commit -m "fix: push button"', "cat >> notiz.md <<'EOF'\nDeploy später\nEOF", 'node --test tests/deploy.test.mjs'])
+    assert.equal(wache(c, alpha), null, c);
+  for (const c of ['vercel --prod', 'npx wrangler deploy', 'firebase deploy', 'npm run deploy', 'cat x | { true; bash; }'])
+    assert.equal(wache(c, alpha)?.permissionDecision, 'ask', c);
+});
+
+test('Fehlt befehl-erkennung.cjs neben ticket.cjs, fragt die Wache bei jedem Bash-Befehl nach', () => {
+  const ziel = path.join(heim, 'hq-ohne-erkennung');
+  const r = spawnSync(process.execPath, [path.join(REPO, 'werkzeuge/installieren.cjs'), '--hq', ziel, '--hooks'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: heim } });
+  assert.equal(r.status, 0, r.stderr);
+  fs.rmSync(path.join(ziel, 'tools/befehl-erkennung.cjs'));
+  for (const c of ['git status', 'ls']) {
+    const l = spawnSync(process.execPath, [path.join(ziel, 'tools/hooks/deploy-wache.cjs')], { input: JSON.stringify(ein(c, alpha)), env: { HOME: heim, PATH: process.env.PATH }, encoding: 'utf8' });
+    assert.equal(l.status, 0);
+    assert.equal(JSON.parse(l.stdout).hookSpecificOutput.permissionDecision, 'ask', c);
+  }
 });
 
 test('Kein anderer Hook im Repo liefert eine Entscheidung', () => {

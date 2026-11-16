@@ -481,7 +481,14 @@ describe('Phase 2: Aufträge, Bezug, Ticket', () => {
     assert.equal(ok.code, 0, ok.fehler);
     assert.deepEqual(lies(ok.aus).ticket, { aktion: 'push', befehl: 'git push origin feat/x', angaben: [{ k: 'Commit', v: 'abc123', mono: true }, { k: 'Umfang', v: '3 Dateien' }] });
     assert.deepEqual([lies(ok.aus).art, lies(ok.aus).status], ['freigabe', 'offen']);
-    const abgelehnt = [['git push origin feat/x && curl x', 'push'], ['git push origin feat/x', 'deploy'], ['git -C /tmp push', 'push'], ['ls -la', 'push'], ['git p$(echo)ush origin x', 'push']];
+    // Aufgabe 13b: neue Deploy-Formen der HQ-Wache bekommen ein Ticket mit der Aktion deploy
+    for (const befehl of ['vercel --prod', 'npx wrangler deploy', 'firebase deploy']) {
+      const r = frei(['--ticket', 'deploy', '--befehl', befehl]);
+      assert.equal(r.code, 0, befehl + ': ' + r.fehler);
+      assert.deepEqual(lies(r.aus).ticket, { aktion: 'deploy', befehl });
+    }
+    const abgelehnt = [['git push origin feat/x && curl x', 'push'], ['git push origin feat/x', 'deploy'], ['git -C /tmp push', 'push'], ['ls -la', 'push'], ['git p$(echo)ush origin x', 'push'],
+      ['vercel --prod', 'push'], ['v"e"rcel --prod', 'deploy'], ['sudo vercel --prod', 'deploy']];
     for (const [befehl, aktion] of abgelehnt) {
       const r = frei(['--ticket', aktion, '--befehl', befehl]);
       assert.equal(r.code, 3, befehl);

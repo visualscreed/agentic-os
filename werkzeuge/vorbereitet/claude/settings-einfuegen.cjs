@@ -8,6 +8,8 @@
  * deren Aufgabe die Deploy-Wache übernimmt); der Schlüssel selbst wird nie übernommen.
  * Gäbe es danach neben der Deploy-Wache noch einen PreToolUse-Hook, dessen Matcher „Bash“ trifft: Warnung und Ausgang 1,
  * auch mit --schreiben (dann wird nichts geschrieben). Grund: Ein `ask` eines zweiten Hooks schlägt das `allow` der Wache.
+ * Ebenso, wenn nach dem Einfügen noch eine `ask`-Regel für Bash steht, die Push, Merge, Deploy oder Upload betrifft (z. B. eine
+ * Regel, die das Fragment nicht kennt): Sie schlägt jedes Einmal-Ticket für diese Befehle. Genannt wird nur die Zahl.
  * Vor dem Schreiben entsteht eine Sicherung <ziel>.bak-<Zeit>. Es werden nie Werte der Zieldatei ausgegeben.
  */
 const fs = require('node:fs');
@@ -39,6 +41,16 @@ function zweiteBashHooks(settings) {
     }
   }
   return befehle;
+}
+
+/** Begriffe, an denen eine ask-Regel für Push, Merge, Deploy oder Upload zu erkennen ist (wie die Wache sie bewacht). */
+const FREIGABE_BEGRIFFE = /push|merge|deploy|ftp|netlify|vercel|wrangler|firebase|rsync|scp|upload/i;
+
+/** ask-Regeln für Bash, die nach dem Einfügen noch Push, Merge oder Deploy betreffen (auch `Bash` ohne Muster und `Bash(*)`). */
+function askFuerFreigaben(settings) {
+  const ask = settings && settings.permissions && Array.isArray(settings.permissions.ask) ? settings.permissions.ask : [];
+  return ask.filter((r) => typeof r === 'string' && /^Bash(\(|$)/.test(r.trim())
+    && (/^Bash(\(\s*\*?\s*\))?$/.test(r.trim()) || FREIGABE_BEGRIFFE.test(r)));
 }
 
 function fuegeEin(ziel, fragment) {
@@ -85,11 +97,17 @@ function haupt(argv) {
   }
   const { neu, dazu, weg } = fuegeEin(ziel, fragment);
   const zweite = zweiteBashHooks(neu);
+  const askRest = askFuerFreigaben(neu);
   if (zweite.length) {
     process.stderr.write(`Warnung: ${zweite.length} weiterer Hook für Bash neben der Deploy-Wache (PreToolUse). Gibt er „ask“ zurück, `
       + 'nützt kein Einmal-Ticket. Bitte erst entfernen oder einen anderen Matcher wählen. Nichts geändert.\n');
-    return 1;
   }
+  if (askRest.length) {
+    process.stderr.write(`Warnung: ${askRest.length} ask-Regel${askRest.length === 1 ? ' betrifft' : 'n betreffen'} nach dem Einfügen noch Push, Merge `
+      + 'oder Deploy (permissions.ask der Zieldatei). Ein ask schlägt das allow eines Einmal-Tickets. Bitte prüfen und entfernen, '
+      + 'wenn die Wache sie ersetzen soll. Nichts geändert.\n');
+  }
+  if (zweite.length || askRest.length) return 1;
   if (!dazu.length && !weg.length) { process.stdout.write('Alles schon vorhanden. Nichts zu tun.\n'); return 0; }
   if (dazu.length) process.stdout.write(`${a.schreiben ? 'Füge ein' : 'Würde einfügen'} (${dazu.length}):\n  ${dazu.join('\n  ')}\n`);
   if (weg.length) process.stdout.write(`${a.schreiben ? 'Entferne' : 'Würde entfernen'} (${weg.length}):\n  ${weg.join('\n  ')}\n`);
@@ -103,5 +121,5 @@ function haupt(argv) {
   return 0;
 }
 
-module.exports = { fuegeEin, zweiteBashHooks };
+module.exports = { fuegeEin, zweiteBashHooks, askFuerFreigaben };
 if (require.main === module) process.exitCode = haupt(process.argv.slice(2));

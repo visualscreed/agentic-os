@@ -2,12 +2,13 @@
 /*
  * Ticket-Regeln für das Einmal-Ticket (Push, Merge, Deploy).
  *
- * Einzige Quelle für: bewachte Befehle, Ausnahme für den Aufruf von cockpit-inbox, „einfacher Befehl“,
- * Ticket-Inhalt und Challenge, Prüfung der Passkey-Unterschrift, Zeitregeln, Gültigkeit und Zustand eines Tickets.
+ * Einzige Quelle für: bewachte Befehle (`bewacht`; die Erkennung selbst steht seit Aufgabe 13b in befehl-erkennung.cjs daneben),
+ * Ausnahme für den Aufruf von cockpit-inbox, „einfacher Befehl“, Ticket-Inhalt und Challenge, Prüfung der Passkey-Unterschrift,
+ * Zeitregeln, Gültigkeit und Zustand eines Tickets.
  * Deploy-Wache, cockpit-inbox und Server nutzen dieses Modul; die Werte GUELTIG_MIN und CHALLENGE_MIN gibt es nur hier.
  *
  * Harte Regeln:
- *   - Keine Zusatzpakete, CommonJS, läuft mit dem System-Node. Nur node:crypto und node:path (ohne Dateizugriff).
+ *   - Keine Zusatzpakete, CommonJS, läuft mit dem System-Node. Nur node:crypto, node:path (ohne Dateizugriff) und ./befehl-erkennung.cjs.
  *   - Liest weder Umgebungsvariablen noch die Uhr: Die Zeit kommt immer als Parameter (`jetzt`).
  *   - Im Zweifel nie gültig: Jede Prüfung schlägt bei fehlenden, leeren oder kaputten Angaben fehl.
  *     `ticketGueltig`, `pruefeUnterschrift`, `pruefeZeit` und `ticketZustand` werfen nie.
@@ -60,26 +61,9 @@ const MINUTE = 60 * 1000;
 /** Die Freigabe-Zeit darf höchstens so weit nach `jetzt` liegen (Uhren-Spielraum). */
 const VORLAUF_MS = 60 * 1000;
 
-/**
- * Bewachte Muster, Reihenfolge = Priorität. [Muster, Aktion, Stichwort]. Das Stichwort ist ein fester Name, nie Befehlstext.
- * Die ersten acht stehen so im Plan; dazu (Fix-Runde 1): `gh pr merge` und die Merge-Schnittstelle der GitHub-API als merge
- * (Fix-Runde 5: `merge` bei gh ohne Wortgrenze, damit auch `…/merges` und GraphQL `mergePullRequest` zählen),
- * `rsync` und `scp` als deploy (Upload; die Aktionsarten bleiben push/merge/deploy, weil Ticket-Anfragen sie so nennen).
- */
-const MUSTER = [
-  [/\bgit\b[^|;&\n]*\spush\b/i, 'push', 'git push'],
-  [/\bgit\b[^|;&\n]*\smerge\b/i, 'merge', 'git merge'],
-  [/\bgh\b[^|;&\n]*merge/i, 'merge', 'gh pr merge'],
-  [/\b(lftp|ncftp|ncftpput|sftp|ftps?)\b/i, 'deploy', 'FTP'],
-  [/\bftps?:\/\//i, 'deploy', 'FTP-Adresse'],
-  [/\bftplib\b/i, 'deploy', 'ftplib (Python-FTP)'],
-  [/\bcurl\b[^\n]*ftp/i, 'deploy', 'curl mit FTP'],
-  [/\brsync\b/i, 'deploy', 'rsync'],
-  [/\bscp\b/i, 'deploy', 'scp'],
-  [/\bnetlify\b/i, 'deploy', 'Netlify'],
-  [/deploy/i, 'deploy', 'deploy'],
-];
-const STICHWORT_VERSCHLEIERT = 'verschleierter Befehl';
+/** Erkennung (Zerlegung in einfache Befehle, strenge Prüfung als Rückfall) steht in befehl-erkennung.cjs (Aufgabe 13b). */
+const E = require('./befehl-erkennung.cjs');
+const { STICHWORT_VERSCHLEIERT, NUR_ASCII, ZUWEISUNG, VORSATZ, INTERPRETER, basis } = E;
 
 /** Verkettung, Umleitung, Befehls-Ersetzung, Zeilenumbruch. */
 const VERKETTUNG = /[;&|`<>\n]|\$\(/;
@@ -87,70 +71,11 @@ const VERKETTUNG = /[;&|`<>\n]|\$\(/;
 const STEUERZEICHEN = /[\u0000-\u001f\u007f-\u009f]/;
 /** Unsichtbares oder Täuschendes: Formatzeichen (Bidi, Nullbreite), Zeilen-/Absatztrenner, jeder Leerraum außer dem Leerzeichen. */
 const UNSICHTBAR = /[\p{Cf}\p{Zl}\p{Zp}]|[^\S ]/u;
-/** Ein einfacher Befehl besteht nur aus druckbarem ASCII (0x20–0x7E). */
-const NUR_ASCII = /^[\x20-\x7e]*$/;
 /** Zeichen, die im Ticket-Inhalt Zeilen verschieben oder verbergen könnten. */
 const ZEILENZEICHEN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 /** git-Schalter, die Ablageort, Einstellungen oder ausgeführte Programme ändern (auch Kurzformen von --receive-pack/--exec). */
 const GIT_SCHALTER = /^(-C|-c|--(git-dir|work-tree|exec-path|config-env)(=.*)?|--rece[a-z-]*(=.*)?|--(e|ex|exe|exec)(=.*)?)$/;
-/**
- * git-Einstellungen, die ein Programm starten oder eine Datei nachladen (Fix-Runde 5); `core.pager` nur mit Pfad oder Argumenten.
- * Als `-c`/`--config-env` vor dem Unterbefehl gilt der Befehl als verschleiert (`git -c core.fsmonitor=./g stash`).
- */
-const GIT_PROGRAMM_EINSTELLUNG = new RegExp('^[^=]*(fsmonitor|sshcommand|editor|askpass|hookspath|gitproxy|command|external|helper|program'
-  + '|textconv|process|clean|smudge|include|uploadpack|receivepack)[^=]*(=|$)|^[^=]*pager=.*[/\\s]', 'i');
-/** git-Schalter vor dem Unterbefehl, die das nächste Wort als Wert nehmen. */
-const GIT_MIT_WERT = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source']);
-/**
- * Ausnahme `git stash` (Fix-Runde 4): nur der ganze Befehl in genau dieser Form, sonst normale Prüfung.
- * `git stash [push|save|list|show|pop|apply|drop]`, danach nur Schalter `-x` bzw. `--wort` ohne `=`-Wert und höchstens EINE
- * Nachricht `-m`/`--message` in doppelten Anführungszeichen, die nichts enthält, was die Shell dort noch deutet
- * (`"` `` ` `` `$` `\` `!`) oder was trennt (`;` `&` `|` `(` `)` `<` `>`). Nur druckbares ASCII, Wörter nur durch Leerzeichen
- * getrennt; kein `-c`, `-C`, `--git-dir`, `--work-tree`, keine Zuweisung, kein `env` (kein Platz dafür im Muster).
- */
-const STASH_SCHALTER = '(?: +(?!-c(?: |$)|--git-dir(?: |$)|--work-tree(?: |$))(?:-[a-z]|--[a-z][a-z-]*))*';
-const STASH_GANZ = new RegExp('^ *git +stash(?: +(?:push|save|list|show|pop|apply|drop))?' + STASH_SCHALTER
-  + '(?: +(?:-m|--message) +"[^"`$\\\\!;&|()<>]*"' + STASH_SCHALTER + ')? *$');
-/** Begriffe für den git- bzw. Deploy-Bezug (Fix-Runde 2) und die Aktion, die sie nahelegen. */
-const BEZUG_BEGRIFFE = ['push', 'merge', 'deploy', 'send-pack', 'http-push', 'upload', 'rsync', 'scp', 'ftp', 'netlify'];
-const BEZUG_AKTION = { push: 'push', 'send-pack': 'push', 'http-push': 'push', merge: 'merge' };
-/** Befehle, die Variablen setzen oder Text ausführen: mit ihnen gibt es keine Lockerung (Fix-Runde 3). */
-const SETZER = new Set(['read', 'declare', 'typeset', 'export', 'local', 'let', 'mapfile', 'readarray', 'getopts', 'eval', 'source', '.']);
-const ZUWEISUNG = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const GIT_UMGEBUNG = /^GIT_[A-Za-z0-9_]*=/i;
-/** Vorsätze, die einen anderen Befehl ausführen. Alle folgenden Wörter gelten als mögliche Befehlswörter; nie einfach. */
-const VORSATZ = new Set(['env', 'sudo', 'doas', 'su', 'runuser', 'command', 'builtin', 'exec', 'eval', 'source', '.', 'nohup', 'setsid',
-  'time', 'nice', 'ionice', 'timeout', 'stdbuf', 'xargs', 'parallel', 'watch', 'flock', 'chronic', 'unbuffer', 'script', 'chroot',
-  'strace', 'ltrace', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'busybox']);
-/** Wörter der Shell-Grammatik, nach denen ein Befehl folgt (Fix-Runde 4): `{ $X push; }`, `then $X push`. */
-const VOR_BEFEHL = new Set(['{', '!', 'if', 'then', 'else', 'elif', 'do', 'while', 'until', 'coproc']);
-/** Vorsätze, die Argumente aus Text zusammensetzen (Fix-Runde 4): mit git- oder Deploy-Bezug immer bewacht. */
-const ARGUMENT_BAUER = new Set(['xargs', 'parallel']);
-/** Programme, die ein Wort `push`/`merge` nur lesen oder ausgeben (Fix-Runde 4, Wort als Argument). */
-const NUR_LESEN = new Set(['echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'cat', 'head', 'tail', 'type', 'which', 'ls', 'wc', 'jq',
-  'true', 'false', ':', 'test', '[']);
-/** Programme, die eine Datei kopieren oder verlinken: zusammen mit einem Pfad zu git entsteht ein git unter anderem Namen. */
-const KOPIERER = new Set(['ln', 'cp', 'install', 'mv', 'link', 'dd', 'cat', 'tee']);
-/** Programme, die den Pfad eines Befehls nennen (`which git`, `command -v git`). */
-const PFAD_SUCHE = new Set(['which', 'command', 'type', 'whereis']);
-/** Befehle, deren `push`/`merge` die Muster selbst erkennen (dort entscheidet das Muster, ob es ein Ticket geben kann). */
-const EIGENE_MUSTER = new Set(['git', 'gh']);
-/** Befehle, die Funktionen oder Aliase anlegen oder aus einer Datei laden (dazu `hash -p`). */
-const DEFINIERER = new Set(['function', 'alias', 'source', '.']);
-/** Funktionsdefinition `name(){…}`, `name ( ) {`, `name() (…)`, `name() if …` (Fix-Runde 4). */
-const FUNKTION = /(^|[\s;&|(){}])[^\s;&|()<>"'`]+[ \t]*\([ \t]*\)\s*(?:[{(]|\[\[|(?:if|for|while|until|case|select)\b)/;
-
-/** Backtick-Ersetzung in Befehlsstellung (Fix-Runde 3). */
-const BACKTICK_BEFEHL = new RegExp('(^|[;&|(\\n])[ \\t]*(?:[A-Za-z_][A-Za-z0-9_]*=[^ \\t]*[ \\t]+)*["\']?`'
-  + '|(^|[\\s;&|(])(' + [...VORSATZ].map((w) => w.replace('.', '\\.')).join('|') + ')[ \\t][^;&|\\n]*?["\']?`');
-/** Shells und eval: bekommen sie Text aus einer Pipe oder eine Ersetzung, ist der Inhalt nicht lesbar. */
-const SHELL = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'busybox', 'eval', 'source', '.']);
-/** Interpreter, deren erstes Argument die ausgeführte Skript-Datei ist. */
-const INTERPRETER = /^(node|nodejs|python[0-9.]*|perl|ruby|php|deno|bun|tsx|ts-node)$/;
-/** find-Schalter, nach denen ein Befehl folgt. */
-const FIND_EXEC = new Set(['-exec', '-execdir', '-ok', '-okdir']);
-/** Element einer Klammer-Expansion, aus dem ein Befehlswort entstehen kann. */
-const WORTARTIG = /^[A-Za-z0-9_./~+@%-]*$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const ISO_ZEIT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
 const BASE64URL = /^[A-Za-z0-9_-]*={0,2}$/;
@@ -161,444 +86,10 @@ const nichtLeer = (v) => typeof v === 'string' && v !== '';
 const gesetzt = (v) => v !== undefined && v !== null && v !== false;
 const nein = (grund) => ({ ok: false, grund });
 const sha256 = (daten) => crypto.createHash('sha256').update(daten).digest();
-const basis = (wort) => wort.slice(wort.lastIndexOf('/') + 1).toLowerCase();
 
 /** Trimmen, Leerraum-Folgen zu einem Leerzeichen. Keine Zeichenkette → ''. */
 function normiere(befehl) {
   return typeof befehl === 'string' ? befehl.trim().replace(/\s+/g, ' ') : '';
-}
-
-/** Inhalt von $'…' wie bash (ANSI-C) auflösen: \xHH, \NNN, \uHHHH, \UHHHHHHHH, \n usw. */
-function ansiC(inhalt) {
-  const kurz = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v' };
-  return inhalt.replace(/\\(x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[0-7]{1,3}|[\s\S])/g, (_, e) => {
-    if (/^x[0-9A-Fa-f]/.test(e)) return String.fromCharCode(parseInt(e.slice(1), 16));
-    if (/^[uU][0-9A-Fa-f]/.test(e)) { const n = parseInt(e.slice(1), 16); return n <= 0x10ffff ? String.fromCodePoint(n) : ''; }
-    if (/^[0-7]/.test(e)) return String.fromCharCode(parseInt(e, 8) & 0xff);
-    return kurz[e] ?? e;
-  });
-}
-
-/**
- * Lesart ohne Quoting: Zeilenfortsetzung, $'…' (aufgelöst), $IFS/${IFS…}, Anführungszeichen und Backslashes entfernt.
- * So fallen `git pu""sh`, `git $'\x70ush'` und `git${IFS:0:1}push` auf.
- */
-function ohneQuoting(befehl) {
-  return befehl
-    .replace(/\\\r?\n/g, '')
-    .replace(/\$'((?:[^'\\]|\\[\s\S])*)'/g, (_, inhalt) => ansiC(inhalt))
-    .replace(/\$\{IFS[^}]*\}|\$IFS(?![A-Za-z0-9_])/g, ' ')
-    .replace(/\$(?=['"])/g, '')
-    .replace(/["'\\]/g, '');
-}
-
-/** Heredoc-Anfang mit dem ganzen Begrenzer-Wort, wie die Shell es liest (`<<'E'"F"` ist ein Wort). Nur mit `^` bzw. global nutzen. */
-const HEREDOC_WORT = '<<(-?)[ \\t]*((?:\'[^\'\\n]*\'|"(?:[^"\\\\\\n]|\\\\.)*"|\\\\.|[^\\s;&|()<>\'"\\\\])+)';
-const HEREDOC = new RegExp('^' + HEREDOC_WORT);
-
-/**
- * Begrenzer eines Heredocs nach der Quote-Entfernung der Shell (`'E'"F"` → `EF`). `zitiert`: Die Shell ersetzt im Heredoc nichts.
- * `einfach`: genau eine schlichte Form (`E`, `'E'`, `"E"`, `\E` mit nur Buchstaben, Ziffern, `_`). Fix-Runde 5.
- */
-function heredocBegrenzer(wort) {
-  const ende = wort.replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"|\\([\s\S])/g,
-    (_, a, b, c) => (a !== undefined ? a : b !== undefined ? b.replace(/\\([$`"\\])/g, '$1') : c));
-  return { ende, zitiert: /['"\\]/.test(wort), einfach: /^(?:'\w+'|"\w+"|\\\w+|\w+)$/.test(wort) };
-}
-
-/**
- * Lesart mit unschädlichen Trennzeichen in Anführungszeichen (Fix-Runde 4): `;` `&` `|` `(` `)` `<` `>`, Backtick und Zeilenumbruch
- * innerhalb von '…' und "…" werden zu `_`. So schneidet ein Wert wie `-c "x.y=;"` das git-Muster nicht mehr ab, und kein Teil eines
- * Werts wird zu einem eigenen Satz. Ersetzungen (`$(…)`, Backticks) in "…" sind Befehle und bleiben, ebenso Heredoc-Zeilen.
- * Nur eine zusätzliche Lesart: Sie kann Treffer hinzufügen, nie wegnehmen.
- */
-function trennerInZitaten(befehl) {
-  const stapel = ['befehl'];
-  const heredocs = [];
-  let out = '';
-  for (let i = 0; i < befehl.length; i++) {
-    const z = befehl[i], oben = stapel[stapel.length - 1];
-    if (oben === "'") {
-      if (z === "'") stapel.pop();
-      out += /[;&|()<>`\n]/.test(z) ? '_' : z;
-      continue;
-    }
-    if (z === '\\') {
-      const n = befehl[i + 1] ?? '';
-      // Maskiertes Trennzeichen ist ein gewöhnliches Zeichen (`-c x.y=\;`), in "…" und in Befehlsstellung (Fix-Runde 5).
-      // Zeilenfortsetzung (`\` + Zeilenumbruch) bleibt außerhalb von "…" stehen; sie löst die Lesart ohne Quoting auf.
-      out += z + ((oben === '"' ? /[;&|()<>`\n]/ : /[;&|()<>`]/).test(n) ? '_' : n);
-      i++;
-      continue;
-    }
-    if (z === '$' && befehl[i + 1] === '(') { stapel.push('('); out += '$('; i++; continue; }
-    if (z === '`') { if (oben === '`') stapel.pop(); else stapel.push('`'); out += z; continue; }
-    if (oben === '"') {
-      if (z === '"') stapel.pop();
-      out += /[;&|()<>\n]/.test(z) ? '_' : z;
-      continue;
-    }
-    // Befehlsstellung (oben, in $(…) oder in Backticks)
-    if (z === "'" || z === '"') stapel.push(z);
-    else if (z === '(') stapel.push('(');
-    else if (z === ')' && oben === '(') stapel.pop();
-    else if (z === '<' && befehl[i + 1] === '<' && befehl[i + 2] !== '<') {
-      const m = HEREDOC.exec(befehl.slice(i));
-      if (m) { heredocs.push({ ende: heredocBegrenzer(m[2]).ende, tabs: m[1] === '-' }); out += m[0]; i += m[0].length - 1; continue; }
-    } else if (z === '\n' && heredocs.length) {
-      // Heredoc-Zeilen unverändert übernehmen bis zum Begrenzer.
-      let rest = befehl.slice(i + 1);
-      out += '\n';
-      for (const { ende, tabs } of heredocs.splice(0)) {
-        const zeilen = rest.split('\n');
-        let k = 0;
-        while (k < zeilen.length && (tabs ? zeilen[k].replace(/^\t+/, '') : zeilen[k]) !== ende) k++;
-        const teil = zeilen.slice(0, Math.min(k + 1, zeilen.length)).join('\n');
-        out += teil + (k < zeilen.length - 1 ? '\n' : '');
-        rest = zeilen.slice(k + 1).join('\n');
-      }
-      i = befehl.length - rest.length - 1;
-      continue;
-    }
-    out += z;
-  }
-  return out;
-}
-
-/**
- * Text ohne die Zeilen von Heredocs, die nur Daten sind (Fix-Runde 4, nur für die Umweg-Regeln): Begrenzer in genau einer schlichten
- * zitierten Form (`<<'EOF'`, `<<"EOF"`, `<<\EOF`, dann ersetzt die Shell darin nichts) und der Befehl davor ist keine Shell und kein Vorsatz,
- * z. B. die Commit-Nachricht in `git commit -m "$(cat <<'EOF' … EOF)"`. Heredocs an eine Shell (`bash <<'E'`) bleiben.
- * Die Heredocs werden in der Lesart `trennerInZitaten` gesucht (gleiche Länge): `<<` in Anführungszeichen beginnt keinen.
- * Die Datenzeilen werden zu Leerzeichen, die Zeilen bleiben erhalten.
- */
-function ohneDatenHeredoc(befehl) {
-  const neutral = trennerInZitaten(befehl);
-  if (neutral.length !== befehl.length) return befehl;
-  const z = befehl.split('');
-  let belegtBis = -1, letzteZeile = -1, weiterAb = -1;
-  for (const m of neutral.matchAll(new RegExp(HEREDOC_WORT, 'g'))) {
-    const zeilenEnde = neutral.indexOf('\n', m.index);
-    if (zeilenEnde < 0) break;
-    if (m.index <= belegtBis && zeilenEnde !== letzteZeile) continue; // steht selbst in einem Heredoc
-    const davor = neutral.slice(neutral.lastIndexOf('\n', m.index) + 1, m.index).split(/[;&|(`]/).pop().trim().split(/\s+/).filter(Boolean);
-    let k = 0;
-    while (k < davor.length && (ZUWEISUNG.test(davor[k]) || VOR_BEFEHL.has(davor[k]))) k++;
-    const name = k < davor.length ? basis(davor[k].replace(/["']/g, '')) : '';
-    const begrenzer = heredocBegrenzer(m[2]);
-    // Ungewöhnlicher Begrenzer (gemischtes Quoting, Sonderzeichen): ab hier nichts mehr als Daten behandeln (Fix-Runde 5).
-    if (!begrenzer.einfach) break;
-    const daten = begrenzer.zitiert && name !== '' && !SHELL.has(name) && !VORSATZ.has(name);
-    const ende = begrenzer.ende, tabs = m[1] === '-';
-    let anfang = zeilenEnde === letzteZeile ? weiterAb : zeilenEnde + 1;
-    while (anfang <= befehl.length) {
-      let eol = befehl.indexOf('\n', anfang);
-      if (eol < 0) eol = befehl.length;
-      const zeile = befehl.slice(anfang, eol);
-      if ((tabs ? zeile.replace(/^\t+/, '') : zeile) === ende || eol === befehl.length) { belegtBis = eol; weiterAb = eol + 1; break; }
-      if (daten) for (let x = anfang; x < eol; x++) z[x] = ' ';
-      anfang = eol + 1;
-    }
-    letzteZeile = zeilenEnde;
-  }
-  return z.join('');
-}
-
-/**
- * Entschärfte Lesart (nur um zu erkennen, was gemeint ist): Klammer-Expansion zusammengezogen (`{push,}` → `push`,
- * `{p..p}` → `p`), Vorgabewerte von Variablen eingesetzt (`${u:-push}` → `push`), sonstige Variablen und Glob-Zeichen entfernt.
- */
-function entschaerft(text) {
-  let x = text;
-  for (let i = 0; i < 5; i++) {
-    const vorher = x;
-    x = x.replace(/\{([^{}\s]*?)\.\.[^{}\s]*\}/g, '$1').replace(/\{([^{}\s]*,[^{}\s]*)\}/g, (_, inhalt) => inhalt.split(',').join(''));
-    if (x === vorher) break;
-  }
-  return x
-    .replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:?[-=+?]([^}]*)\}/g, '$1')
-    .replace(/\$\{[^}]*\}|\$[A-Za-z0-9_@*#?$!-]/g, '')
-    .replace(/[?*[\]]/g, '');
-}
-
-/**
- * Sätze eines Textes (getrennt an ; & | ( ) ` Zeilenumbruch) als Wortlisten; `nachPipe` = der Satz bekommt Text aus einer Pipe
- * oder ist eine Prozess-Ersetzung als Ausgabe (`… > >(bash)`, `tee >(sh)`, Fix-Runde 5).
- */
-function saetze(text) {
-  const teile = text.split(/([;&|()`\n])/);
-  const out = [];
-  for (let i = 0; i < teile.length; i += 2) {
-    const woerter = teile[i].trim().split(/\s+/).filter(Boolean);
-    const pipe = i > 0 && teile[i - 1] === '|' && teile[i - 2] !== '';
-    const ausgabe = i > 0 && teile[i - 1] === '(' && />$/.test(teile[i - 2]);
-    if (woerter.length) out.push({ woerter, nachPipe: pipe || ausgabe });
-  }
-  return out;
-}
-
-/**
- * Indizes der Wörter in Befehlsstellung: erstes Wort nach Zuweisungen und Wörtern wie `{`, `then`, `do`; nach einem Vorsatz
- * oder find -exec alle weiteren (großzügig).
- */
-function befehlsStellen(woerter) {
-  const stellen = new Set();
-  let i = 0;
-  while (i < woerter.length && (ZUWEISUNG.test(woerter[i]) || VOR_BEFEHL.has(woerter[i]))) i++;
-  if (i < woerter.length) {
-    stellen.add(i);
-    if (VORSATZ.has(basis(woerter[i]))) for (let j = i + 1; j < woerter.length; j++) stellen.add(j);
-  }
-  for (let j = 0; j < woerter.length - 1; j++) if (FIND_EXEC.has(woerter[j])) for (let k = j + 1; k < woerter.length; k++) stellen.add(k);
-  return [...stellen].sort((a, b) => a - b);
-}
-
-/** Klammer-Expansion, aus der ein Wort entstehen kann (`{push,}`, `de{p,}loy`, `{p..p}`)? JSON wie `{a:1,b:2}` zählt nicht. */
-function klammerExpansion(text) {
-  for (const m of text.matchAll(/\{([^{}\s]*)\}/g)) {
-    const inhalt = m[1];
-    if (inhalt.includes('..')) return true;
-    if (inhalt.includes(',') && inhalt.split(',').some((teil) => WORTARTIG.test(teil))) return true;
-  }
-  return false;
-}
-
-/** Ist der ganze Befehl eine harmlose `git stash`-Form (STASH_GANZ)? Dann ist er nicht bewacht und nie ein einfacher Befehl. */
-function istStashBefehl(befehl) {
-  return NUR_ASCII.test(befehl) && STASH_GANZ.test(befehl);
-}
-
-/**
- * Darf die Lockerung für `$`, Glob und Klammer-Expansion ohne Bezug gelten (Fix-Runde 3)? Nur bei einem einzigen schlichten Befehl:
- * keine Verkettung (; & | Zeilenumbruch), kein ( ) ` \, keine Zuweisung, kein Befehl, der Variablen setzt oder Text ausführt
- * (printf -v, read, declare, typeset, export, local, let, mapfile, readarray, getopts, eval, source, .), nur schlichte
- * Variablen (`$NAME`, `${NAME}`, nicht IFS) und höchstens ein Wort mit `$`, Glob- oder Klammerzeichen.
- */
-function lockerungErlaubt(befehl) {
-  if (/[;&|\n()`\\]/.test(befehl)) return false;
-  const woerter = befehl.trim().split(/\s+/).filter(Boolean);
-  if (woerter.some((w) => ZUWEISUNG.test(w.replace(/^["']+/, '')))) return false;
-  if (/\bprintf\b[^\n]*\s-v/.test(befehl) || woerter.some((w) => SETZER.has(w.replace(/["']/g, '')))) return false;
-  for (const m of befehl.matchAll(/\$(\{[^}]*\}|[^{]?[A-Za-z0-9_]*)/g)) {
-    const name = m[1].startsWith('{') ? m[1].slice(1, -1) : m[1];
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || name === 'IFS') return false;
-  }
-  return woerter.filter((w) => /[$?*[\]{}]/.test(w)).length <= 1;
-}
-
-/** Kann das Wort (mit Glob-Zeichen) den Begriff enthalten? `?` und `[…]` stehen für ein Zeichen; `*` nur im Befehlswort für alles. */
-function koennteEnthalten(wort, begriff, sternIstAlles) {
-  const w = wort.toLowerCase();
-  if (!/[?*[]/.test(w)) return w.includes(begriff);
-  if (w.includes('*') && sternIstAlles) return true;
-  const stellen = [];
-  for (let i = 0; i < w.length; i++) {
-    const z = w[i];
-    if (z === '?') stellen.push(null);
-    else if (z === '[' && w.indexOf(']', i + 2) > 0) { stellen.push(null); i = w.indexOf(']', i + 2); } else if (z !== '*') stellen.push(z);
-  }
-  for (let o = 0; o + begriff.length <= stellen.length; o++) {
-    let passt = true;
-    for (let k = 0; k < begriff.length && passt; k++) passt = stellen[o + k] === null || stellen[o + k] === begriff[k];
-    if (passt) return true;
-  }
-  return false;
-}
-
-/**
- * git- oder Deploy-Bezug? Liefert { ja, aktion }: ja, wenn ein Wort `git` ist (auch `X=git`, `/usr/bin/git`) oder einen
- * bewachten Begriff enthalten kann; aktion aus dem ersten sicheren Begriff (nicht nur über `*`), sonst null.
- */
-function bezug(texte) {
-  let ja = false, aktion = null;
-  for (const text of texte) {
-    for (const { woerter } of saetze(text)) {
-      const stellen = new Set(befehlsStellen(woerter));
-      woerter.forEach((wort, k) => {
-        if (/(^|[=/])git$/i.test(wort)) { ja = true; aktion = aktion || 'push'; return; }
-        for (const begriff of BEZUG_BEGRIFFE) {
-          if (koennteEnthalten(wort, begriff, false)) { ja = true; aktion = aktion || BEZUG_AKTION[begriff] || 'deploy'; return; }
-          if (koennteEnthalten(wort, begriff, stellen.has(k))) ja = true;
-        }
-      });
-    }
-  }
-  return { ja, aktion };
-}
-
-/**
- * Verschleierung? Liefert die vermutete Aktion ('push' | 'merge' | 'deploy' | '' für „unklar“) oder null (nichts gefunden).
- * Prüft den Befehl selbst und die Lesarten ohne Quoting bzw. mit unschädlichen Trennzeichen in Anführungszeichen.
- * Immer: git-push/git-merge/send-pack/http-push, Aliase, $'…', Pipe in eine Shell, eval/Shell mit Ersetzung, ungewöhnliches
- * Wort nach git. Klammer-Expansion, Glob oder $ im Befehlswort: bei git- oder Deploy-Bezug immer; ohne Bezug nur, wenn die
- * Lockerung nicht erlaubt ist (`streng`, Fix-Runde 2 und 3).
- */
-function verschleierung(roh, texte, streng) {
-  if (texte.some((x) => /(^|[\s/=])git-merge\b/i.test(x))) return 'merge';
-  if (texte.some((x) => /(^|[\s/=])git-(push|send-pack|http-push|receive-pack)\b|\b(send-pack|http-push)\b/i.test(x))) return 'push';
-  if (texte.some((x) => /\bgit\b/i.test(x)) && texte.some((x) => /\balias\./i.test(x))) return 'push';
-  if (roh.includes("$'")) return '';
-  // Befehls-Ersetzung mit Backticks als Befehlswort: am Satzanfang (nach Zuweisungen) oder nach einem Vorsatz.
-  if (BACKTICK_BEFEHL.test(roh)) return '';
-  if (streng && texte.some(klammerExpansion)) return '';
-  for (const text of texte) {
-    for (const { woerter, nachPipe } of saetze(text)) {
-      for (const k of befehlsStellen(woerter)) {
-        const wort = woerter[k];
-        if (streng && /[?*[\]$]/.test(wort)) return '';
-        // Shell mit Text aus einer Pipe, einer Ersetzung oder einer Eingabe-Umleitung (`<(…)`, `< datei`; nicht Heredoc `<<`).
-        if (SHELL.has(basis(wort)) && (nachPipe || woerter.slice(k + 1).some((w) => /[$`]|^\d*<(?!<)/.test(w)))) return '';
-        if (basis(wort) === 'git') {
-          let j = k + 1;
-          while (j < woerter.length && woerter[j].startsWith('-')) {
-            // -c/--config-env mit einer Einstellung, die ein Programm startet (`core.fsmonitor=./g`), Fix-Runde 5.
-            const wert = woerter[j] === '-c' || woerter[j] === '--config-env' ? woerter[j + 1] : woerter[j].replace(/^--config-env=/, '');
-            if (/^(-c|--config-env)/.test(woerter[j]) && typeof wert === 'string' && GIT_PROGRAMM_EINSTELLUNG.test(wert)) return 'push';
-            j += GIT_MIT_WERT.has(woerter[j]) ? 2 : 1;
-          }
-          if (j < woerter.length && !/^[a-z-]+$/.test(woerter[j])) return 'push';
-        }
-        if (basis(wort) === 'gh') {
-          // gh (Fix-Runde 5): Glob, der „merge“ ergeben kann (`gh pr m?rge`), %-Kodierung im Pfad, oder – wenn irgendwo „merge“
-          // steht – ein Unterbefehl mit Quoting oder Sonderzeichen (`gh pr "merge"`, `gh pr mer\ge`; bei `api` der Pfad).
-          const rest = woerter.slice(k + 1);
-          if (rest.some((w) => (/[?*[]/.test(w) && koennteEnthalten(w, 'merge', false)) || /%[0-9a-f]{2}/i.test(w))) return 'merge';
-          const unter = [];
-          for (let j = 0; j < rest.length && unter.length < 2; j++) {
-            if (/^(-R|--repo)$/.test(rest[j])) j++;
-            else if (!rest[j].startsWith('-')) unter.push(rest[j]);
-          }
-          const sauber = unter.every((w, n) => (n === 1 && unter[0] === 'api' ? /^[A-Za-z0-9_./:-]+$/ : /^[a-z][a-z-]*$/).test(w));
-          if (!sauber && texte.some((x) => /merge/i.test(x))) return 'merge';
-        }
-      }
-      // Shell als coproc liest ihre Befehle später aus einem Kanal (`coproc bash`, `coproc X { bash; }`, Fix-Runde 5).
-      const co = woerter.indexOf('coproc');
-      if (co >= 0 && woerter.slice(co + 1).some((w) => SHELL.has(basis(w)))) return '';
-    }
-  }
-  return null;
-}
-
-/** Kann ein Wort mit Glob-Zeichen genau den Begriff ergeben (`p*sh`, `[p]ush`, `pu?h`)? Nur `*`/`?` allein zählt nicht. */
-function globPasst(wort, begriff) {
-  if (!/[?*[]/.test(wort) || !/[^*?]/.test(wort)) return false;
-  try {
-    const muster = wort.toLowerCase().replace(/[.+^${}()|\\/]/g, '\\$&').replace(/\[!/g, '[^').replace(/\?/g, '.').replace(/\*/g, '.*');
-    return new RegExp('^' + muster + '$').test(begriff);
-  } catch {
-    return true;
-  }
-}
-
-/**
- * Umwege über einen anderen Befehlsnamen (Fix-Runde 4). Liefert die vermutete Aktion ('' für „unklar“) oder null.
- *   - `xargs`/`parallel` setzen den Befehl aus Text zusammen: mit git- oder Deploy-Bezug immer bewacht; mit einer Shell immer.
- *   - Funktion (`g(){…}`, `function g`), `alias`, `hash -p` oder `source`/`.` (lädt Funktionen und Aliase aus einer Datei) im
- *     selben Befehl: mit git- oder Deploy-Bezug immer bewacht.
- *   - `push` oder `merge` als eigenes Wort (auch über Glob wie `p*sh`) hinter einem Befehl, der nicht nur liest und nicht
- *     git/gh ist (`./g push`, `/tmp/g merge x`, `g push`, `docker push`): ein umbenanntes git, ein Link, ein Wrapper oder eine
- *     Funktion aus einem früheren Aufruf fällt so trotzdem auf.
- *   - Streng geprüft (`streng`): eine lokale Datei oder ein Interpreter als Befehl mit `$` oder Backtick in den Argumenten,
- *     wenn der Wert im selben Befehl entstehen kann (`./g $(echo push)`, `X=pu; ./g ${X}sh`, `read p; ./g $p`).
- *   - Ein Pfad zu git (`/usr/bin/git`, `$(which git)`) zusammen mit `ln`, `cp`, `cat` … : git unter anderem Namen.
- */
-function umweg(texte, b, streng) {
-  let definiert = false, bauer = false, bauerShell = false, argument = null, gitPfad = false, kopie = false, ersetzt = false;
-  for (const text of texte) {
-    if (FUNKTION.test(text)) definiert = true;
-    for (const { woerter } of saetze(text)) {
-      const stellen = befehlsStellen(woerter);
-      let bauerDa = false;
-      for (const k of stellen) {
-        const w = basis(woerter[k]);
-        if (DEFINIERER.has(w) || (w === 'hash' && woerter.slice(k + 1).some((x) => /^-[a-z]*p/.test(x)))) definiert = true;
-        if (ARGUMENT_BAUER.has(w)) bauerDa = bauer = true;
-        else if (bauerDa && SHELL.has(w)) bauerShell = true;
-        if (KOPIERER.has(w)) kopie = true;
-      }
-      if (!stellen.length) continue;
-      const erstes = basis(woerter[stellen[0]]);
-      woerter.forEach((wort, k) => {
-        if (k > stellen[0] && basis(wort) === 'git' && (wort.includes('/') || PFAD_SUCHE.has(erstes))) gitPfad = true;
-      });
-      if (!NUR_LESEN.has(erstes) && !EIGENE_MUSTER.has(erstes)) {
-        for (const w of woerter.slice(stellen[0] + 1)) {
-          const z = w.toLowerCase();
-          const treffer = ['push', 'merge'].find((v) => z === v || globPasst(z, v));
-          if (treffer) { argument = argument || treffer; break; }
-        }
-      }
-    }
-    // Lokale Datei oder Interpreter als Befehl, Argument mit $ oder Backtick (nur grob an ; & | Zeilenumbruch getrennt), wenn der
-    // Wert im selben Befehl entstehen kann (Bezug, Zuweisung, Setzer, Ersetzung). `cd web && ./x build --out $OUT` bleibt frei.
-    const setzt = (w) => ZUWEISUNG.test(w.replace(/^["']+/, '')) || SETZER.has(w.replace(/["']/g, '')) || w === 'printf';
-    const wertQuelle = b.ja || /\$\(|`|<\(/.test(text) || saetze(text).some(({ woerter }) => woerter.some(setzt));
-    if (streng && wertQuelle) {
-      for (const teil of trennerInZitaten(text).split(/[;&|\n]/)) {
-        const woerter = teil.trim().split(/\s+/).filter(Boolean);
-        let i = 0;
-        while (i < woerter.length && (ZUWEISUNG.test(woerter[i]) || VOR_BEFEHL.has(woerter[i]))) i++;
-        if (i >= woerter.length) continue;
-        const befehl = woerter[i].replace(/["']/g, '');
-        if ((befehl.includes('/') || INTERPRETER.test(basis(befehl))) && woerter.slice(i + 1).some((w) => /[$`]/.test(w))) ersetzt = true;
-      }
-    }
-  }
-  if (argument) return argument;
-  if (bauerShell) return '';
-  if (gitPfad && kopie) return 'push';
-  if ((bauer || definiert) && b.ja) return b.aktion || '';
-  if (ersetzt) return b.aktion || '';
-  return null;
-}
-
-/**
- * Alle Lesarten eines Befehls: `lesarten` (Befehl selbst, ohne Quoting, mit unschädlichen Trennzeichen in Anführungszeichen,
- * beides zusammen) und `texte` (dazu die entschärften Fassungen und die Fassung ohne Ersetzungen, nur zum Erkennen).
- */
-function lesartenVon(befehl) {
-  const ohne = ohneQuoting(befehl), neutral = trennerInZitaten(befehl), neutralOhne = ohneQuoting(neutral);
-  const lesarten = [...new Set([befehl, ohne, neutral, neutralOhne])];
-  const leer = ohneErsetzung(neutralOhne);
-  return { lesarten, texte: [...new Set([...lesarten, entschaerft(ohne), entschaerft(neutralOhne), leer, entschaerft(leer)])] };
-}
-
-/**
- * Lesart ohne Ersetzungen (Fix-Runde 5, nur zum Erkennen): `$(…)`, Backticks und Variablen fallen weg, so wie eine leere Ausgabe.
- * So wird `gh pr mer$(echo)ge 1` als `gh pr merge 1` erkannt.
- */
-function ohneErsetzung(text) {
-  let x = text;
-  for (let i = 0; i < 5; i++) {
-    const vorher = x;
-    x = x.replace(/\$\([^()]*\)/g, '').replace(/`[^`]*`/g, '');
-    if (x === vorher) break;
-  }
-  return x.replace(/\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*/g, '');
-}
-
-/**
- * Erkennung: regulärer Treffer (Priorität über alle Lesarten) und ob der Befehl verschleiert ist.
- * Die harmlose `git stash`-Form (nur als ganzer Befehl, `istStashBefehl`) ist weder Treffer noch verschleiert.
- */
-function analyse(befehl) {
-  const ohne = ohneQuoting(befehl);
-  if (istStashBefehl(befehl)) return { treffer: null, verschleiert: false, ohne };
-  const { lesarten, texte } = lesartenVon(befehl);
-  let treffer = null;
-  for (const [muster, aktion, stichwort] of MUSTER) {
-    if (texte.some((x) => muster.test(x))) { treffer = { stichwort, aktion }; break; }
-  }
-  const b = bezug(texte);
-  const streng = b.ja || !lockerungErlaubt(befehl);
-  const verdeckt = verschleierung(befehl, lesarten, streng);
-  const hinweis = verdeckt !== null ? verdeckt : umweg(lesartenVon(ohneDatenHeredoc(befehl)).texte, b, streng);
-  if (!treffer && hinweis !== null) {
-    const gitDa = [befehl, ohne].some((x) => /\bgit\b/i.test(x));
-    treffer = { stichwort: STICHWORT_VERSCHLEIERT, aktion: hinweis || (gitDa ? 'push' : b.aktion || 'deploy') };
-  }
-  return { treffer, verschleiert: hinweis !== null, ohne };
 }
 
 /**
@@ -627,7 +118,7 @@ function werkzeugAufruf(befehl, ausnahme) {
 function bewacht(befehl, ausnahme) {
   if (typeof befehl !== 'string' || befehl.trim() === '') return null;
   if (ausnahme !== undefined && werkzeugAufruf(befehl, ausnahme)) return null;
-  return analyse(befehl).treffer;
+  return E.erkenne(befehl);
 }
 
 /**
@@ -663,15 +154,19 @@ function skriptSha256(inhalt) {
 
 /**
  * Einfacher Befehl: höchstens 300 Zeichen, nur druckbares ASCII, keine Verkettung/Umleitung/Ersetzung, kein `$`,
- * bewacht und nicht verschleiert, kein Vorsatz (`env`, `sudo`, `sh` …) und keine Umgebungs-Zuweisung vorn,
- * bei git keine Schalter, die Ablage, Einstellungen oder ausgeführte Programme ändern; ein Skript-Pfad ohne Quoting,
- * ein Interpreter nur mit Skript-Datei (kein Schalter davor).
+ * bewacht mit festem Stichwort (Zerlegung, Aufgabe 13b) und auch für die strenge Prüfung nicht verschleiert, genau ein
+ * einfacher Befehl ohne Glob oder Klammer-Expansion, Befehlswort ohne Quoting, kein Vorsatz (`env`, `sudo`, `sh` …) und keine
+ * Umgebungs-Zuweisung vorn, bei git keine Schalter, die Ablage, Einstellungen oder ausgeführte Programme ändern; ein Skript-Pfad
+ * ohne Quoting, ein Interpreter nur mit Skript-Datei (kein Schalter davor).
  */
 function einfacherBefehl(befehl) {
   if (typeof befehl !== 'string' || befehl.length > MAX_BEFEHL || !NUR_ASCII.test(befehl)) return false;
   if (VERKETTUNG.test(befehl) || befehl.includes('$')) return false;
-  const { treffer, verschleiert, ohne } = analyse(befehl);
-  if (!treffer || verschleiert) return false;
+  const treffer = E.erkenne(befehl);
+  if (!treffer || treffer.stichwort === STICHWORT_VERSCHLEIERT || !E.einfacheZerlegung(befehl)) return false;
+  const { verschleiert, ohne } = E.analyseStreng(befehl);
+  if (verschleiert) return false;
+  if (/["'\\]/.test(normiere(befehl).split(' ')[0])) return false;
   const texte = befehl === ohne ? [befehl] : [befehl, ohne];
   for (const x of texte) {
     const erstes = normiere(x).split(' ')[0];

@@ -291,12 +291,12 @@ test('Grenzfall Zustand: kaputte Freigabe bleibt offen, nichts wirft', () => {
   assert.equal(T.ticketZustand(eintrag().ticket), 'offen');
 });
 
-test('F15/F16: ticket.cjs liest weder Umgebung noch Uhr, nur node:crypto und node:path; Werte gibt es nur hier', () => {
+test('F15/F16: ticket.cjs liest weder Umgebung noch Uhr, nur node:crypto, node:path und die Erkennung daneben; Werte gibt es nur hier', () => {
   const quelle = fs.readFileSync(new URL('../werkzeuge/ticket.cjs', import.meta.url), 'utf8');
   const code = quelle.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   assert.ok(!/process\.env/.test(code), 'process.env');
   assert.ok(!/Date\.now|new Date\(\s*\)/.test(code), 'Uhr');
-  assert.deepEqual([...code.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), ['node:crypto', 'node:path']);
+  assert.deepEqual([...code.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]), ['node:crypto', 'node:path', './befehl-erkennung.cjs']);
   assert.ok(!/process\.cwd/.test(code), 'kein Arbeitsverzeichnis des Prozesses');
   assert.ok(!/readFile|statSync|openSync/.test(code), 'kein Dateizugriff');
   assert.ok(Object.isFrozen(T.AKTIONEN));
@@ -417,7 +417,7 @@ test('Fix 2: mit git- oder Deploy-Bezug bleibt alles bewacht; keine Umgehung üb
     ['git stash push `git push origin main`', 'push'], ['netlify deploy git stash push', 'push'], ['env netlify deploy git stash push', 'push'],
     ['"git" -C stash push origin main', 'push'], ['git push origin stash', 'push'], ['git stash push | sh', 'push'], ['timeout 5 git stash push', 'push'],
     // Klammer/Glob mit Bezug
-    ['mkdir -p deploy/{a,b}', 'deploy'], ['git add src/{a,b}.ts', 'push'], ['./scripts/*.sh', 'deploy'],
+    ['./scripts/*.sh', 'deploy'], // Aufgabe 13b: Klammer nur in Argumenten (mkdir -p deploy/{a,b}, git add src/{a,b}.ts) zählt nicht mehr
   ]) assert.equal(T.bewacht(b)?.aktion, a, b);
   // alle Formen aus dem Review weiter bewacht
   for (const b of ['git {push,} origin main', 'git ${u:-push} origin main', "git $'\\x70ush' origin main", 'git$IFS$9push origin main',
@@ -457,7 +457,7 @@ test('Fix 3: $VAR und Glob werden nur bei einem einzigen, schlichten Befehl ohne
     'ls *.png', 'ls *.png *.jpg', 'cp datei{,.bak}', 'git stash push -m "vor deploy"', 'git commit -m "Fix `x`"', 'echo "`date`"'])
     assert.equal(T.bewacht(b), null, b);
   // Sicherheit vor Bequemlichkeit: mit Verkettung oder zweitem auffälligen Wort keine Lockerung mehr
-  for (const b of ['$CHROME_PATH --headless --screenshot=a.png http://x && ls *.png', 'mkdir -p x/{a,b} && cd x', '$CHROME_PATH --screenshot=$OUT x.html'])
+  for (const b of ['$CHROME_PATH --headless --screenshot=a.png http://x && ls *.png', '$CHROME_PATH --screenshot=$OUT x.html'])
     assert.ok(T.bewacht(b), b);
 });
 
@@ -488,8 +488,9 @@ test('Fix 4: Trennzeichen in Anführungszeichen erzeugen keinen git-stash-Satz m
 });
 
 test('Fix 4: -c-Werte im stash-Kopf werden nicht mehr ausgeblendet', () => {
-  for (const [b, a] of [['git -c core.fsmonitor=./scripts/deploy.sh stash', 'deploy'], ['git -c x.y=deploy stash', 'deploy'],
-    ['git -c core.fsmonitor=./scripts/deploy.sh stash push -m wip', 'push'], ['git -C deploy stash', 'deploy'], ['git --git-dir=x/.git stash push', 'push']])
+  // Aufgabe 13b: `git -c x.y=deploy stash` und `git -C deploy stash` (deploy nur als Wert) zählen nicht mehr
+  for (const [b, a] of [['git -c core.fsmonitor=./scripts/deploy.sh stash', 'deploy'],
+    ['git -c core.fsmonitor=./scripts/deploy.sh stash push -m wip', 'push'], ['git --git-dir=x/.git stash push', 'push']])
     assert.equal(T.bewacht(b)?.aktion, a, b);
 });
 
@@ -502,7 +503,8 @@ test('Fix 4: stash-Ausnahme nur bei exakter Ganzbefehl-Form, sonst normale Prüf
     assert.ok(!T.einfacherBefehl(b), 'einfach: ' + b);
   }
   // jede Abweichung von der Form → normale Prüfung (hier: push)
-  for (const b of ['git stash push -m "x" && git push origin main', 'git stash push -m "x"; true', 'git stash push -m "a" -m "b"',
+  // Aufgabe 13b: `git stash push -m "x"; true` ist zwei einfache Befehle, jeder für sich harmlos
+  for (const b of ['git stash push -m "x" && git push origin main', 'git stash push -m "a" -m "b"',
     'git stash push --message="x"', "git stash push -m 'x'", 'git stash push -m "x" -- push', 'git stash push -m "x" origin', 'git stash push -mx',
     'git stash push -m"x"', 'git stash push -m "vor deploy"\t', 'git\tstash push', 'git stash push -m "x\n"', 'git stash push -m "x\ngit push origin main"',
     'git stash push -m "!!"', 'git stash push -m "$(id)"', 'git stash push -m "`id`"', 'git stash push -m "a\\"b"', 'git stash push -m "a;b"',
@@ -650,4 +652,19 @@ test('Fix 5: erlaubte Alltagsformen bleiben unbewacht', () => {
   for (const b of ['$CHROME_PATH --headless --screenshot=a.png http://127.0.0.1:8000/', 'mkdir -p x/{a,b}', 'ls *.png', 'git stash push -m "vor deploy"',
     'git stash', 'git stash pop', 'echo "a\\;b"', 'cd web && npm test 2>&1 | tail -3', "cat <<\"EOF\" > x.md\nwe push later\nEOF"])
     assert.equal(T.bewacht(b), null, b);
+});
+
+// ───────────── Aufgabe 13b: Fehlalarme der strengen Prüfung, die die Zerlegung (Ansatz der HQ-Wache) vermeidet ─────────────
+
+test('13b: gelockert nur, wo nichts ausgeführt wird; der Umweg daneben bleibt bewacht', () => {
+  // Bis Aufgabe 13 bewacht, weil ein Wort irgendwo im Text stand; die HQ-Wache fragt hier nicht nach.
+  for (const b of ['mkdir -p deploy/{a,b}', 'git add src/{a,b}.ts', 'mkdir -p x/{a,b} && cd x', 'git -c x.y=deploy stash', 'git -C deploy stash',
+    'git stash push -m "x"; true'])
+    assert.equal(T.bewacht(b), null, b);
+  // Dieselben Formen mit einem ausgeführten Push, Merge oder Deploy
+  for (const [b, a] of [['mkdir -p deploy/{a,b} && ./deploy/{a,b}.sh', 'deploy'], ['git add src/{a,b}.ts && git {push,} origin main', 'push'],
+    ['mkdir -p x/{a,b} && cd x && git push', 'push'], ['git -c x.y=deploy push', 'push'], ['git -c x.y=deploy stash push', 'push'], ['git -C deploy merge feat/x', 'merge'],
+    ['git -C deploy stash && ./deploy.sh', 'deploy'], ['git stash push -m "x"; git push', 'push'], ['git stash push -m "x"; true; git -c "x=;" push', 'push'],
+    ['git stash push -m "x"; $X push', 'push'], ['git stash push -m "x" | sh', 'push']])
+    assert.equal(T.bewacht(b)?.aktion, a, b);
 });
