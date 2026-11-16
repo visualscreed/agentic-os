@@ -754,3 +754,29 @@ test('Fix-Runde 1: Rennen – Datei zwischen Werkzeug-Lauf und Nachlesen gefäls
     for (const w of ['Lösch alles', 'Prüf die Vorschau', 'Alles löschen']) assert.ok(!t.includes(w), 'kein Benutzertext im Protokoll: ' + w);
   } finally { await d.stopp(); }
 });
+
+test('Abschluss 1 (H1b): neuer Passkey neben einem vorhandenen → Inbox-Eintrag info im Projekt hq, Quelle Server, ohne Geheimnisse', async () => {
+  const inbox = path.join(hq, 'inbox');
+  const hinweise = () => fs.readdirSync(inbox).filter((n) => n.endsWith('.json')).map((n) => JSON.parse(fs.readFileSync(path.join(inbox, n), 'utf8')))
+    .filter((e) => e.quelle === 'server');
+  const vorher = hinweise().length;
+  const zweit = await c.richteEin('Inhaber iPad');
+  const neu = hinweise().slice(vorher);
+  assert.equal(neu.length, 1, 'genau ein Hinweis');
+  const e = neu[0];
+  assert.equal(e.art, 'info');
+  assert.equal(e.projekt, 'hq');
+  assert.equal(e.von.agent, 'cockpit');
+  assert.match(e.titel, /^Neuer Passkey registriert am \d{2}\.\d{2}\. um \d{2}:\d{2}$/);
+  const kennung = JSON.parse(fs.readFileSync(path.join(heim, '.local/share/agentic-os/c/passkeys.json'), 'utf8')).schluessel.at(-1).id;
+  assert.match(e.frage, /^Neuer Passkey „Inhaber iPad“ registriert am \d{2}\.\d{2}\.\d{4} um \d{2}:\d{2} \(jetzt \d+ Passkeys\)\. /);
+  assert.ok(e.frage.includes(`Kennung ${kennung.slice(0, 8)}`), 'Kennung (8 Zeichen) zum Entfernen');
+  assert.ok(!e.frage.includes(kennung) && !e.frage.includes(zweit.einladung), 'weder volle Passkey-Kennung noch Einladung');
+  assert.ok(!/tristan/i.test(e.titel + e.frage));
+  // Die lesende Instanz (b) schreibt nichts; die erste Einrichtung einer Instanz ist der Inhaber selbst und erzeugt keinen Hinweis.
+  const zahl = hinweise().length;
+  await b.richteEin('Zweites Gerät');
+  const erst = await starteApp(testConfig(heim, null, { schreiben: { aktiv: true, claude: process.execPath }, zustand: path.join(heim, '.local/share/agentic-os/erst') }), { bote: OHNE_BOTE });
+  try { await erst.richteEin(); } finally { await erst.stopp(); }
+  assert.equal(hinweise().length, zahl);
+});

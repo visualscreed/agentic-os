@@ -29,7 +29,7 @@ import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, cspEntwurf, MIME } from '
 import { ausschlussGrund, ENDUNGEN, MAX_BYTES, leseRegister, markeZeit } from '../gemeinsam.mjs';
 import { schreibenErlaubt } from '../schreiben/tor.mjs';
 import { erstelleSchreibRouten } from '../schreiben/routen.mjs';
-import { erstelleInboxSchreiber, echtListe, AUFTRAEGE_ECHT, ANTWORTEN_ECHT } from '../schreiben/inbox.mjs';
+import { erstelleInboxSchreiber, echtListe, passkeyHinweisText, AUFTRAEGE_ECHT, ANTWORTEN_ECHT } from '../schreiben/inbox.mjs';
 import { erstelleZustellung } from '../schreiben/zustellung.mjs';
 import { erstelleBote, boteEinstellungen } from '../schreiben/bote.mjs';
 import { reichereAn } from '../schreiben/kern.mjs';
@@ -259,6 +259,13 @@ export function erstelleApp(config, opts = {}) {
       if (!r.ok) { log.warn('registrierung_abgelehnt', { grund: r.grund }); return sendeJson(req, res, 400, { fehler: r.grund }); }
       if (mitEinladung.ok && !mitSitzung && !verbraucheEinladung(zustand, k.einladung, uhr)) { passkeys.entferne(r.id); return sendeJson(req, res, 403, { fehler: 'einladung_benutzt' }); }
       log.info('passkey_angelegt', { anzahl: r.anzahl });
+      // Abschluss 1 (H1b): Kommt ein Passkey zu vorhandenen hinzu, steht das sofort in der Inbox (nur die schreibende Instanz;
+      // die allererste Einrichtung ist der Inhaber selbst). Ein Fehler dabei hält die Registrierung nicht auf, steht aber im Protokoll.
+      if (r.anzahl > 1 && schreibenErlaubt(config)) {
+        const p = passkeys.liste().find((x) => x.kennung === r.id.slice(0, 8));
+        const h = p ? await schreiber.passkeyHinweis(passkeyHinweisText({ name: p.name, kennung: p.kennung, zeit: uhr(), anzahl: r.anzahl })) : { ok: false, code: 'fehlt' };
+        log[h.ok ? 'info' : 'warn']('passkey_hinweis', { ergebnis: h.ok ? 'ok' : h.code });
+      }
       if (mitSitzung) return sendeJson(req, res, 200, { ok: true, anzahl: r.anzahl });
       merkeBesuch();
       const token = sitzungen.neu(ctx.login, { registrieren_bis: uhr() + 10 * 60 * 1000, passkey: r.id });

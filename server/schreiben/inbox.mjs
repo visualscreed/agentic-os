@@ -83,6 +83,22 @@ function merkeWennGleich(zustand, log, name, art, roh, erwartet) {
 }
 
 /**
+ * Abschluss 1 (H1b): Titel und Text des Hinweises zu einem neuen Passkey. Nur Name (vom Server bereinigt), Zeit (Ortszeit des
+ * Servers), Zahl der Passkeys und die 8-stellige Kennung, die das Kommando `passkeys` zeigt – nie die volle Kennung, nie ein Token.
+ */
+export function passkeyHinweisText({ name, kennung, zeit, anzahl }) {
+  const d = new Date(zeit);
+  const p = (n) => String(n).padStart(2, '0');
+  const tag = `${p(d.getDate())}.${p(d.getMonth() + 1)}.`;
+  const uhr = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  return {
+    titel: `Neuer Passkey registriert am ${tag} um ${uhr}`,
+    text: `Neuer Passkey „${name}“ registriert am ${tag}${d.getFullYear()} um ${uhr} (jetzt ${anzahl} Passkeys). `
+      + `Warst du das nicht, gib kein Ticket frei und entferne ihn am Server mit dem Kommando passkeys --entfernen (Kennung ${kennung}).`,
+  };
+}
+
+/**
  * abh: { config, kind, zustand, log? }. Jede Methode liefert Promise<{ ok: true, id } | { ok: false, code }>;
  * code: geheimnis | gesperrt | konflikt | frage_geaendert | zeitfenster | nicht_gefunden | eingabe | werkzeug.
  */
@@ -147,6 +163,17 @@ export function erstelleInboxSchreiber({ config, kind, zustand, log = null }) {
       const g = typeof grund === 'string' ? grund.trim() : '';
       const r = await rufe(['ticket-ablehnung', id, ...(g ? ['--grund', g] : [])]);
       return r.code ? falsch(r.code) : { ok: true, id };
+    },
+
+    /**
+     * Abschluss 1 (H1b): Hinweis „Neuer Passkey registriert“ als info im Projekt hq (Quelle server, Absender cockpit), damit der
+     * Inhaber eine fremde Registrierung sofort sieht. `titel` und `text` baut passkeyHinweisText (nur Name, Zeit, Zahl, Kurzkennung).
+     */
+    async passkeyHinweis({ titel, text }) {
+      if (typeof titel !== 'string' || !titel || typeof text !== 'string' || !text) return falsch('eingabe');
+      const r = await rufe(['info', '--agent', 'cockpit', '--projekt', 'hq', '--quelle', 'server', '--kurz', 'neuer-passkey', '--titel', titel, '--text', text]);
+      if (r.code) return falsch(r.code);
+      return istKennung(r.aus) ? { ok: true, id: r.aus } : falsch('werkzeug');
     },
 
     async ticketZurueck(id) {
