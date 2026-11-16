@@ -473,6 +473,12 @@ test('Projekt: Zähler „warten auf dich“ nur über wartet – ein offener Au
   assert.match(pa, /offenFuer\(k, slug\)/); assert.match(pa, /naechsteKarte\(k, halt, slug\)/);
   assert.match(fs.readFileSync(path.join(WEB, 'src/components/ProjektSheet.tsx'), 'utf8'), /<ProjektArbeit slug=\{p\.slug\} mitAuftrag \/>/);
 });
+test('Stile ohne tote Klasse fokus__offen (Fix-Welle 12): keine Regel in den Stildateien, keine Verwendung in TSX', () => {
+  const stile = path.join(WEB, 'src/styles');
+  for (const f of fs.readdirSync(stile).filter((n) => n.endsWith('.css'))) {
+    assert.ok(!fs.readFileSync(path.join(stile, f), 'utf8').includes('fokus__offen'), `${f} enthält noch fokus__offen`);
+  }
+});
 test('Auftrag an ein gesperrtes oder unbekanntes Ziel (400 ziel): eigener Text, kein „Erneut senden“', () => {
   const f = W.fehlerText({ status: 400, code: 'ziel' });
   assert.equal(f.text, 'Nicht gesendet: An dieses Ziel kann das Cockpit keine Aufträge schicken. Dein Text ist noch da.');

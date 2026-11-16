@@ -69,8 +69,6 @@
 .fokus__details { flex: none; display: inline-flex; align-items: center; gap: 1px; min-height: 44px; padding: 0 6px 0 10px; border-radius: 12px; font-size: 13px; font-weight: 560; color: var(--ink-2); }
 .fokus__x { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); }
 @media (hover: hover) { .fokus__details:hover, .fokus__x:hover { background: var(--panel-2); color: var(--ink); } }
-.fokus__offen { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0 12px 6px; padding: 0 12px; border-radius: 14px; font-size: 13px; color: var(--ink); background: color-mix(in srgb, var(--s-wartet) 14%, transparent); border: 1px solid color-mix(in srgb, var(--s-wartet) 34%, transparent); }
-.fokus__offen span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fokus__offen b { font-weight: 640; }
 .fokus__liste { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 8px 16px; scrollbar-width: thin; }
 .fokus__h { display: flex; align-items: center; gap: 8px; margin: 12px 8px 4px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
 .fokus__h span { font-family: var(--mono); letter-spacing: 0; padding: 0 6px; border-radius: 8px; background: var(--panel-2); color: var(--ink-2); }

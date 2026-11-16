@@ -95,7 +95,6 @@
 .fokus__karte--agent .dot { background: var(--c-ink); }
 .fokus__detail { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .fokus__meta { font-size: 13px; color: var(--ink-3); }
-.fokus__offen { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 4px; font-size: 14px; font-weight: 560; color: var(--ink); } .fokus__offen span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fokus__offen small { font-size: 12px; font-weight: 700; }
 .fokus__pager { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); margin-top: 6px; }
 .pg { --c: var(--s-still); --c-ink: var(--s-still-ink); width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; font-weight: 640; color: var(--c-ink); border: 2px solid var(--c); background: transparent; transition: background-color .15s, transform .1s; }
 .pg:active { transform: scale(.94); }
