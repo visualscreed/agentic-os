@@ -129,7 +129,7 @@ test('Ablauf: antwort → erledigt, Verlauf und Version zählen mit; zurueck; of
   assert.equal(e.status, 'beantwortet'); assert.equal(e.version, 2);
   assert.equal(e.antwort.option, 'b'); assert.equal(e.antwort.von, 'inhaber'); assert.equal(e.antwort.kanal, 'app');
   assert.match(inboxKommando(heim, ['offen', '--projekt', 'beta']).aus, /BEANTWORTET[\s\S]*Nimm B/);
-  assert.equal(inboxKommando(heim, ['antwort', id, '--text', 'x', '--option', 'gibtsnicht']).code, 1);
+  assert.equal(inboxKommando(heim, ['antwort', id, '--text', 'x', '--option', 'gibtsnicht']).code, 4, 'schon beantwortet: Konflikt vor der Optionsprüfung (Fix-Runde 5, Task 8)');
   assert.equal(inboxKommando(heim, ['erledigt', id, '--agent', 'coder', '--notiz', 'umgesetzt']).code, 0);
   e = lies(id);
   assert.equal(e.status, 'erledigt'); assert.equal(e.version, 3); assert.equal(e.verlauf.length, 3);
@@ -476,7 +476,7 @@ describe('Phase 2: Aufträge, Bezug, Ticket', () => {
     assert.equal(lies(mitTicket('git push origin main')).ticket.skript_sha256, undefined);
   });
 
-  test('Antwort nur mit Option übernimmt die Beschriftung; Kanal cockpit nur aus offen; Ticket und Auftrag nicht beantwortbar', () => {
+  test('Antwort nur mit Option übernimmt die Beschriftung; Antwort nur aus offen (kein Kanal überschreibt); Ticket und Auftrag nicht beantwortbar', () => {
     const id = ik(['frage', '--agent', 'coder', '--projekt', 'alpha', '--titel', 'Welche?', '--text', 'A oder B?', '--option', 'a=Variante A', '--option', 'b=Variante B']).aus;
     assert.equal(ik(['antwort', id, '--kanal', 'cockpit']).code, 2, 'weder Text noch Option');
     const ant = ik(['antwort', id, '--option', 'a', '--kanal', 'cockpit', '--erwartet-version', '1']);
@@ -485,11 +485,15 @@ describe('Phase 2: Aufträge, Bezug, Ticket', () => {
     assert.deepEqual([e.antwort.text, e.antwort.option, e.antwort.kanal, e.antwort.von, e.version], ['Variante A', 'a', 'cockpit', 'inhaber', 2]);
     assert.equal(ik(['antwort', id, '--text', 'Doch B', '--kanal', 'cockpit']).code, 4);
     assert.equal(lies(id).antwort.text, 'Variante A');
-    assert.equal(ik(['antwort', id, '--text', 'Doch B', '--kanal', 'app']).code, 0, 'Kanal app darf eine Antwort weiterhin ändern');
+    // Fix-Runde 5 (Task 8, A): keine Antwort lässt sich überschreiben, auch nicht mit Kanal app (Code 4 wie der Konflikt)
+    assert.equal(ik(['antwort', id, '--text', 'Doch B', '--kanal', 'app']).code, 4, 'Kanal app überschreibt keine Antwort mehr');
+    assert.deepEqual([lies(id).antwort.text, lies(id).antwort.kanal, lies(id).status], ['Variante A', 'cockpit', 'beantwortet']);
     const leer = ik(['frage', '--agent', 'coder', '--projekt', 'alpha', '--titel', 'Leer?', '--text', 'x', '--option', 'a=A']).aus;
     assert.equal(ik(['antwort', leer, '--text', '', '--option', 'a', '--kanal', 'cockpit']).code, 0, 'leerer Text zählt als kein Text');
     assert.equal(lies(leer).antwort.text, 'A');
-    assert.equal(ik(['antwort', leer, '--option', 'z', '--kanal', 'app']).code, 1, 'unbekannte Option ohne Text');
+    const leer2 = ik(['frage', '--agent', 'coder', '--projekt', 'alpha', '--titel', 'Leer 2?', '--text', 'x', '--option', 'a=A']).aus;
+    assert.equal(ik(['antwort', leer2, '--option', 'z', '--kanal', 'app']).code, 1, 'unbekannte Option ohne Text');
+    assert.equal(ik(['antwort', leer, '--option', 'a', '--kanal', 'app']).code, 4, 'schon beantwortet: Konflikt');
     const tid = mitTicket('git push origin feat/antwort');
     const aid = ik(['auftrag', '--projekt', 'alpha', '--quelle', 'cockpit', '--text', 'Bitte prüfen']).aus;
     assert.equal(ik(['antwort', tid, '--text', 'ja', '--kanal', 'app']).code, 2);

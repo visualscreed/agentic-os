@@ -1075,8 +1075,9 @@ function hauptprogramm(argv, { eingabe = leseStdin } = {}) {
     const e = aendere(ctx.inbox, id, ctx.slugs, ctx.sperrworte, (x) => {
       if (x.ticket) throw new Abbruch('Freigaben mit Ticket werden nur im Cockpit mit Passkey beantwortet.', 2);
       if (x.art === 'auftrag') throw new Abbruch('Ein Auftrag bekommt keine Antwort, sondern ein Ergebnis (--bezug).', 2);
-      if (kanal === 'cockpit' && x.status !== 'offen') throw new Abbruch(`Eintrag ist schon ${x.status}.`, 4);
-      if (x.status !== 'offen' && x.status !== 'beantwortet') throw new Abbruch(`Eintrag ist schon ${x.status}.`, 1);
+      // Eine Antwort gibt es nur aus „offen“ – über jeden Kanal. Sonst könnte ein Agent die Antwort des Inhabers mit
+      // --kanal app überschreiben (Task 8, Fix-Runde 5). Code 4 = Konflikt (der Server meldet 409).
+      if (x.status !== 'offen') throw new Abbruch(`Eintrag ist schon ${x.status}.`, 4);
       const gewaehlt = (x.optionen || []).find((o) => o.id === option);
       if (!text && !gewaehlt) throw new Abbruch(`Option „${option}“ gibt es nicht.`, 1);
       x.antwort = { text: text || gewaehlt.label, option, von, kanal, zeit };
@@ -1157,7 +1158,8 @@ function hauptprogramm(argv, { eingabe = leseStdin } = {}) {
       try { e = JSON.parse(fs.readFileSync(path.join(ctx.inbox, name), 'utf8')); } catch { continue; }
       if (pruefeEintrag(e, { slugs: ctx.slugs, dateiname: name, sperrworte: ctx.sperrworte }).length) continue;
       if (!['offen', 'beantwortet'].includes(e.status)) continue;
-      if (opt.projekt && e.projekt !== opt.projekt) continue;
+      // --projekt hq zeigt auch Einträge, deren Ziel nach der Ziel-Regel das HQ ist (Frage aus dem HQ-Ordner), wie der Hook (Task 8, Fix-Runde 5)
+      if (opt.projekt && e.projekt !== opt.projekt && !(opt.projekt === 'hq' && zielSlug(e, register, o.hq) === 'hq')) continue;
       liste.push(normalisiere(e));
     }
     liste.sort((a, b) => (a.status === b.status ? a.erstellt.localeCompare(b.erstellt) : a.status === 'beantwortet' ? -1 : 1));
