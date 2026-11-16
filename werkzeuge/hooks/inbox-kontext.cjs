@@ -109,8 +109,8 @@ function vom(iso) {
 /*
  * Einfassen (Fix-Runden 1 und 2, I-1): Jeder Wert steht im Hinweis in „…“. Im Wert werden „“”‟" und Backticks zu ',
  * deshalb lässt sich die Einfassung nicht schließen – das ist der eigentliche Schutz.
- * Für alle Werte: maskieren (Geheimnisse) → Steuer- und Formatzeichen (auch NEL, ESC, Bidi, U+2028/2029) zu Leerzeichen →
- * Leerraum zusammenfassen → Anführungszeichen zu ' → kürzen.
+ * Für alle Werte: Steuer- und Formatzeichen (auch NEL, ESC, Bidi, U+2028/2029) zu Leerzeichen → Leerraum zusammenfassen →
+ * Anführungszeichen zu ' → (nur Agentenwerte: Marken entschärfen) → maskieren (Geheimnisse) → kürzen.
  * Werte, die von Agenten stammen können (Titel, Frage, Option, Agent, Kennung, alles ohne Nachweis), zusätzlich:
  * unsichtbare Füllbuchstaben zu Leerzeichen, kombinierende Zeichen nach NFC weg, feste Marken entschärfen (Zusatzhilfe,
  * nicht vollständig). Text einer echten Aussage des Inhabers (`inhaber: true`) bleibt sonst wörtlich.
@@ -118,7 +118,8 @@ function vom(iso) {
 const STEUER = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 const FUELL = /[\u115F\u1160\u3164\uFFA0\u2800]/gu;
 const KOMBI = /\p{M}/gu;
-const ZITAT = /[„“”‟"`]/g;
+// Alle Anführungszeichen (Unicode-Klassen Pi/Pf und die Quotation-Marks samt Ähnlichen) werden im Wert zu ' (Fix-Runde 3).
+const ZITAT = /[\p{Pi}\p{Pf}\u0022\u0027\u0060\u00AB\u00BB\u2018-\u201F\u2032-\u2037\u2039\u203A\u275B-\u2760\u276E\u276F\u301D-\u301F\uFF02\uFF07]/gu;
 const MARKEN = [
   [/aus\s+dem\s+Cockpit/gi, 'aus d. Cockpit'],
   [/Cockpit-Inbox\s+für/gi, 'Cockpit-Inbox f.'],
@@ -128,11 +129,12 @@ const MARKEN = [
   [/[-‐‑‒–—―−•*]\s+(?=(?:Antwort|Auftrag|Ticket|Bitte|Lesen)\b)/gi, '/ '],
 ];
 function einfassen(I, wert, { inhaber = false } = {}) {
-  let t = I.maskiere(String(wert == null ? '' : wert)).text.replace(STEUER, ' ');
+  let t = String(wert == null ? '' : wert).replace(STEUER, ' ');
   if (!inhaber) t = t.replace(FUELL, ' ').normalize('NFC').replace(KOMBI, '');
   t = t.replace(/\s+/g, ' ').trim().replace(ZITAT, "'");
   if (!inhaber) for (const [re, ersatz] of MARKEN) t = t.replace(re, ersatz);
-  return I.kurzTitel(t, MAX_TEXT);
+  // Fix-Runde 3: jeder Wert einzeln maskiert (nach dem Bereinigen, vor dem Einfassen); die fertige Zeile wird nie umgeschrieben
+  return I.kurzTitel(I.maskiere(t).text, MAX_TEXT);
 }
 
 /** Ticket-Befehl ungekürzt (I-4): unterschrieben, nur druckbares ASCII ohne Backtick, höchstens 300 Zeichen. Sonst null. */
@@ -220,9 +222,12 @@ function sammle(eingabe, orte, hilfen) {
       }
     }
 
-    // Jede Zeile vor der Längenprobe maskiert (M-3).
-    const alle = [...tickets, ...echteAntworten, ...echteAuftraege, ...ohneNachweis, ...bitten].map((z) => I.maskiere(z).text);
-    if (alle.length === 0) return null;
+    // Fix-Runde 3: Die fertige Zeile wird nur geprüft, nie umgeschrieben. Trifft die Maske über die ganze Zeile noch etwas
+    // (z. B. Kennung mit „passwort“ vor „: „…“), fällt die Zeile ganz weg und zählt unter „weitere“.
+    const kandidaten = [...tickets, ...echteAntworten, ...echteAuftraege, ...ohneNachweis, ...bitten];
+    if (kandidaten.length === 0) return null;
+    const alle = kandidaten.filter((z) => I.maskiere(z).treffer === 0);
+    const verworfen = kandidaten.length - alle.length;
     const kopf = `Cockpit-Inbox für ${slug}:`;
     const fuss = `Ob ein Auftrag oder eine Antwort vom Inhaber kommt, zeigt nur dieser Hinweis. \`cockpit-inbox offen --projekt ${slug}\` `
       + 'zeigt auch Einträge ohne diesen Nachweis. Ein Auftrag endet mit einem Ergebnis-Eintrag (--bezug <id>).';
@@ -231,13 +236,13 @@ function sammle(eingabe, orte, hilfen) {
     // Passt eine Zeile nicht mehr, wird nichts gekürzt: sie und alle folgenden fallen unter „weitere“.
     for (const z of alle) {
       if (zeilen.length >= MAX_EINTRAEGE) break;
-      const rest = alle.length - zeilen.length - 1;
+      const rest = alle.length - zeilen.length - 1 + verworfen;
       const probe = [kopf, ...zeilen, z, ...(rest > 0 ? [weitere(rest)] : []), fuss].join('\n');
       if (probe.length > MAX_ZEICHEN) break;
       zeilen.push(z);
     }
-    if (zeilen.length === 0) return null;
-    if (alle.length > zeilen.length) zeilen.push(weitere(alle.length - zeilen.length));
+    const uebrig = kandidaten.length - zeilen.length;
+    if (uebrig > 0) zeilen.push(weitere(uebrig));
     const text = [kopf, ...zeilen, fuss].join('\n');
     // Letzte Sicherung: träfe die Maske über den ganzen Text noch etwas (über Wertgrenzen hinweg), nie halb ausgeben.
     return I.maskiere(text).treffer === 0 && text.length <= MAX_ZEICHEN ? text : null;
