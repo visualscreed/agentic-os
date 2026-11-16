@@ -21,7 +21,8 @@ import { FehlerZeile, KurzFeld, ZielKapsel, ZielMarke, ZustellZeile, useSchreibe
  *  den Fokus an das echte Feld weiter, sobald Ebene bzw. Blatt stehen. Liegt einmal in „Heute“. */
 export const ERSATZ_ID = 'auftrag-ersatz';
 export function ErsatzFeld() {
-  return <input id={ERSATZ_ID} className="sr-only" type="text" inputMode="text" tabIndex={-1} aria-hidden="true" autoComplete="off" />;
+  // Nicht aria-hidden: es ist fokussierbar (nur per Skript, tabIndex -1) und trägt dasselbe Label wie das echte Feld.
+  return <input id={ERSATZ_ID} className="sr-only" type="text" inputMode="text" tabIndex={-1} aria-label="Was soll passieren?" autoComplete="off" />;
 }
 const beruehrung = () => matchMedia('(pointer: coarse)').matches;
 
@@ -45,12 +46,16 @@ export function PlusKnopf({ art, ziel: slug, form = art === 'hq' ? 'rund' : 'gla
   return <button type="button" className={`btn btn-glass plus-projekt ${className}`.trim()} onClick={los} aria-keyshortcuts="A" tabIndex={tabIndex}><Icon name="plus" size={18} />Aufgabe<span className="sr-only"> {an}</span></button>;
 }
 
-/** Eingabe für einen Auftrag. Das Ziel steht fest (kommt vom Ort, an dem „+“ getippt wurde). */
-export function AuftragFeld({ ziel, onZu, autoFocus = false }: { ziel: string; onZu: () => void; autoFocus?: boolean }) {
+/** Eingabe für einen Auftrag. Das Ziel steht fest (kommt vom Ort, an dem „+“ getippt wurde). `ruf` = Zähler des „+“: Ein erneutes „+“
+ *  baut die Eingabe nicht neu auf (der Entwurf bleibt), sondern zeigt nach dem Senden wieder ein leeres Feld; den Fokus setzt „Heute“.
+ *  Der Entwurf liegt je Ziel im App-Zustand (leseEntwurf/setzeEntwurf) und übersteht das Schließen von Blatt oder Fokus-Ebene. */
+export function AuftragFeld({ ziel, ruf, onZu, autoFocus = false }: { ziel: string; ruf: number; onZu: () => void; autoFocus?: boolean }) {
   const { darf } = useSchreiben();
   const { neuLaden } = useDaten();
+  const { leseEntwurf, setzeEntwurf } = useApp();
   const k = useKern();
-  const [text, setText] = useState('');
+  const [text, setTextZustand] = useState(() => leseEntwurf(ziel));
+  const setText = (t: string) => { setTextZustand(t); setzeEntwurf(ziel, t); };
   const [phase, setPhase] = useState<'entwurf' | 'sendet'>('entwurf');
   const [fehler, setFehler] = useState<SendeFehler | null>(null);
   const [leer, setLeer] = useState(false);
@@ -60,6 +65,13 @@ export function AuftragFeld({ ziel, onZu, autoFocus = false }: { ziel: string; o
   const nein = useRef<HTMLButtonElement>(null);
   const huelle = useRef<HTMLElement>(null);
   useEffect(() => { if (verwerfen) nein.current?.focus(); }, [verwerfen]);
+  // Erneutes „+“ nach dem Senden: wieder eine leere Eingabe (wie „Weitere Aufgabe“); ein Entwurf bleibt unberührt
+  const ruf0 = useRef(ruf);
+  useEffect(() => {
+    if (ruf === ruf0.current) return; ruf0.current = ruf;
+    if (gesendet) { setGesendet(null); setRunde((n) => n + 1); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ruf]);
   if (!darf) return null;
   const sendet = phase === 'sendet';
   // Eintrag aus dem Kern (Zustellung wird nachgeladen), bis dahin die Antwort des Servers
@@ -71,7 +83,7 @@ export function AuftragFeld({ ziel, onZu, autoFocus = false }: { ziel: string; o
     if (pruefung === 'leer') { setLeer(true); return; }
     if (pruefung) return; // zu lang: das Feld nimmt nicht mehr als MAX_ZEICHEN an
     setFehler(null); setLeer(false); setVerwerfen(false); setPhase('sendet');
-    try { const r = await schreiben.auftrag({ ziel, text: text.trim() }); setGesendet(r.eintrag); neuLaden(); }
+    try { const r = await schreiben.auftrag({ ziel, text: text.trim() }); setGesendet(r.eintrag); setTextZustand(''); setzeEntwurf(ziel, ''); neuLaden(); }
     catch (x) { setFehler(fehlerText(x)); }
     finally { setPhase('entwurf'); }
   };
@@ -108,7 +120,7 @@ export function AuftragFeld({ ziel, onZu, autoFocus = false }: { ziel: string; o
           <Icon name="alert" size={18} />
           <div className="zust__t"><b>Entwurf verwerfen?</b>
             <span className="zust__aktionen">
-              <button type="button" className="btn btn-glass zust__btn" onClick={onZu}>Ja, verwerfen</button>
+              <button type="button" className="btn btn-glass zust__btn" onClick={() => { setzeEntwurf(ziel, ''); onZu(); }}>Ja, verwerfen</button>
               <button ref={nein} type="button" className="btn btn-glass zust__btn" onClick={() => { setVerwerfen(false); zurueckInsFeld(); }}>Nein</button>
             </span>
           </div>

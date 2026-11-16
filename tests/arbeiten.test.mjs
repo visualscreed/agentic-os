@@ -393,3 +393,41 @@ test('Nur lesen: kein „+“, keine Taste A, Kapsel „Nur lesen“; bis Aufgab
   assert.match(o3, /<PlusKnopf art="hq"/);
   assert.match(fs.readFileSync(path.join(WEB, 'src/orbit/Stage.tsx'), 'utf8'), /darf && <div className="core-plus-box"><PlusKnopf art="hq" className="core-plus" \/><\/div>/);
 });
+
+// ---------- Fix-Runde 1 (Aufgabe 11) ----------
+test('Auftrag-Ruf: nur ein neues „+“ öffnet; „Heute“ startet mit dem aktuellen Zähler (kein Wiederöffnen beim Zurückkommen)', () => {
+  assert.equal(W.auftragRufStart(null), 0);
+  assert.equal(W.auftragRufStart({ ziel: 'hq', n: 4 }), 4);
+  assert.equal(W.auftragRufNeu({ ziel: 'hq', n: 4 }, W.auftragRufStart({ ziel: 'hq', n: 4 })), false, 'zurück auf „Heute“: nichts öffnet sich');
+  assert.equal(W.auftragRufNeu({ ziel: 'hq', n: 5 }, 4), true);
+  assert.equal(W.auftragRufNeu(null, 4), false);
+  const h = fs.readFileSync(path.join(WEB, 'src/views/Heute.tsx'), 'utf8');
+  assert.match(h, /useRef\(W?\.?auftragRufStart\(auftrag\)\)|useRef\(auftragRufStart\(auftrag\)\)/);
+  assert.match(h, /auftragRufNeu\(auftrag, auftragN\.current\)/);
+});
+test('Entwurf je Ziel: holen, setzen, leeren; erneutes „+“ mountet die Eingabe nicht neu; Schließen des Orts behält den Entwurf', () => {
+  let m = new Map();
+  assert.equal(W.entwurfVon(m, 'hq'), '');
+  m = W.mitEntwurf(m, 'hq', 'Prüf die Sicherung');
+  const m2 = W.mitEntwurf(m, 'alpha', 'Spam prüfen');
+  assert.equal(W.entwurfVon(m2, 'hq'), 'Prüf die Sicherung');
+  assert.equal(W.entwurfVon(m2, 'alpha'), 'Spam prüfen');
+  assert.equal(W.entwurfVon(m, 'alpha'), '', 'unveränderlich: alte Map bleibt');
+  const leer = W.mitEntwurf(m2, 'hq', '');
+  assert.equal(leer.has('hq'), false, 'leerer Text löscht den Eintrag');
+  assert.equal(W.entwurfVon(leer, 'alpha'), 'Spam prüfen');
+  assert.equal(W.mitEntwurf(m2, 'hq', 'Prüf die Sicherung'), m2, 'gleicher Text: dieselbe Map (kein neues Rendern)');
+  for (const f of ['views/Heute.tsx', 'components/arbeiten/ProjektArbeit.tsx'])
+    assert.doesNotMatch(fs.readFileSync(path.join(WEB, 'src', f), 'utf8'), /<AuftragFeld[^>]*key=/, f + ': kein Remount per key');
+  const au = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Auftrag.tsx'), 'utf8');
+  assert.match(au, /useState\(\(\) => leseEntwurf\(ziel\)\)/); assert.match(au, /setzeEntwurf\(ziel, ''\)/);
+  assert.match(fs.readFileSync(path.join(WEB, 'src/app/AppContext.tsx'), 'utf8'), /entwurfVon\(entwuerfe\.current, ziel\)/);
+  const pa = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/ProjektArbeit.tsx'), 'utf8');
+  assert.match(pa, /useEffect\(\(\) => \(\) => \{[^}]*schliesseAuftrag/, 'Blatt zu, Projektwechsel, Fokus-Ebene verlassen: Eingabe zu, Entwurf bleibt');
+  assert.match(fs.readFileSync(path.join(WEB, 'src/views/Heute.tsx'), 'utf8'), /useEffect\(\(\) => \(\) => schliesseAuftrag\(\), \[schliesseAuftrag\]\)/);
+});
+test('Ersatzfeld: fokussierbar für den iOS-Kniff, aber nicht zugleich aria-hidden', () => {
+  const au = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Auftrag.tsx'), 'utf8');
+  const feld = /<input id=\{ERSATZ_ID\}[^>]*\/>/.exec(au)[0];
+  assert.doesNotMatch(feld, /aria-hidden/); assert.match(feld, /tabIndex=\{-1\}/); assert.match(feld, /aria-label="/);
+});

@@ -3,7 +3,7 @@
 // bearbeitete Karte bleibt stehen, bis „Weiter zur nächsten“ getippt wird), „N weitere in der Inbox“ und „Unterwegs“ dieses Projekts.
 // Ersetzt den Hinweis „N Fragen warten“ aus D1j. Gezählt wird nur über `wartet` (offenFuer): Aufträge und Infos warten nie auf dich.
 // Ein Einmal-Ticket steht bis zur Freigabe im Cockpit (Aufgabe 12) nur lesend da.
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useApp } from '../../app/AppContext';
 import { useKern } from '../../data/Daten';
 import { offenFuer } from '../../data/ableitungen';
@@ -18,6 +18,10 @@ export function ProjektArbeit({ slug, mitAuftrag }: { slug: string; mitAuftrag: 
   const k = useKern();
   const { auftrag, schliesseAuftrag } = useApp();
   const hid = useId();
+  // Blatt schließen, Projekt wechseln, Fokus-Ebene verlassen: die Eingabe dieses Projekts schließt mit (der Entwurf bleibt im App-Zustand),
+  // sonst stünde sie beim nächsten Öffnen ungefragt wieder offen da. Gelesen wird der Zustand beim Aufräumen, nicht beim Aufbau.
+  const jetzt = useRef({ auftrag, schliesseAuftrag }); jetzt.current = { auftrag, schliesseAuftrag };
+  useEffect(() => () => { const { auftrag: a, schliesseAuftrag: zu } = jetzt.current; if (mitAuftrag && a?.ziel === slug) zu(); }, [slug, mitAuftrag]);
   // Die Karte, an der gerade gearbeitet wird, bleibt stehen (auch nach dem Senden), bis „Weiter“ getippt wird
   const [halt, setHalt] = useState<string | null>(null);
   const [warnung, setWarnung] = useState<{ id: string; text: string } | null>(null);
@@ -29,7 +33,7 @@ export function ProjektArbeit({ slug, mitAuftrag }: { slug: string; mitAuftrag: 
   const halte = () => { if (!halt && erste) setHalt(erste.id); };
   return (
     <div className="parb">
-      {mitAuftrag && auftrag?.ziel === slug && <AuftragFeld key={auftrag.n} ziel={slug} onZu={schliesseAuftrag} autoFocus />}
+      {mitAuftrag && auftrag?.ziel === slug && <AuftragFeld ziel={slug} ruf={auftrag.n} onZu={schliesseAuftrag} autoFocus />}
       {erste && (
         <section className="parb__wartet" aria-labelledby={hid} onPointerDownCapture={halte} onFocusCapture={halte} onClickCapture={halte}>
           <h3 className="parb__h" id={hid}>{fertig ? 'Erledigt' : offene.length <= 1 ? 'Wartet auf dich' : `${offene.length} warten auf dich`}{f && <small className={f.over ? 'is-danger' : 'is-acc'}>{f.short}</small>}</h3>

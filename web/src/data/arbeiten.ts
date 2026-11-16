@@ -20,6 +20,21 @@ export function auftragZiel(ort: AuftragOrt): string {
 /** F12: Antwortfeld nur bei offenen Fragen, Freigaben und Infos ohne Ticket; Aufträge bekommen keine Antwort. */
 export const kannAntworten = (e: InboxEintrag): boolean => e.status === 'offen' && !e.ticket && e.art !== 'auftrag';
 
+/** Ruf von „+“ (App-Zustand `auftrag`, n zählt bei jedem „+“ hoch): „Heute“ merkt sich beim Aufbau den aktuellen Zähler
+ *  (auftragRufStart), damit eine noch offene Eingabe beim Zurückkommen nicht von selbst Ebene oder Blatt öffnet; nur ein neues „+“ zählt. */
+export const auftragRufStart = (auftrag: { n: number } | null): number => auftrag?.n ?? 0;
+export const auftragRufNeu = (auftrag: { n: number } | null, gesehen: number): boolean => !!auftrag && auftrag.n !== gesehen;
+
+/** Entwurf einer Aufgabe je Ziel ('hq' oder Projekt-Slug), im App-Zustand gehalten: Schließen von Blatt oder Fokus-Ebene, Projektwechsel
+ *  und ein erneutes „+“ verlieren ihn nicht. Leerer Text löscht den Eintrag; die Map wird nie verändert, nur ersetzt. */
+export const entwurfVon = (entwuerfe: ReadonlyMap<string, string>, ziel: string): string => entwuerfe.get(ziel) ?? '';
+export function mitEntwurf(entwuerfe: ReadonlyMap<string, string>, ziel: string, text: string): ReadonlyMap<string, string> {
+  if (entwurfVon(entwuerfe, ziel) === text) return entwuerfe;
+  const neu = new Map(entwuerfe);
+  if (text) neu.set(ziel, text); else neu.delete(ziel);
+  return neu;
+}
+
 /** „Als Nächstes“ bzw. „Wartet auf dich“ im Projekt (optional nur dieses Projekt): erste Karte. Die Karte, die gerade bearbeitet wird
  *  (`gehalten`), bleibt vorn, auch wenn sie nach dem Senden nicht mehr wartet – bis „Weiter zur nächsten“; sonst die erste aus `wartet`
  *  (offenes Ticket vor Überfälligem). Aufträge stehen hier nie, auch nicht gehalten. */

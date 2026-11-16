@@ -19,7 +19,7 @@ import { MoodToggle, SysButton, SysLine } from '../components/Chrome';
 import { AntwortFeld, AntwortKachel, OptionenLesen } from '../components/arbeiten/Antwort';
 import { AuftragFeld, ErsatzFeld, ERSATZ_ID, PlusKnopf, UnterwegsListe, imAuftrag } from '../components/arbeiten/Auftrag';
 import { useSchreiben } from '../components/arbeiten/basis';
-import { auftragZiel, kannAntworten, naechsteKarte, weitereAnzahl } from '../data/arbeiten';
+import { auftragRufNeu, auftragRufStart, auftragZiel, kannAntworten, naechsteKarte, weitereAnzahl } from '../data/arbeiten';
 import { frist, longDate, plural, rel, time } from '../lib/time';
 import { href } from '../lib/router';
 
@@ -77,6 +77,8 @@ export default function Heute() {
     window.addEventListener('scroll', on, { passive: true }); return () => { cancelAnimationFrame(erst); window.removeEventListener('scroll', on); };
   }, []);
   useEffect(() => () => setProjektSheet(null), [setProjektSheet]);
+  // „Heute“ verlassen: offene Eingabe schließen (der Entwurf bleibt je Ziel im App-Zustand)
+  useEffect(() => () => schliesseAuftrag(), [schliesseAuftrag]);
   // Am Handy haftet die Bühne oben und das Blatt schiebt sich darüber. Reicht das Blatt bis an den oberen Bildrand, liegt es ganz über
   // der Bühne: der Orbit ruht dann (3D-Schleife steht, 2D-Animationen pausieren). Beobachtet wird der Zustand „Blatt schneidet die Linie
   // am oberen Bildrand“ (nicht ein Durchgang), damit auch Sprünge (Anker, Tastatur, „nach oben“) sicher gemeldet werden.
@@ -113,9 +115,10 @@ export default function Heute() {
   // D1k „+“ (SPEC 4.4, K7): HQ → Desktop pinnt die Ebene „Als Nächstes“, Handy scrollt dorthin; Projekt → Desktop mit 3D: Eingabe in der
   // Fokus-Ebene, Handy oder 2D: Projekt-Blatt (am Handy wegen der Tastatur immer im Blatt). Danach Fokus ins Feld (140 ms); hält das
   // Ersatzfeld den Fokus (iOS), geht er von dort weiter, sonst bleibt er, wo er ist.
-  const auftragN = useRef(0);
+  // Start mit dem aktuellen Zähler: Kommt man mit noch offener Eingabe zurück, öffnet sich nichts von selbst (wie inboxRuf)
+  const auftragN = useRef(auftragRufStart(auftrag));
   useEffect(() => {
-    if (!auftrag || auftrag.n === auftragN.current) return; auftragN.current = auftrag.n;
+    if (!auftrag || !auftragRufNeu(auftrag, auftragN.current)) return; auftragN.current = auftrag.n;
     const ziel = auftrag.ziel;
     if (ziel === 'hq') {
       if (breit()) { halt(); art.current = 'pin'; setEbene('next'); }
@@ -210,11 +213,11 @@ export default function Heute() {
               </div>
 
               {keineProjekte ? (
-                <section className="panel panel-next">{auftrag?.ziel === 'hq' && <AuftragFeld key={auftrag.n} ziel="hq" onZu={schliesseAuftrag} autoFocus />}<Empty title="Noch keine Projekte" text="Ein Agent trägt Projekte in das Register ein. Danach erscheinen hier Stand, Fragen und neue Dateien." icon="folder" tone="neutral" level={2} /></section>
+                <section className="panel panel-next">{auftrag?.ziel === 'hq' && <AuftragFeld ziel="hq" ruf={auftrag.n} onZu={schliesseAuftrag} autoFocus />}<Empty title="Noch keine Projekte" text="Ein Agent trägt Projekte in das Register ein. Danach erscheinen hier Stand, Fragen und neue Dateien." icon="folder" tone="neutral" level={2} /></section>
               ) : !naechste ? (
                 <section className="panel panel-next">
                   {darf && <div className="panel__head panel__head--leise"><h2 className="panel__h">Als Nächstes</h2>{auftrag?.ziel !== 'hq' && <PlusKnopf art="hq" form="glas" className="panel__plus" />}</div>}
-                  {auftrag?.ziel === 'hq' && <AuftragFeld key={auftrag.n} ziel="hq" onZu={schliesseAuftrag} autoFocus />}
+                  {auftrag?.ziel === 'hq' && <AuftragFeld ziel="hq" ruf={auftrag.n} onZu={schliesseAuftrag} autoFocus />}
                   <Empty title="Nichts wartet auf dich" text="Alle Fragen und Freigaben sind beantwortet." icon="check" level={2} />
                   <UnterwegsListe />
                   {zurKenntnis.length > 0 && <div className="list list--quiet">{zurKenntnis.slice(0, 3).map((e) => <KenntnisZeile key={e.id} id={e.id} titel={e.titel} meta={`Zur Kenntnis · ${projektName(k, e.projekt)} · ${rel(e.erstellt)}`} />)}</div>}
@@ -222,7 +225,7 @@ export default function Heute() {
               ) : (
                 <section className="panel panel-next" aria-labelledby="w-t">
                   <div className="panel__head"><h2 id="w-t" className="panel__h">Als Nächstes</h2><span className="panel__aktionen">{auftrag?.ziel !== 'hq' && <PlusKnopf art="hq" form="glas" className="panel__plus" />}<a className="sect__more" href={href('inbox')}>Inbox<Icon name="chev" size={16} /></a></span></div>
-                  {auftrag?.ziel === 'hq' && <AuftragFeld key={auftrag.n} ziel="hq" onZu={schliesseAuftrag} autoFocus />}
+                  {auftrag?.ziel === 'hq' && <AuftragFeld ziel="hq" ruf={auftrag.n} onZu={schliesseAuftrag} autoFocus />}
                   {/* Erste Karte kompakt (K-H1): Titel als Link, Projekt, Empfehlung, Antwortfeld. Die ganze Karte ist kein Link mehr. */}
                   <div className="next-halt" onPointerDownCapture={halte} onFocusCapture={halte} onClickCapture={halte}>
                     <div className={`next next--antwort${naechste.status === 'offen' && frist(naechste.frist)?.over ? ' next--over' : ''}`}>

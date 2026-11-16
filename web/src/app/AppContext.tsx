@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { flushSync } from 'react-dom';
 import type { OrbitArt } from '../api/typen';
 import { go } from '../lib/router';
+import { entwurfVon, mitEntwurf } from '../data/arbeiten';
 import { leseTheme, merkeTheme, wendeThemeAn, type Theme } from './theme';
 import { vergissZuLangsam, type OrbitModus } from '../orbit/fallback';
 
@@ -32,6 +33,9 @@ interface Ctx {
   /** D1k: offene Eingabe „Aufgabe an …“ (Ziel 'hq' oder Projekt-Slug, immer aus auftragZiel). n zählt bei jedem „+“ hoch,
    *  „Heute“ reagiert darauf wie auf inboxRuf (Ebene bzw. Blatt öffnen, Fokus ins Feld). */
   auftrag: { ziel: string; n: number } | null; auftragAn: (ziel: string) => void; schliesseAuftrag: () => void;
+  /** D1k: Entwürfe der Eingabe je Ziel (bleiben beim Schließen des Orts und bei erneutem „+“; nach dem Senden bzw. „Verwerfen“ leer).
+   *  Gehalten in einem Ref, nicht im Zustand: Tippen soll nicht die ganze App (samt Orbit) neu rendern. Gelesen beim Aufbau der Eingabe. */
+  leseEntwurf: (ziel: string) => string; setzeEntwurf: (ziel: string, text: string) => void;
 }
 const C = createContext<Ctx>(null as unknown as Ctx);
 export const useApp = () => useContext(C);
@@ -61,6 +65,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const auftragN = useRef(0);
   const auftragAn = useCallback((ziel: string) => setAuftrag({ ziel, n: ++auftragN.current }), []);
   const schliesseAuftrag = useCallback(() => setAuftrag(null), []);
+  const entwuerfe = useRef<ReadonlyMap<string, string>>(new Map());
+  const leseEntwurf = useCallback((ziel: string) => entwurfVon(entwuerfe.current, ziel), []);
+  const setzeEntwurf = useCallback((ziel: string, text: string) => { entwuerfe.current = mitEntwurf(entwuerfe.current, ziel, text); }, []);
   const openObj = useCallback((ziel: string) => {
     document.documentElement.dataset.morph = 'obj';
     go(ziel);
@@ -83,7 +90,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void t.finished.finally(() => { delete el.dataset.vt; });
   }, [setTheme]);
 
-  const value = useMemo(() => ({ theme, setTheme, toggleMood, palette, setPalette, orbitKinds, toggleKind, clearKinds, orbitHits, setOrbitHits, orbitZeige, zeigeImOrbit, orbitHover, setOrbitHover, orbitModus, setOrbitModus, orbit3d, setOrbit3d, buehneVerdeckt, setBuehneVerdeckt, projektSheet, setProjektSheet, fokusProjekt, setFokusProjekt, fokusSel, setFokusSel, openObj, inboxRuf, rufeInbox, auftrag, auftragAn, schliesseAuftrag }),
-    [theme, setTheme, toggleMood, palette, orbitKinds, toggleKind, clearKinds, orbitHits, orbitZeige, zeigeImOrbit, orbitHover, orbitModus, setOrbitModus, orbit3d, buehneVerdeckt, projektSheet, fokusProjekt, setFokusProjekt, fokusSel, openObj, inboxRuf, rufeInbox, auftrag, auftragAn, schliesseAuftrag]);
+  const value = useMemo(() => ({ theme, setTheme, toggleMood, palette, setPalette, orbitKinds, toggleKind, clearKinds, orbitHits, setOrbitHits, orbitZeige, zeigeImOrbit, orbitHover, setOrbitHover, orbitModus, setOrbitModus, orbit3d, setOrbit3d, buehneVerdeckt, setBuehneVerdeckt, projektSheet, setProjektSheet, fokusProjekt, setFokusProjekt, fokusSel, setFokusSel, openObj, inboxRuf, rufeInbox, auftrag, auftragAn, schliesseAuftrag, leseEntwurf, setzeEntwurf }),
+    [theme, setTheme, toggleMood, palette, orbitKinds, toggleKind, clearKinds, orbitHits, orbitZeige, zeigeImOrbit, orbitHover, orbitModus, setOrbitModus, orbit3d, buehneVerdeckt, projektSheet, fokusProjekt, setFokusProjekt, fokusSel, openObj, inboxRuf, rufeInbox, auftrag, auftragAn, schliesseAuftrag, leseEntwurf, setzeEntwurf]);
   return <C.Provider value={value}>{children}</C.Provider>;
 }
