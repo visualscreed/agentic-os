@@ -420,3 +420,20 @@ test('Abschluss 2 (H2): Kind-Claude ohne Schutz → ask mit eigenem Stichwort, n
   for (const c of ['claude -p "Fasse den Stand zusammen"', 'claude --version', 'claude -p x --setting-sources user,project'])
     assert.equal(wache(c, alpha), null, c);
 });
+
+test('Abschluss 1 (H1a): Einladung und Entfernen von Passkeys → ask (Cockpit-Passkey, nie Ticket); Liste frei', () => {
+  for (const c of ['node ~/.local/lib/agentic-os/release/server/cli.mjs einladung inhaber', 'node server/cli.mjs passkeys inhaber --entfernen abcd1234']) {
+    const r = wache(c, alpha);
+    assert.equal(r.permissionDecision, 'ask', c);
+    assert.match(r.permissionDecisionReason, /„Cockpit-Passkey“.*nie über ein Einmal-Ticket/);
+  }
+  assert.equal(wache('node server/cli.mjs passkeys inhaber', alpha), null);
+});
+
+test('Abschluss 1 (H1c): Restrisiko 1 im Beleg-README nennt den Einladungs-Weg, die Gegenmittel und was bei direkt geänderten Server-Dateien bleibt', () => {
+  const readme = fs.readFileSync(path.join(REPO, 'docs/belege/phase2/README.md'), 'utf8');
+  const r1 = readme.slice(readme.indexOf('1. **Gleiches Linux-Konto.**'), readme.indexOf('\n2. **'));
+  for (const muss of ['cli.mjs einladung', 'Software-Authentifikator', 'Cockpit-Passkey', 'Neuer Passkey registriert', 'passkeys --entfernen',
+    'Server-Dateien', 'tag:server'])
+    assert.ok(r1.includes(muss), 'Restrisiko 1 nennt: ' + muss);
+});

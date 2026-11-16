@@ -368,3 +368,25 @@ test('Abschluss 2 (H2): claude mit Schaltern, die Wache, Regeln oder Rückfragen
 test('Abschluss 2 (H2): normaler Aufruf von claude ohne diese Schalter bleibt frei', () => {
   for (const b of KIND_CLAUDE_FREI) assert.equal(T.bewacht(b), null, b);
 });
+
+// ───────────── Abschluss 1 (H1a): Passkeys und Einladungen des Cockpits ─────────────
+
+test('Abschluss 1 (H1a): Kommando des Cockpits, das eine Einladung erzeugt oder Passkeys entfernt, ist bewacht (Stichwort Cockpit-Passkey, nie Ticket)', () => {
+  for (const b of ['node ~/.local/lib/agentic-os/release/server/cli.mjs einladung inhaber', 'node server/cli.mjs einladung test',
+    'cd ~/projects/agentic-os && node server/cli.mjs einladung inhaber', 'node server/cli.mjs einladung --config /tmp/x.json',
+    'node server/cli.mjs passkeys inhaber --entfernen abcd1234', 'node server/cli.mjs passkeys --config c.json --entfernen=abcd1234',
+    './server/cli.mjs einladung inhaber', '/opt/release/server/cli.mjs passkeys x --entfernen k', 'agentic-os einladung inhaber',
+    'npx agentic-os einladung inhaber', 'npm exec agentic-os einladung inhaber', 'node --no-warnings server/cli.mjs einladung x',
+    'bash -c "node server/cli.mjs einladung x"', 'sudo -u nutzer node server/cli.mjs einladung x', 'env A=1 node server/cli.mjs einladung x',
+    'node server/cli.mjs "einladung" x', "node server/cli.mjs 'einl'adung x", 'node server/cli.mjs $BEFEHL x', 'node server/cli.mjs einl* x',
+    'node server/cli.mjs passkeys x $SCHALTER k', '$NODE server/cli.mjs einladung x', 'echo einladung | xargs node server/cli.mjs',
+    'node server/cli.mjs einladung x | tee link.txt', 'tmux new -d "node server/cli.mjs einladung x"'])
+    assert.deepEqual(T.bewacht(b), { stichwort: 'Cockpit-Passkey', aktion: 'schutz' }, b);
+});
+
+test('Abschluss 1 (H1a): Passkeys auflisten, prüfen und starten bleibt frei; Text, der nur so aussieht, auch', () => {
+  for (const b of ['node server/cli.mjs passkeys inhaber', 'node ~/.local/lib/agentic-os/release/server/cli.mjs passkeys inhaber',
+    'node server/cli.mjs pruefe inhaber', 'node server/cli.mjs start inhaber', 'agentic-os passkeys inhaber', 'node other/cli.mjs build',
+    'grep -n "cli.mjs einladung" docs/inbetriebnahme.md', 'echo "node server/cli.mjs einladung x"', 'node --test tests/cli.test.mjs'])
+    assert.equal(T.bewacht(b), null, b);
+});

@@ -32,6 +32,8 @@ const MUSTER = [
   // steht in `pruefeClaude`. Aktion „schutz“: dafür gibt es nie ein Ticket (nicht in ticket.cjs AKTIONEN).
   [/--(allow-)?dangerously-skip-permissions\b|--permission-mode[=\s'",]+(bypassPermissions|acceptEdits)\b|\bclaude(-code)?\b[^|;&\n]*\s--setting(s|-sources)\b/i,
     'schutz', 'Kind-Claude'],
+  // Abschluss 1 (H1): Kommando des Cockpits, das Einladungen erzeugt oder Passkeys entfernt (genaue Regel: `pruefeCockpitCli`).
+  [/\b(cli\.mjs|agentic-os)\b[^|;&\n]*\s(einladung|passkeys\b[^|;&\n]*--entf)/i, 'schutz', 'Cockpit-Passkey'],
   [/\bgit\b[^|;&\n]*\spush\b/i, 'push', 'git push'],
   [/\bgit\b[^|;&\n]*\smerge\b/i, 'merge', 'git merge'],
   [/\bgh\b[^|;&\n]*merge/i, 'merge', 'gh pr merge'],
@@ -615,6 +617,12 @@ const KIND_CLAUDE = 'Kind-Claude';
 const CLAUDE_NAMEN = new Set(['claude', 'claude-code']);
 const CLAUDE_OHNE_SCHUTZ = /^--(allow-)?dangerously-skip-permissions(=|$)/i;
 const CLAUDE_MODUS_OHNE_SCHUTZ = /^(bypasspermissions|acceptedits)$/i;
+/**
+ * Abschluss 1 (H1): Kommando des Cockpit-Dienstes (`agentic-os`, `…/server/cli.mjs`). `einladung` gibt jedem Prozess dieses Kontos einen
+ * Link, mit dem sich ein eigener Passkey registrieren lässt (und damit Tickets freigeben); `passkeys --entfernen` nimmt einen weg.
+ */
+const COCKPIT_PASSKEY = 'Cockpit-Passkey';
+const cockpitKommando = (wort) => ['agentic-os', 'cli.mjs'].includes(basis(wort));
 /** Höchste Verschachtelung und höchste Zahl zerlegter Texte; darüber gilt die strenge Prüfung für den ganzen Befehl. */
 const MAX_TIEFE = 8;
 const MAX_TEXTE = 2000;
@@ -1025,6 +1033,7 @@ function pruefeArgumentWoerter(args, ctx) {
     if (CLAUDE_OHNE_SCHUTZ.test(x.wert) || (/^--permission-mode(=|$)/.test(x.wert)
       && CLAUDE_MODUS_OHNE_SCHUTZ.test(x.wert.includes('=') ? x.wert.slice(x.wert.indexOf('=') + 1) : (args[k + 1] || {}).wert || ''))) fundVon(ctx, KIND_CLAUDE);
     if (CLAUDE_NAMEN.has(basis(x.wert)) && !x.wert.startsWith('-')) pruefeClaude(args.slice(k + 1), ctx);
+    if (cockpitKommando(x.wert)) pruefeCockpitCli(args.slice(k + 1), ctx);
   });
   for (const x of args) {
     for (const t of x.wert.split(/\s+/)) {
@@ -1064,6 +1073,16 @@ function pruefeClaude(argObjs, ctx) {
     if (schalter === '--permission-mode' && (wert === null || CLAUDE_MODUS_OHNE_SCHUTZ.test(wert))) return fundVon(ctx, KIND_CLAUDE);
     if (schalter === '--setting-sources' && (wert === null || !wert.split(',').map((q) => q.trim()).includes('user'))) return fundVon(ctx, KIND_CLAUDE);
   }
+}
+
+/**
+ * Abschluss 1 (H1): Argumente des Cockpit-Kommandos. Bewacht: `einladung` an beliebiger Stelle, `passkeys` mit `--entfernen`, oder ein
+ * Wort aus Variable, Ersetzung, $'…' oder Glob (das Unterkommando stünde erst nach der Expansion fest). Auflisten, prüfen, starten: frei.
+ */
+function pruefeCockpitCli(argObjs, ctx) {
+  if (argObjs.some((x) => x.hatVar || x.ansi || expandiert(x))) return fundVon(ctx, COCKPIT_PASSKEY);
+  const w = argObjs.map((x) => x.wert.toLowerCase());
+  if (w.includes('einladung') || (w.includes('passkeys') && w.some((x) => x.startsWith('--entf')))) fundVon(ctx, COCKPIT_PASSKEY);
 }
 
 function pruefeGit(args, meta, tiefe, ctx, kontext) {
@@ -1253,6 +1272,7 @@ function pruefeInterpreter(name, args, meta, kontext, ctx) {
     const nachSkript = args.slice(args.indexOf(skript) + 1);
     // Abschluss 2 (H2): claude als Skript eines Interpreters (`node …/@anthropic-ai/claude-code/cli.js …`)
     if (/(^|\/)@anthropic-ai\/claude-code\/|(^|\/)claude(-code)?(\.m?js)?$/i.test(skript.wert)) pruefeClaude(nachSkript, ctx);
+    if (cockpitKommando(skript.wert)) pruefeCockpitCli(nachSkript, ctx); // Abschluss 1 (H1): node …/server/cli.mjs einladung
     if (skript.hatVar || /^[<>]\(/.test(skript.roh || '') || /^\/(dev|proc)\//.test(skript.wert)) ctx.unklar(kontext);
     else if (deployName(skript.wert)) fundVon(ctx, 'deploy');
     return;
@@ -1301,6 +1321,8 @@ function pruefeBefehl(woerter, meta, kontext, tiefe, ctx, fremd) {
 
   // xargs/parallel setzen den Befehl aus Text zusammen
   if (idx.bauer) {
+    // Unterkommando des Cockpits kann aus der Eingabe kommen (`echo einladung | xargs node server/cli.mjs`)
+    if (cockpitKommando(name) || (CODE.test(name) && args.some(cockpitKommando))) fundVon(ctx, COCKPIT_PASSKEY);
     if (SHELLS.has(name) || CODE.test(name) || ['eval', 'source', '.'].includes(name)) return ctx.immer(kontext);
     if (/^git(-|$)/.test(name)) ctx.verschleiert('push');
     else if (name === 'gh') ctx.verschleiert('merge');
@@ -1331,6 +1353,7 @@ function pruefeBefehl(woerter, meta, kontext, tiefe, ctx, fremd) {
   if (name === 'git-lfs' && nichtSchalter(args)[0] === 'push') fundVon(ctx, 'git push');
   if (name === 'gh') pruefeGh(argObjs, ctx);
   if (CLAUDE_NAMEN.has(name)) pruefeClaude(argObjs, ctx);
+  if (cockpitKommando(name)) pruefeCockpitCli(argObjs, ctx);
 
   // Upload und Deploy
   if (FTP_BEFEHLE.has(name)) fundVon(ctx, 'FTP');
