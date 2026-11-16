@@ -127,6 +127,13 @@ export function nachGeaendert(entwurf: { option: string | null; text: string }, 
  *  Zwischen Entschluss und Loslassen des Fingers vergehen 0,3–1 s; ein Tipp in diesem Fenster gälte sonst einem Inhalt, den niemand gesehen hat. */
 export const TIPP_SPERRE_MS = 1500;
 /** Darf ein Tipp jetzt zählen? `stabilSeit` = Zeit des letzten Inhaltswechsels (ms; -Infinity = nie). */
+/** Abschluss 5 (S4): Tipp auf „Senden“ während Aufnahme oder Umwandeln – der Knopf weist ab und sagt, was fehlt. */
+export const SPERRE_AUFNAHME = 'Erst die Aufnahme beenden.';
+/** Abschluss 5 (S3/S4): Zeile unter einem gesperrten Hauptknopf (ⓘ, Bernstein). Tipp-Sperre nach einem Inhaltswechsel vor Aufnahme. */
+export function sperrZeile({ tippSperre, aufnahmeTipp }: { tippSperre: boolean; aufnahmeTipp: boolean }, was: 'senden' | 'freigeben'): string | null {
+  if (tippSperre) return `Bitte erst prüfen, dann ${was}.`;
+  return aufnahmeTipp ? SPERRE_AUFNAHME : null;
+}
 export const tippFrei = (stabilSeit: number, jetzt: number, ms = TIPP_SPERRE_MS): boolean => jetzt - stabilSeit >= ms;
 /** Wechsel einer Frage für die Tipp-Sperre im Antwortfeld: Titel, Text, Optionen (Kennung, Beschriftung, Beschreibung), Empfehlung
  *  (Option und Grund) oder Anhänge (Name, Datei, Artefakt, Art). */

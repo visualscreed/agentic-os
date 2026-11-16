@@ -19,6 +19,13 @@
 .antw__kopf .zkap { flex: 0 1 auto; }
 .antw__h { font-size: 20px; line-height: 1.2; font-weight: 600; letter-spacing: -.02em; }
 .antw__leer { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--s-wartet-ink); }
+/* S3: Zeile der Tipp-Sperre bzw. „Erst die Aufnahme beenden.“ unter dem Hauptknopf (der Knopf bewegt sich nie), wie der Leer-Hinweis */
+.sperrzeile { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; line-height: 1.4; color: var(--s-wartet-ink); }
+/* S4: gesperrte D1k-Knöpfe – nur die Fläche gedämpft, Beschriftung voll lesbar (≥ 4,5 : 1 in beiden Stimmungen), Tipps kommen an
+   (der Handler weist ab und zeigt die Sperr-Zeile). Die D1j-Regel .btn[aria-disabled='true'] in components.css bleibt. */
+.antw__senden[aria-disabled='true'], .tk__knoepfe .btn[aria-disabled='true'] { opacity: 1; pointer-events: auto; cursor: not-allowed; }
+.antw__senden.btn-primary[aria-disabled='true'], .tk__knoepfe .btn-primary[aria-disabled='true'] { background: color-mix(in oklab, var(--marke-akzent) 30%, var(--panel-solid)); color: var(--ink); box-shadow: none; filter: none; }
+.tk__knoepfe .btn-glass[aria-disabled='true'] { background: transparent; border-style: dashed; box-shadow: none; }
 .antw__fuss { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 14px; }
 .antw__ziel { flex: 1 1 140px; font-size: 13px; line-height: 1.35; color: var(--ink-2); }
 .antw__ziel b { color: var(--ink); font-weight: 600; }
@@ -117,7 +124,7 @@
 .tk__oben { padding: 16px 16px 14px; border-bottom: 0; border-radius: var(--r-l) var(--r-l) 0 0;
   -webkit-mask: radial-gradient(circle at 0 100%, transparent 10px, #000 10.5px) left / 51% 100% no-repeat, radial-gradient(circle at 100% 100%, transparent 10px, #000 10.5px) right / 51% 100% no-repeat;
           mask: radial-gradient(circle at 0 100%, transparent 10px, #000 10.5px) left / 51% 100% no-repeat, radial-gradient(circle at 100% 100%, transparent 10px, #000 10.5px) right / 51% 100% no-repeat; }
-.tk__unten { display: grid; gap: 12px; padding: 16px; border-top: 0; border-radius: 0 0 var(--r-l) var(--r-l);
+.tk__unten { display: grid; gap: 12px; padding: 16px; border-top: 0; border-radius: 0 0 var(--r-l) var(--r-l); container-type: inline-size;
   -webkit-mask: radial-gradient(circle at 0 0, transparent 10px, #000 10.5px) left / 51% 100% no-repeat, radial-gradient(circle at 100% 0, transparent 10px, #000 10.5px) right / 51% 100% no-repeat;
           mask: radial-gradient(circle at 0 0, transparent 10px, #000 10.5px) left / 51% 100% no-repeat, radial-gradient(circle at 100% 0, transparent 10px, #000 10.5px) right / 51% 100% no-repeat; }
 .tk__loch { height: 0; margin: 0 14px; border-top: 1.5px dashed var(--line-strong); position: relative; z-index: 1; }
@@ -144,12 +151,16 @@
 .tk__knoepfe { display: grid; grid-template-columns: auto 1fr; gap: 10px; }
 .tk__knoepfe .btn { min-height: 48px; padding: 0 16px; white-space: nowrap; }
 .tk--kompakt .tk__knoepfe .btn { min-height: 46px; }
+/* S1: Unter 340 px Kartenbreite stehen beide Knöpfe untereinander, je volle Breite, in DOM-Reihenfolge (Ablehnen bzw. Zurück oben) */
+@container (width < 340px) { .tk__knoepfe { grid-template-columns: 1fr; } .tk__knoepfe .btn { width: 100%; } }
 .tk__frei { gap: 8px; }
 .tk__fuss { font-size: 13px; line-height: 1.4; color: var(--ink-2); }
 .tk__hinweis { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-2); }
 .tk__uhr { display: grid; gap: 8px; }
 .tk__uhr-t { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
-.tk__uhr-t b { font-size: 16px; font-weight: 650; color: var(--s-arbeitet-ink); } .tk__uhr-t span { font-size: 13px; color: var(--ink-2); }
+.tk__uhr-t b { font-size: 16px; font-weight: 650; color: var(--s-arbeitet-ink); }
+/* S2: nur die direkte span (bis … · freigegeben …), nicht die span in <b> (Restzeit bleibt 16/650 Cyan) */
+.tk__uhr-t > span { font-size: 13px; color: var(--ink-2); }
 .tk__balken { display: block; height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
 .tk__balken i { display: block; height: 100%; background: var(--s-arbeitet); transform-origin: left center; transition: transform .6s var(--ease); }
 .tk__zurueck { justify-self: start; min-height: 44px; font-size: 14px; font-weight: 600; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }

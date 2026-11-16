@@ -15,7 +15,7 @@ import { useDaten, useKern } from '../../data/Daten';
 import { projektName } from '../../data/ableitungen';
 import {
   TEXT_TICKET_NEU, nachTicketFehler, passkeyName, ticketAktion, ticketAngaben, ticketAnsage, ticketEnde, ticketGueltig, ticketKurzAngaben,
-  ticketMehrAngaben, ticketNeuZuPruefen, ticketRest, ticketUnklar, vonText, type SendeFehler, type TicketFolge,
+  sperrZeile, ticketMehrAngaben, ticketNeuZuPruefen, ticketRest, ticketUnklar, vonText, type SendeFehler, type TicketFolge,
 } from '../../data/arbeiten';
 import { href } from '../../lib/router';
 import { rel, time } from '../../lib/time';
@@ -50,6 +50,9 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
   const [abgebrochen, setAbgebrochen] = useState(false);
   // Während Aufnahme oder Umwandeln im Feld „Grund“ wird die Ablehnung nicht gesendet
   const [aufnahme, setAufnahme] = useState(false);
+  // Tipp auf „Ablehnung senden“ während der Aufnahme: Zeile „Erst die Aufnahme beenden.“ bis die Aufnahme endet (S4)
+  const [aufnahmeTipp, setAufnahmeTipp] = useState(false);
+  const aufnahmeAn = (an: boolean) => { setAufnahme(an); if (!an) setAufnahmeTipp(false); };
   const [hinweis, setHinweis] = useState<string | null>(null);
   // Netzfehler nach dem Senden der Unterschrift: Takt beim Fehler (ticketUnklar), sonst null
   const [unklar, setUnklar] = useState<number | null>(null);
@@ -121,7 +124,7 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
   };
   const ablehnen = async () => {
     if (phase === 'sendet') return;
-    if (aufnahme) return;
+    if (aufnahme) { setAufnahmeTipp(true); return; }
     neu(); setPhase('sendet');
     try {
       const r = await schreiben.ticketAblehnung(e.id, grund.trim());
@@ -151,6 +154,8 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
   const neuerInhalt = offen && sperre.wechsel > quittiert;
   const warnung = hinweis ?? (unklar !== null ? ticketUnklar(takt > unklar, t.zustand) : null) ?? (neuerInhalt ? TEXT_TICKET_NEU : null);
   const aufklappen = (ev: { currentTarget: HTMLDetailsElement }) => setBefehlOffen(ev.currentTarget.open);
+  const sperrFrei = sperrZeile({ tippSperre: sperre.gesperrt && (neuerInhalt || abgewiesen), aufnahmeTipp: false }, 'freigeben');
+  const sperrAbl = sperrZeile({ tippSperre: false, aufnahmeTipp: aufnahme && aufnahmeTipp }, 'freigeben');
   const fragt = [e.von.sitzung_name, vonText(k, e), rel(e.erstellt)].filter(Boolean).join(' · ');
   const chips: Record<string, ReactNode> = {
     freigegeben: <span className="tk__z tk__z--frei"><Icon name="clock" size={14} />Freigegeben · wartet auf Ausführung</span>,
@@ -200,24 +205,26 @@ export function TicketKarte({ e: vonAussen, kompakt = false }: { e: InboxEintrag
           <>
             {abgebrochen && <p className="tk__hinweis"><Icon name="info" size={16} />{abgebrochenText}</p>}
             {fehler && <FehlerZeile f={fehler} />}
-            {sperre.gesperrt && (neuerInhalt || abgewiesen) && <p className="tk__hinweis"><Icon name="info" size={16} />Bitte erst prüfen, dann freigeben.</p>}
             <div className="tk__knoepfe">
               <button type="button" className="btn btn-secondary" onClick={() => { neu(); setPhase('ablehnen'); }} disabled={laeuft}>Ablehnen</button>
               <button ref={freiRef} type="button" className="btn btn-primary tk__frei" onClick={() => void freigeben()} aria-busy={laeuft} disabled={laeuft} aria-disabled={sperre.gesperrt && neuerInhalt || undefined}>
                 {laeuft ? <><span className="zust__spin zust__spin--dunkel" aria-hidden="true" />{fid} …</> : <><Icon name="faceid" size={20} />Freigeben ({fid})</>}
               </button>
             </div>
+            {/* S3: unter der Knopfzeile, damit der Knopf sich beim Inhaltswechsel nicht bewegt */}
+            {sperrFrei && <p className="sperrzeile"><Icon name="info" size={16} />{sperrFrei}</p>}
             {!kompakt && <p className="tk__fuss">{FUSS.replace('30 Minuten', `${t.gueltig_min} Minuten`)}</p>}
           </>
         )}
         {offen && darf && ablehnenOffen && (
           <div className="tk__ablehnen">
-            <KurzFeld label="Grund (optional)" wert={grund} setWert={setGrund} platzhalter="z. B. „Erst nach dem Test am Handy“" kompakt onEnter={() => void ablehnen()} autoFocus gesperrt={phase === 'sendet'} onAufnahme={setAufnahme} />
+            <KurzFeld label="Grund (optional)" wert={grund} setWert={setGrund} platzhalter="z. B. „Erst nach dem Test am Handy“" kompakt onEnter={() => void ablehnen()} autoFocus gesperrt={phase === 'sendet'} onAufnahme={aufnahmeAn} />
             {fehler && <FehlerZeile f={fehler} onErneut={() => void ablehnen()} />}
             <div className="tk__knoepfe">
               <button type="button" className="btn btn-secondary" onClick={() => { setFehler(null); setPhase('ruhe'); }} disabled={phase === 'sendet'}>Zurück</button>
               <button type="button" className="btn btn-glass tk__abl" onClick={() => void ablehnen()} aria-busy={phase === 'sendet'} disabled={phase === 'sendet'} aria-disabled={aufnahme || undefined}>{phase === 'sendet' ? 'Wird gesendet …' : 'Ablehnung senden'}</button>
             </div>
+            {sperrAbl && <p className="sperrzeile"><Icon name="info" size={16} />{sperrAbl}</p>}
           </div>
         )}
         {rest && (

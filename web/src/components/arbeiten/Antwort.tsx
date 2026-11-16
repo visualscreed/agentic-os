@@ -8,7 +8,7 @@ import type { InboxEintrag } from '../../api/typen';
 import { schreiben } from '../../api/client';
 import { useDaten } from '../../data/Daten';
 import { ersterSatz } from '../../data/ableitungen';
-import { antwortOhneNachweis, frageGeaendert, kannAntworten, nachAblehnung, nachGeaendert, pruefeEingabe, sendeErgebnis, type SendeFehler } from '../../data/arbeiten';
+import { antwortOhneNachweis, frageGeaendert, kannAntworten, nachAblehnung, nachGeaendert, pruefeEingabe, sendeErgebnis, sperrZeile, type SendeFehler } from '../../data/arbeiten';
 import { dayTime } from '../../lib/time';
 import { Chip } from '../ui';
 import { Icon } from '../Icon';
@@ -72,6 +72,9 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
   const { darf, sprache } = useSchreiben();
   // Während Aufnahme oder Umwandeln wird nicht gesendet (der Text kommt erst noch zum Prüfen ins Feld)
   const [aufnahme, setAufnahme] = useState(false);
+  // Tipp auf „Antwort senden“ während der Aufnahme: Zeile „Erst die Aufnahme beenden.“ bis die Aufnahme endet (S4)
+  const [aufnahmeTipp, setAufnahmeTipp] = useState(false);
+  const aufnahmeAn = (an: boolean) => { setAufnahme(an); if (!an) setAufnahmeTipp(false); };
   const { neuLaden } = useDaten();
   const gid = useId();
   // Eintrag aus der Antwort des Servers (Erfolg oder 409): gilt, bis der Kern mindestens so neu ist.
@@ -104,8 +107,8 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
 
   const senden = async () => {
     if (sendet) return;
-    if (aufnahme) return;
-    if (!sperre.darfTippen()) return; // Frage gerade neu: dieser Tipp galt womöglich der alten
+    if (aufnahme) { setAufnahmeTipp(true); return; }
+    if (!sperre.darfTippen()) return; // Frage gerade neu: dieser Tipp galt womöglich der alten (die Sperr-Zeile steht schon)
     const pruefung = pruefeEingabe({ option: gilt, text });
     if (pruefung === 'leer') { setLeer(true); return; }
     if (pruefung) return; // zu lang (nur nach dem Umwandeln möglich): das Feld sagt „N Zeichen zu viel – bitte kürzen“
@@ -129,6 +132,7 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
   };
 
   const info = e.art === 'info';
+  const sperrText = sperrZeile({ tippSperre: sperre.gesperrt, aufnahmeTipp: aufnahme && aufnahmeTipp }, 'senden');
   const sichtbar = kompakt && !mehr ? opts.slice(0, KOMPAKT_MAX_OPT) : opts;
   const Huelle = kompakt ? 'div' : 'section';
   return (
@@ -157,16 +161,17 @@ export function AntwortFeld({ e: vonAussen, kompakt = false, autoFocus = false, 
         </div>
       )}
       <KurzFeld label={opts.length ? 'Eigene Antwort (optional)' : info ? 'Rückfrage oder Notiz' : 'Antworttext'} wert={text} setWert={(s) => { setText(s); setLeer(false); }}
-        platzhalter={opts.length ? 'z. B. „Ja, aber erst nach dem Test“' : sprache ? 'Kurz schreiben oder sprechen' : 'Kurz schreiben'} kompakt={kompakt} onEnter={() => void senden()} autoFocus={autoFocus} onAufnahme={setAufnahme} />
+        platzhalter={opts.length ? 'z. B. „Ja, aber erst nach dem Test“' : sprache ? 'Kurz schreiben oder sprechen' : 'Kurz schreiben'} kompakt={kompakt} onEnter={() => void senden()} autoFocus={autoFocus} onAufnahme={aufnahmeAn} />
       {leer && <p className="antw__leer" role="alert"><Icon name="info" size={16} />{opts.length ? 'Wähle eine Option oder schreib eine kurze Antwort.' : sprache ? 'Schreib oder sprich zuerst eine kurze Antwort.' : 'Schreib zuerst eine kurze Antwort.'}</p>}
       {fehler && <FehlerZeile f={fehler} onErneut={() => void senden()} />}
-      {sperre.gesperrt && <p className="antw__leer"><Icon name="info" size={16} />Bitte erst prüfen, dann senden.</p>}
       <div className="antw__fuss">
         {kompakt && <span className="antw__ziel">Weckt <b>{ziel}</b></span>}
         <button type="button" className="btn btn-primary antw__senden" onClick={() => void senden()} aria-busy={sendet} disabled={sendet} aria-disabled={sperre.gesperrt || aufnahme || undefined}>
           {sendet ? <><span className="zust__spin zust__spin--dunkel" aria-hidden="true" />Wird gesendet …</> : <><Icon name="send" size={18} />Antwort senden</>}
         </button>
       </div>
+      {/* S3: unter dem Knopf, damit er sich beim Inhaltswechsel nicht bewegt */}
+      {sperrText && <p className="sperrzeile"><Icon name="info" size={16} />{sperrText}</p>}
       {!kompakt && <p className="antw__info">Die Antwort geht in die Inbox und weckt die Sitzung, die gefragt hat.</p>}
     </Huelle>
   );

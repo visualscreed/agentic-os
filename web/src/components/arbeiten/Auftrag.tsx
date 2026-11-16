@@ -11,7 +11,7 @@ import { schreiben } from '../../api/client';
 import { useApp } from '../../app/AppContext';
 import { useDaten, useKern } from '../../data/Daten';
 import { byId, unterwegs } from '../../data/ableitungen';
-import { VERWERFEN, auftragZiel, bezugText, fehlerText, pruefeEingabe, type SendeFehler } from '../../data/arbeiten';
+import { VERWERFEN, auftragZiel, bezugText, fehlerText, pruefeEingabe, sperrZeile, type SendeFehler } from '../../data/arbeiten';
 import { rel, time } from '../../lib/time';
 import { href } from '../../lib/router';
 import { Icon } from '../Icon';
@@ -53,6 +53,9 @@ export function AuftragFeld({ ziel, ruf, onZu, autoFocus = false }: { ziel: stri
   const { darf, sprache } = useSchreiben();
   // Während Aufnahme oder Umwandeln wird nicht gesendet (der Text kommt erst noch zum Prüfen ins Feld)
   const [aufnahme, setAufnahme] = useState(false);
+  // Tipp auf „Auftrag senden“ während der Aufnahme: Zeile „Erst die Aufnahme beenden.“ bis die Aufnahme endet (S4)
+  const [aufnahmeTipp, setAufnahmeTipp] = useState(false);
+  const aufnahmeAn = (an: boolean) => { setAufnahme(an); if (!an) setAufnahmeTipp(false); };
   const { neuLaden } = useDaten();
   const { leseEntwurf, setzeEntwurf } = useApp();
   const k = useKern();
@@ -81,7 +84,7 @@ export function AuftragFeld({ ziel, ruf, onZu, autoFocus = false }: { ziel: stri
 
   const senden = async () => {
     if (sendet) return;
-    if (aufnahme) return;
+    if (aufnahme) { setAufnahmeTipp(true); return; }
     const pruefung = pruefeEingabe({ option: null, text });
     if (pruefung === 'leer') { setLeer(true); return; }
     if (pruefung) return; // zu lang (nur nach dem Umwandeln möglich): das Feld sagt „N Zeichen zu viel – bitte kürzen“
@@ -90,6 +93,7 @@ export function AuftragFeld({ ziel, ruf, onZu, autoFocus = false }: { ziel: stri
     catch (x) { setFehler(fehlerText(x)); }
     finally { setPhase('entwurf'); }
   };
+  const sperrText = sperrZeile({ tippSperre: false, aufnahmeTipp: aufnahme && aufnahmeTipp }, 'senden');
   const zurueckInsFeld = () => window.setTimeout(() => huelle.current?.querySelector<HTMLTextAreaElement>('.kfeld__ta')?.focus(), 0);
   // Esc: ohne Text (oder nach dem Senden) schließen, mit Text erst fragen; Esc in der Frage heißt „Nein“
   const taste = (ev: RKeyboardEvent) => {
@@ -114,7 +118,7 @@ export function AuftragFeld({ ziel, ruf, onZu, autoFocus = false }: { ziel: stri
   return (
     <section ref={huelle} className="auftr" data-ziel={ziel} aria-label="Aufgabe anstoßen" onKeyDown={taste}>
       <div className="auftr__kopf"><ZielKapsel ziel={ziel} vorsatz="Aufgabe an" /><button type="button" className="auftr__x" onClick={onZu} aria-label="Abbrechen"><Icon name="x" size={18} /></button></div>
-      <KurzFeld key={runde} label="Was soll passieren?" wert={text} setWert={(t) => { setText(t); setLeer(false); }} platzhalter={sprache ? 'Kurz schreiben oder sprechen' : 'Kurz schreiben'} kompakt gesperrt={sendet} onAufnahme={setAufnahme}
+      <KurzFeld key={runde} label="Was soll passieren?" wert={text} setWert={(t) => { setText(t); setLeer(false); }} platzhalter={sprache ? 'Kurz schreiben oder sprechen' : 'Kurz schreiben'} kompakt gesperrt={sendet} onAufnahme={aufnahmeAn}
         autoFocus={autoFocus || runde > 0} onEnter={() => void senden()} />
       {leer && <p className="antw__leer" role="alert"><Icon name="info" size={16} />{sprache ? 'Schreib oder sprich zuerst, was passieren soll.' : 'Schreib zuerst, was passieren soll.'}</p>}
       {fehler && <FehlerZeile f={fehler} onErneut={() => void senden()} />}
@@ -135,6 +139,7 @@ export function AuftragFeld({ ziel, ruf, onZu, autoFocus = false }: { ziel: stri
           {sendet ? <><span className="zust__spin zust__spin--dunkel" aria-hidden="true" />Wird gesendet …</> : <><Icon name="send" size={18} />Auftrag senden</>}
         </button>
       </div>
+      {sperrText && <p className="sperrzeile"><Icon name="info" size={16} />{sperrText}</p>}
     </section>
   );
 }

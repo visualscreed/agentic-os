@@ -407,8 +407,10 @@ test('Senden ist während Aufnahme und Umwandeln gesperrt; Aufnahme, die von sel
   assert.match(basis, /useEffect\(\(\) => \{ onAufnahme\?\.\(leiste\); \}, \[leiste, onAufnahme\]\);/);
   for (const [datei, n] of [['Antwort.tsx', 1], ['Auftrag.tsx', 1], ['Ticket.tsx', 1]]) {
     const s = fs.readFileSync(path.join(WEB, 'src/components/arbeiten', datei), 'utf8');
-    assert.equal((s.match(/onAufnahme=\{setAufnahme\}/g) || []).length, n, datei);
-    assert.match(s, /if \(aufnahme\) return;/, datei);
+    assert.equal((s.match(/onAufnahme=\{aufnahmeAn\}/g) || []).length, n, datei);
+    // Abschluss 5 (S4): der Tipp kommt an, wird abgewiesen und zeigt „Erst die Aufnahme beenden.“ (sperrZeile)
+    assert.match(s, /if \(aufnahme\) \{ setAufnahmeTipp\(true\); return; \}/, datei);
+    assert.match(s, /aufnahmeTipp: aufnahme && aufnahmeTipp/, datei);
     assert.match(s, /aria-disabled=\{[^}]*aufnahme[^}]*\}/, datei);
   }
   const sp = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Sprache.tsx'), 'utf8');
@@ -708,12 +710,12 @@ test('Tipp-Sperre in Ticket-Karte und Antwortfeld: Handler prüft selbst, aria-d
   assert.match(tk, /aria-disabled=\{sperre\.gesperrt && neuerInhalt \|\| undefined\}/);
   assert.match(tk, /key=\{'h' \+ sperre\.wechsel\}/, 'Hinweis wird bei jedem Wechsel neu eingesetzt und angesagt');
   assert.doesNotMatch(tk, /h \?\? TEXT_TICKET_NEU/);
-  assert.match(tk, /Bitte erst prüfen, dann freigeben\./);
+  assert.match(tk, /sperrZeile\(\{ tippSperre: sperre\.gesperrt && \(neuerInhalt \|\| abgewiesen\), aufnahmeTipp: false \}, 'freigeben'\)/);
   const an = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Antwort.tsx'), 'utf8');
   assert.match(an, /useTippSperre\(e, frageGeaendert\)/);
-  assert.match(an, /if \(sendet\) return;\s*if \(aufnahme\) return;\s*if \(!sperre\.darfTippen\(\)\)/);
+  assert.match(an, /if \(sendet\) return;\s*if \(aufnahme\) \{ setAufnahmeTipp\(true\); return; \}\s*if \(!sperre\.darfTippen\(\)\)/);
   assert.match(an, /aria-disabled=\{sperre\.gesperrt \|\| aufnahme \|\| undefined\}/);
-  assert.match(an, /Bitte erst prüfen, dann senden\./);
+  assert.match(an, /sperrZeile\(\{ tippSperre: sperre\.gesperrt, aufnahmeTipp: aufnahme && aufnahmeTipp \}, 'senden'\)/);
 });
 
 // ---------- Aufgabe 12, Fix-Runde 3 ----------
@@ -837,4 +839,46 @@ test('Abschluss 6: Ersatztexte aus der Texttabelle des Design-Reviews (Liste, St
   // K8: „Stand nur im Tailnet prüfbar“ verlinkt den Weg, wenn die Instanz eine Tailnet-Adresse kennt
   const ticket = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Ticket.tsx'), 'utf8');
   assert.match(ticket, /zustand === 'unbekannt' && url && <a className="nurlesen__a"[^>]*>Im Tailnet öffnen/);
+});
+
+// ───────────── Abschluss 5 (Design-Review S1–S4) ─────────────
+
+test('Abschluss 5 (S3/S4): Sperr-Zeile – Tipp-Sperre vor Aufnahme; Text je Ort; sonst keine Zeile', () => {
+  assert.equal(W.sperrZeile({ tippSperre: true, aufnahmeTipp: false }, 'senden'), 'Bitte erst prüfen, dann senden.');
+  assert.equal(W.sperrZeile({ tippSperre: true, aufnahmeTipp: true }, 'freigeben'), 'Bitte erst prüfen, dann freigeben.');
+  assert.equal(W.sperrZeile({ tippSperre: false, aufnahmeTipp: true }, 'senden'), 'Erst die Aufnahme beenden.');
+  assert.equal(W.sperrZeile({ tippSperre: false, aufnahmeTipp: false }, 'senden'), null);
+  assert.equal(W.SPERRE_AUFNAHME, 'Erst die Aufnahme beenden.');
+});
+
+test('Abschluss 5 (S1–S4): Stile – Restzeit nur direkte span grau, Ticket-Knöpfe unter 340 px untereinander, gesperrte D1k-Knöpfe lesbar und tippbar', () => {
+  const css = fs.readFileSync(path.join(WEB, 'src/styles/arbeiten.css'), 'utf8');
+  const komp = fs.readFileSync(path.join(WEB, 'src/styles/components.css'), 'utf8');
+  // S2
+  assert.match(css, /\.tk__uhr-t > span \{ font-size: 13px; color: var\(--ink-2\); \}/);
+  assert.ok(!/\.tk__uhr-t span \{/.test(css), 'kein Selektor, der auch die span in <b> trifft');
+  // S1: Container-Abfrage an .tk__unten, eine Spalte unter 340 px, DOM-Reihenfolge bleibt (kein order)
+  assert.match(css, /\.tk__unten \{[^}]*container-type: inline-size/);
+  assert.match(css, /@container \(width < 340px\) \{ \.tk__knoepfe \{ grid-template-columns: 1fr; \}/);
+  assert.ok(!/\border:/.test(css), 'kein order');
+  // S4: D1k-Knöpfe gesperrt – nur die Fläche gedämpft, keine Deckkraft, Tipps kommen an; D1j-Regel unverändert
+  const regel = css.match(/\.antw__senden\[aria-disabled='true'\], \.tk__knoepfe \.btn\[aria-disabled='true'\] \{([^}]*)\}/);
+  assert.ok(regel, 'eigene Regel für gesperrte D1k-Knöpfe');
+  assert.match(regel[1], /opacity: 1/); assert.match(regel[1], /pointer-events: auto/);
+  assert.match(css, /\.antw__senden\.btn-primary\[aria-disabled='true'\], \.tk__knoepfe \.btn-primary\[aria-disabled='true'\] \{[^}]*background: color-mix\(in oklab, var\(--marke-akzent\) 30%, var\(--panel-solid\)\); color: var\(--ink\)/);
+  assert.match(komp, /\.btn\[aria-disabled='true'\] \{ opacity: \.55; pointer-events: none; \}/);
+});
+
+test('Abschluss 5 (S3): Sperr-Zeile steht unter dem Knopf (Antwort: vor dem Hinweis zur Inbox; Ticket: unter der Knopfzeile), Text aus sperrZeile', () => {
+  const ant = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Antwort.tsx'), 'utf8');
+  const tk = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Ticket.tsx'), 'utf8');
+  const auf = fs.readFileSync(path.join(WEB, 'src/components/arbeiten/Auftrag.tsx'), 'utf8');
+  for (const [name, s, knopf, danach] of [['Antwort', ant, 'antw__senden', 'antw__info'], ['Ticket', tk, 'tk__frei', 'tk__fuss'], ['Auftrag', auf, 'antw__senden', null]]) {
+    const zeile = s.indexOf('className="sperrzeile"');
+    assert.ok(zeile > s.indexOf(knopf), `${name}: Zeile nach dem Knopf`);
+    if (danach) assert.ok(zeile < s.indexOf(danach), `${name}: Zeile vor ${danach}`);
+    assert.match(s, /sperrZeile\(/);
+    assert.ok(!s.includes('Bitte erst prüfen, dann'), `${name}: Text nur in arbeiten.ts`);
+  }
+  assert.ok(!tk.includes('tk__hinweis"><Icon name="info" size={16} />Bitte'), 'alte Zeile über dem Knopf entfernt');
 });
