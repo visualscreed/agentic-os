@@ -22,11 +22,16 @@
 
 /**
  * Bewachte Muster, Reihenfolge = Priorität. [Muster, Aktion, Stichwort]. Das Stichwort ist ein fester Name, nie Befehlstext.
- * Die ersten acht stehen so im Plan; dazu (Fix-Runde 1): `gh pr merge` und die Merge-Schnittstelle der GitHub-API als merge
+ * Seit dem Abschluss stehen die Schutz-Muster vorn (Aktion „schutz“, nie Ticket); danach die acht aus dem Plan;
+ * dazu (Fix-Runde 1): `gh pr merge` und die Merge-Schnittstelle der GitHub-API als merge
  * (Fix-Runde 5: `merge` bei gh ohne Wortgrenze, damit auch `…/merges` und GraphQL `mergePullRequest` zählen),
  * `rsync` und `scp` als deploy (Upload; die Aktionsarten bleiben push/merge/deploy, weil Ticket-Anfragen sie so nennen).
  */
 const MUSTER = [
+  // Abschluss 2 (H2): Kind-Claude ohne Schutz. Nur für unklaren Text (strenge Prüfung) und Code mit Prozessstart; die genaue Regel
+  // steht in `pruefeClaude`. Aktion „schutz“: dafür gibt es nie ein Ticket (nicht in ticket.cjs AKTIONEN).
+  [/--(allow-)?dangerously-skip-permissions\b|--permission-mode[=\s'",]+(bypassPermissions|acceptEdits)\b|\bclaude(-code)?\b[^|;&\n]*\s--setting(s|-sources)\b/i,
+    'schutz', 'Kind-Claude'],
   [/\bgit\b[^|;&\n]*\spush\b/i, 'push', 'git push'],
   [/\bgit\b[^|;&\n]*\smerge\b/i, 'merge', 'git merge'],
   [/\bgh\b[^|;&\n]*merge/i, 'merge', 'gh pr merge'],
@@ -602,6 +607,14 @@ const GIT_PUSH_UNTERBEFEHLE = new Set(['push', 'send-pack', 'http-push', 'receiv
 /** gh api: Schalter mit eigenem Wert. */
 const GH_API_MIT_WERT = new Set(['-X', '--method', '-H', '--header', '-f', '--raw-field', '-F', '--field', '--input', '-q', '--jq', '-t', '--template',
   '-p', '--preview', '--cache', '--hostname']);
+/**
+ * Abschluss 2 (H2): Ein Kind-`claude` mit diesen Schaltern lädt die Wache, die Regeln oder die Rückfragen nicht (gleiche Zugangsdaten).
+ * `--setting-sources` ohne `user` lässt die Benutzer-Einstellungen (Hooks, ask-Regeln) weg; `--settings` bringt eigene mit.
+ */
+const KIND_CLAUDE = 'Kind-Claude';
+const CLAUDE_NAMEN = new Set(['claude', 'claude-code']);
+const CLAUDE_OHNE_SCHUTZ = /^--(allow-)?dangerously-skip-permissions(=|$)/i;
+const CLAUDE_MODUS_OHNE_SCHUTZ = /^(bypasspermissions|acceptedits)$/i;
 /** Höchste Verschachtelung und höchste Zahl zerlegter Texte; darüber gilt die strenge Prüfung für den ganzen Befehl. */
 const MAX_TIEFE = 8;
 const MAX_TEXTE = 2000;
@@ -1007,6 +1020,12 @@ function pruefeCode(code, name, ctx) {
 /** `push`, `merge`, `deploy` als Wort in den Argumenten eines fremden Programms (umbenanntes git, Wrapper, `docker push`, `make deploy`). */
 function pruefeArgumentWoerter(args, ctx) {
   let gitDa = false;
+  // Schalter, die einen Kind-Claude ohne Schutz starten, als Argument eines fremden Programms (`systemd-run … claude --dangerously-…`)
+  args.forEach((x, k) => {
+    if (CLAUDE_OHNE_SCHUTZ.test(x.wert) || (/^--permission-mode(=|$)/.test(x.wert)
+      && CLAUDE_MODUS_OHNE_SCHUTZ.test(x.wert.includes('=') ? x.wert.slice(x.wert.indexOf('=') + 1) : (args[k + 1] || {}).wert || ''))) fundVon(ctx, KIND_CLAUDE);
+    if (CLAUDE_NAMEN.has(basis(x.wert)) && !x.wert.startsWith('-')) pruefeClaude(args.slice(k + 1), ctx);
+  });
   for (const x of args) {
     for (const t of x.wert.split(/\s+/)) {
       if (!t) continue;
@@ -1020,6 +1039,32 @@ function pruefeArgumentWoerter(args, ctx) {
 
 /** Ein Wort so schreiben, dass die Shell es wieder als genau dieses eine Wort liest (einfache Anführungszeichen, wo nötig). */
 const shellWort = (w) => (/^[A-Za-z0-9_.\/+@%=:,-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`);
+
+/**
+ * Kann ein Wort mit Variable, Ersetzung, $'…' oder Glob nach der Expansion zu einem Schalter werden (oder in mehrere Wörter zerfallen)?
+ * Sicher ist nur ein ganz in "…" stehendes Wort, das mit einem festen Zeichen außer `-` beginnt (`"Prüfe $DATEI"`).
+ */
+const kannSchalterWerden = (x) => (x.hatVar || x.ansi || expandiert(x)) && !/^"[^"$`\\-][^"]*"$/.test(x.roh || '');
+
+/**
+ * Abschluss 2 (H2): Aufruf von claude (auch `claude-code` aus `npx @anthropic-ai/claude-code`). Bewacht mit `--dangerously-skip-permissions`,
+ * `--allow-dangerously-skip-permissions`, `--permission-mode bypassPermissions|acceptEdits` (auch mit `=`, ohne Wert oder mit unklarem
+ * Wert), `--setting-sources` ohne `user`, `--settings`, oder einem Wort, das erst nach der Expansion feststeht. Sonst frei.
+ */
+function pruefeClaude(argObjs, ctx) {
+  for (let k = 0; k < argObjs.length; k++) {
+    const x = argObjs[k];
+    if (kannSchalterWerden(x)) return fundVon(ctx, KIND_CLAUDE);
+    const w = x.wert;
+    const gleich = w.indexOf('=');
+    const schalter = gleich > 0 && w.startsWith('--') ? w.slice(0, gleich) : w;
+    const naechstes = argObjs[k + 1];
+    const wert = gleich > 0 && w.startsWith('--') ? w.slice(gleich + 1) : naechstes && !kannSchalterWerden(naechstes) ? naechstes.wert : null;
+    if (CLAUDE_OHNE_SCHUTZ.test(w) || schalter === '--settings') return fundVon(ctx, KIND_CLAUDE);
+    if (schalter === '--permission-mode' && (wert === null || CLAUDE_MODUS_OHNE_SCHUTZ.test(wert))) return fundVon(ctx, KIND_CLAUDE);
+    if (schalter === '--setting-sources' && (wert === null || !wert.split(',').map((q) => q.trim()).includes('user'))) return fundVon(ctx, KIND_CLAUDE);
+  }
+}
 
 function pruefeGit(args, meta, tiefe, ctx, kontext) {
   /**
@@ -1205,6 +1250,9 @@ function pruefeInterpreter(name, args, meta, kontext, ctx) {
   for (const c of codes) { if (c.hatVar || c.ansi) ctx.unklar(kontext); else pruefeCode(c.wert, name, ctx); }
   if (codes.length) return;
   if (skript) {
+    const nachSkript = args.slice(args.indexOf(skript) + 1);
+    // Abschluss 2 (H2): claude als Skript eines Interpreters (`node …/@anthropic-ai/claude-code/cli.js …`)
+    if (/(^|\/)@anthropic-ai\/claude-code\/|(^|\/)claude(-code)?(\.m?js)?$/i.test(skript.wert)) pruefeClaude(nachSkript, ctx);
     if (skript.hatVar || /^[<>]\(/.test(skript.roh || '') || /^\/(dev|proc)\//.test(skript.wert)) ctx.unklar(kontext);
     else if (deployName(skript.wert)) fundVon(ctx, 'deploy');
     return;
@@ -1256,6 +1304,7 @@ function pruefeBefehl(woerter, meta, kontext, tiefe, ctx, fremd) {
     if (SHELLS.has(name) || CODE.test(name) || ['eval', 'source', '.'].includes(name)) return ctx.immer(kontext);
     if (/^git(-|$)/.test(name)) ctx.verschleiert('push');
     else if (name === 'gh') ctx.verschleiert('merge');
+    else if (CLAUDE_NAMEN.has(name)) fundVon(ctx, KIND_CLAUDE); // Schalter können aus der Eingabe kommen
     else if (bezug([kontext]).ja) ctx.verschleiert('');
   }
 
@@ -1281,6 +1330,7 @@ function pruefeBefehl(woerter, meta, kontext, tiefe, ctx, fremd) {
   if (name === 'git') pruefeGit(argObjs, meta, tiefe, ctx, kontext);
   if (name === 'git-lfs' && nichtSchalter(args)[0] === 'push') fundVon(ctx, 'git push');
   if (name === 'gh') pruefeGh(argObjs, ctx);
+  if (CLAUDE_NAMEN.has(name)) pruefeClaude(argObjs, ctx);
 
   // Upload und Deploy
   if (FTP_BEFEHLE.has(name)) fundVon(ctx, 'FTP');

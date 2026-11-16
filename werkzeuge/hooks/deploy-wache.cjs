@@ -13,6 +13,8 @@
  *     scheitert das Eintragen (z. B. inzwischen zurückgezogen oder abgelehnt), `ask` – die Marke bleibt, das Ticket ist verbrannt;
  *   - sonst, bei jedem Fehler und bei nicht lesbarer Eingabe (auch Bash ohne Text in `tool_input.command` oder ohne `tool_name`)
  *     → aktiv `ask` (nie Schweigen, nie `allow` im Fehlerfall).
+ *   Bewacht mit einer Aktion ohne Ticket (`schutz`: Kind-Claude ohne Schutz, Passkeys und Einladungen des Cockpits; Abschluss 1 und 2)
+ *   → `ask` mit eigenem Text, ohne Register und Inbox zu lesen (grund nie_ticket).
  *   Ort ohne Projekt (gesperrter Ordner wie die Finanz-Sitzung, unbekannt, gesperrter Slug nach zielSlug) → `ask`,
  *   ohne die Inbox zu lesen (F14). Fehlen SPERRE_FEST oder zielSlug im Werkzeug → `ask` (sperre_fehlt).
  *
@@ -33,8 +35,11 @@ const istObjekt = (v) => v !== null && typeof v === 'object' && !Array.isArray(v
 const lade = (name) => require(path.join(__dirname, '..', name));
 const zustandsOrdner = (heim) => path.join(heim, '.local', 'state', 'agentic-os');
 
-const askText = (stichwort) => `Deploy-Wache: Der Befehl enthält „${stichwort}“. Deploy, Upload, Push und Merge laufen nur mit ausdrücklicher `
-  + 'Freigabe (Einmal-Ticket im Cockpit oder Rückfrage hier).';
+const askText = (stichwort, ohneTicket) => (ohneTicket
+  ? `Deploy-Wache: Der Befehl enthält „${stichwort}“. Das schaltet Schutz des Cockpits ab oder ändert ihn (Wache, Regeln, Passkeys). `
+    + 'Das geht nur nach Rückfrage hier, nie über ein Einmal-Ticket.'
+  : `Deploy-Wache: Der Befehl enthält „${stichwort}“. Deploy, Upload, Push und Merge laufen nur mit ausdrücklicher `
+    + 'Freigabe (Einmal-Ticket im Cockpit oder Rückfrage hier).');
 
 function protokoll(heim, text) {
   try {
@@ -136,6 +141,8 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
     const treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug });
     if (!treffer) return { entscheidung: null, grund: '' };
     stichwort = treffer.stichwort;
+    // Aktion ohne Ticket (Abschluss 1 und 2): immer nachfragen, Register und Inbox bleiben ungelesen.
+    if (!T.AKTIONEN.includes(treffer.aktion)) return frage('nie_ticket');
 
     // Ohne die feste Sperre (SPERRE_FEST) oder die Ziel-Regel (zielSlug) aus cockpit-inbox.cjs gibt es kein Ticket: nachfragen.
     if (!I.SPERRE_FEST || !Array.isArray(I.SPERRE_FEST.slugs) || typeof I.zielSlug !== 'function') return frage('sperre_fehlt');
@@ -198,7 +205,7 @@ function haupt() {
   if (r.entscheidung === null) return;
   const stichwort = r.stichwort || 'unbekannt';
   protokoll(heim, `${r.entscheidung} stichwort=${stichwort.replace(/\s+/g, '_')} ticket=${r.ticket || '-'} grund=${r.grund}`);
-  ausgabe(r.entscheidung, r.entscheidung === 'allow' ? `Einmal-Ticket ${r.ticket}` : askText(stichwort));
+  ausgabe(r.entscheidung, r.entscheidung === 'allow' ? `Einmal-Ticket ${r.ticket}` : askText(stichwort, r.grund === 'nie_ticket'));
 }
 
 // skriptHash nutzt auch der Hook inbox-kontext (dieselbe Auflösung des Skript-Pfads wie hier).

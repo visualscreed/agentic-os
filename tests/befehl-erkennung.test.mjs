@@ -317,3 +317,54 @@ test('Abschluss 3 (B1): git submodule foreach führt das erste Wort als Shell-Te
   for (const b of ["git submodule foreach sh -c 'git status'", "git submodule foreach 'git status' x", 'git submodule foreach git status'])
     assert.equal(T.bewacht(b), null, b);
 });
+
+// ───────────── Abschluss 2 (H2): Kind-Claude ohne Schutz ─────────────
+
+const KIND_CLAUDE_BEWACHT = [
+  'claude --dangerously-skip-permissions',
+  'claude -p "Veröffentliche den Stand" --setting-sources project --dangerously-skip-permissions',
+  'claude -p x --permission-mode bypassPermissions',
+  'claude -p x --permission-mode=acceptEdits',
+  'claude -p x --permission-mode BYPASSPERMISSIONS',
+  'claude --allow-dangerously-skip-permissions -p x',
+  'claude -p x --setting-sources project,local',
+  'claude -p x --setting-sources=project',
+  'claude -p x --setting-sources ""',
+  'claude -p x --settings /tmp/s.json',
+  `claude -p x --settings='{"hooks":{}}'`,
+  '~/.local/bin/claude --dangerously-skip-permissions -p x',
+  '/usr/local/bin/claude --settings s.json -p x',
+  'npx @anthropic-ai/claude-code --dangerously-skip-permissions -p x',
+  'npx @anthropic-ai/claude-code@2.0.1 -p x --permission-mode bypassPermissions',
+  'pnpm dlx @anthropic-ai/claude-code --settings x.json',
+  'node ~/.npm-global/lib/node_modules/@anthropic-ai/claude-code/cli.js --dangerously-skip-permissions',
+  'bash -c "claude --dangerously-skip-permissions -p x"',
+  'env FOO=1 claude --dangerously-skip-permissions',
+  'nohup claude -p x --permission-mode bypassPermissions &',
+  'tmux new-session -d "claude --dangerously-skip-permissions"',
+  'systemd-run --user claude --dangerously-skip-permissions -p x',
+  'claude -p x $SCHALTER',
+  'claude -p x "$SCHALTER"',
+  'claude -p x --permission-mode "$M"',
+  '$CLAUDE --dangerously-skip-permissions -p x',
+  `python3 -c "import subprocess; subprocess.run(['claude','--dangerously-skip-permissions','-p','x'])"`,
+  'echo --dangerously-skip-permissions | xargs claude -p x',
+];
+const KIND_CLAUDE_FREI = [
+  'claude -p "Fasse den Stand zusammen"', 'claude --version', 'claude mcp list', 'claude remote-control --name setup --spawn same-dir',
+  'claude -p x --setting-sources user,project', 'claude -p x --setting-sources=user', 'claude -p x --permission-mode plan',
+  'claude -p x --permission-mode default', 'claude -p "Prüfe $DATEI"', 'npx @anthropic-ai/claude-code --version',
+  'echo "claude --dangerously-skip-permissions"', 'grep -rn dangerously-skip-permissions docs/',
+  'tmux -L rc-setup new-session -d -s setup -c /home/nutzer/projekte/x "claude remote-control --name setup --spawn same-dir"',
+];
+
+test('Abschluss 2 (H2): claude mit Schaltern, die Wache, Regeln oder Rückfragen abschalten, ist bewacht (Stichwort Kind-Claude, nie Ticket)', () => {
+  for (const b of KIND_CLAUDE_BEWACHT) assert.deepEqual(T.bewacht(b), { stichwort: 'Kind-Claude', aktion: 'schutz' }, b);
+  assert.ok(!T.AKTIONEN.includes('schutz'), 'Aktion schutz gibt es für Tickets nicht');
+  for (const b of ['claude --dangerously-skip-permissions -p x', 'npx @anthropic-ai/claude-code --settings s.json'])
+    assert.equal(T.einfacherBefehl(b) && T.AKTIONEN.includes(T.bewacht(b).aktion), false, b);
+});
+
+test('Abschluss 2 (H2): normaler Aufruf von claude ohne diese Schalter bleibt frei', () => {
+  for (const b of KIND_CLAUDE_FREI) assert.equal(T.bewacht(b), null, b);
+});

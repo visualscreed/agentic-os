@@ -402,3 +402,21 @@ test('Kein anderer Hook im Repo liefert eine Entscheidung', () => {
   for (const f of fs.readdirSync(path.join(REPO, 'werkzeuge/hooks')).filter((n) => n !== 'deploy-wache.cjs'))
     assert.ok(!/permissionDecision/.test(fs.readFileSync(path.join(REPO, 'werkzeuge/hooks', f), 'utf8')), f);
 });
+
+test('Abschluss 2 (H2): Kind-Claude ohne Schutz → ask mit eigenem Stichwort, nie Ticket, ohne die Inbox zu lesen; normaler Aufruf frei', () => {
+  let gelesen = 0; const hilfen = { liesEintraege: () => { gelesen++; return []; } };
+  const o = W().orteAus(path.dirname(WACHE()), heim);
+  for (const c of ['claude -p "Veröffentliche den Stand" --setting-sources project --dangerously-skip-permissions', 'claude -p x --settings s.json',
+    'npx @anthropic-ai/claude-code --permission-mode bypassPermissions -p x']) {
+    assert.deepEqual(pick(W().entscheide(ein(c, alpha), o, Date.now(), hilfen), 'entscheidung', 'grund', 'stichwort'),
+      { entscheidung: 'ask', grund: 'nie_ticket', stichwort: 'Kind-Claude' }, c);
+    const r = wache(c, alpha);
+    assert.equal(r.permissionDecision, 'ask', c);
+    assert.equal(r.permissionDecisionReason, 'Deploy-Wache: Der Befehl enthält „Kind-Claude“. Das schaltet Schutz des Cockpits ab oder ändert ihn '
+      + '(Wache, Regeln, Passkeys). Das geht nur nach Rückfrage hier, nie über ein Einmal-Ticket.');
+    assert.ok(!/tristan/i.test(r.permissionDecisionReason));
+  }
+  assert.equal(gelesen, 0);
+  for (const c of ['claude -p "Fasse den Stand zusammen"', 'claude --version', 'claude -p x --setting-sources user,project'])
+    assert.equal(wache(c, alpha), null, c);
+});
