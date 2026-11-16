@@ -198,7 +198,8 @@ function haupt() {
   ausgabe(r.entscheidung, r.entscheidung === 'allow' ? `Einmal-Ticket ${r.ticket}` : askText(stichwort));
 }
 
-module.exports = { pruefe, orteAus, entscheide };
+// skriptHash nutzt auch der Hook inbox-kontext (dieselbe Auflösung des Skript-Pfads wie hier).
+module.exports = { pruefe, orteAus, entscheide, skriptHash };
 if (require.main === module) {
   try { haupt(); } catch {
     // z. B. Werkzeug fehlt neben dem Hook: lieber nachfragen als schweigen

@@ -5,7 +5,8 @@
  *   node werkzeuge/installieren.cjs --hq <ordner> [--hooks] [--dienst-zustand <ordner>] [--trocken]
  * Angelegt wird: <hq>/inbox (700) mit SCHEMA.json und README.md, <hq>/tools/cockpit-inbox (mit cockpit-inbox.cjs und ticket.cjs),
  * <hq>/tools/daily-check-cockpit.sh,
- * <hq>/vorbereitet/claude/… (nur Vorlagen, nichts davon wird aktiviert). Das Projekt-Register wird nicht angefasst.
+ * <hq>/vorbereitet/claude/… und <hq>/vorbereitet/regeln/… (nur Vorlagen, nichts davon wird aktiviert; die Regel-Vorlagen
+ * übernimmt der Release-Schritt in die Regeln von HQ und Projekt-Sitzungen). Das Projekt-Register wird nicht angefasst.
  * --hooks: zusätzlich alle werkzeuge/hooks/*.cjs nach <hq>/tools/hooks/ (700), u. a. die Deploy-Wache. Das ist ein
  *   Release-Schritt (docs/inbetriebnahme.md): Die Hooks wirken erst, wenn die settings.json auf sie zeigt.
  * --dienst-zustand <ordner>: schreibt <hq>/tools/hooks/cockpit-dienst.json (600) mit { "zustand": "<ordner>" };
@@ -40,6 +41,8 @@ function plan(hq, optionen = {}) {
     { quelle: path.join(hier, 'inbox-README.md'), ziel: path.join(hq, 'inbox', 'README.md'), modus: 0o644 },
   ];
   for (const n of fs.readdirSync(v)) liste.push({ quelle: path.join(v, n), ziel: path.join(hq, 'vorbereitet', 'claude', n), modus: n.endsWith('.cjs') ? 0o700 : 0o644 });
+  const regeln = path.join(hier, 'vorbereitet', 'regeln');
+  for (const n of fs.readdirSync(regeln)) liste.push({ quelle: path.join(regeln, n), ziel: path.join(hq, 'vorbereitet', 'regeln', n), modus: 0o644 });
   for (const n of fs.readdirSync(path.join(hier, 'hooks'))) liste.push({ quelle: path.join(hier, 'hooks', n), ziel: path.join(hq, 'vorbereitet', 'claude', 'hooks', n), modus: 0o700 });
   const hooks = path.join(hq, 'tools', 'hooks');
   if (optionen.hooks) {

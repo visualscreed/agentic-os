@@ -13,6 +13,12 @@
     "PostToolUse": [
       { "matcher": "AskUserQuestion", "hooks": [{ "type": "command", "command": "\"$HOME/hq/tools/hooks/inbox-frage.cjs\"", "timeout": 10 }] },
       { "matcher": "Write|Edit", "hooks": [{ "type": "command", "command": "\"$HOME/hq/tools/hooks/skill-autocommit.cjs\"", "timeout": 10 }] }
+    ],
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/hq/tools/hooks/inbox-kontext.cjs\"", "timeout": 10 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "\"$HOME/hq/tools/hooks/inbox-kontext.cjs\"", "timeout": 10 }] }
     ]
   }
 }
