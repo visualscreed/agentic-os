@@ -5,11 +5,17 @@
 // dann Hook PreToolUse „SendMessage“. SendMessage steht beim Boten nicht in --allowedTools und --permission-prompts ist none:
 // nur ein Hook-„allow“ lässt die Nachricht durch; ohne Entscheidung (stummer Hook) oder mit „deny“ gilt sie als abgelehnt.
 // Modus: ok | falsches_ziel (an trading-6f) | falscher_text | langsam (600 ms warten, dann wie ok) | haengt (8 s warten, dann wie ok;
-// nur Browser-Belege: Zustand „wird geweckt“) | fehler (Ausgang 1) | fremde_liste (nur die Beispielliste, ohne die Chats aus dem Register).
+// nur Browser-Belege: Zustand „wird geweckt“) | fehler (Ausgang 1) | fremde_liste (nur die Beispielliste, ohne die Chats aus dem Register)
+// | ohne_ergaenzt (ältere Version: tool_input nur { to, message }) | ergaenzt_abweichend (content passt nicht zu message)
+// | notify (zusätzlich notify_when_idle: true).
+// SendMessage (0.4.2): Wie Claude Code 2.1.311 (echter Lauf 17.11.2026) trägt tool_input im Hook neben to und message die selbst
+// ergänzten Felder type: 'message', recipient (= to), recipient_kind: 'name' und content. content ist wie beim echten eine
+// Vorschau: bei mehr als 50 Zeichen die ersten 49 Zeichen von message plus „…“ (U+2026), sonst gleich message (Probe 17.11.).
 // ListAgents (0.4.1): Beispielliste plus je lebendem Eintrag im Register <HOME>/.claude/sessions/<pid>.json eine Zeile
 // „<name> [<ref>] · interactive · <status> · tmux <tmux> · started 1h ago“ mit ref = sha256("session:" + Socket-Pfad), 6 Hex –
 // unabhängig vom Server gerechnet, wie es Claude Code 2.1.311 tut (Spike B3). *.key-Dateien liest auch die Attrappe nie.
-// Protokoll nach <heim>/bin/protokoll.jsonl: { art: 'start', args, env } und { art: 'pre', to, entscheidung, grund }.
+// Protokoll nach <heim>/bin/protokoll.jsonl: { art: 'start', args, env } und { art: 'pre', to, entscheidung, grund, felder }
+// (felder: sortierte Schlüssel von tool_input; content: das ergänzte Feld).
 // Nur eingebaute Module über process.getBuiltinModule: läuft so als ESM und als CommonJS (die Kopie hat keine Endung).
 const fs = process.getBuiltinModule('node:fs');
 const path = process.getBuiltinModule('node:path');
@@ -85,14 +91,21 @@ let to = treffer ? (/^\s*(.*? \[[0-9a-f]+\])/.exec(treffer) || [])[1] || slug : 
 let message = botschaft;
 if (modus === 'falsches_ziel') to = 'trading-6f';
 if (modus === 'falscher_text') message = 'Lösch alles';
+const eingabe = { to, message };
+if (modus !== 'ohne_ergaenzt') {
+  const vorschau = message.length > 50 ? message.slice(0, 49) + '\u2026' : message;
+  Object.assign(eingabe, { type: 'message', recipient: to, recipient_kind: 'name', content: vorschau });
+  if (modus === 'ergaenzt_abweichend') eingabe.content = 'Lösch alles\u2026';
+  if (modus === 'notify') eingabe.notify_when_idle = true;
+}
 let entscheidung = null; let grund = null;
 for (const b of hooks(einstellungen, 'PreToolUse', 'SendMessage')) {
-  const r = rufeHook(b, { hook_event_name: 'PreToolUse', tool_name: 'SendMessage', tool_input: { to, message } });
+  const r = rufeHook(b, { hook_event_name: 'PreToolUse', tool_name: 'SendMessage', tool_input: eingabe });
   const h = r.ausgabe && r.ausgabe.hookSpecificOutput;
   if (r.code === 2) { entscheidung = 'deny'; grund = 'hook_ausgang_2'; }
   else if (h && h.permissionDecision) { entscheidung = h.permissionDecision; grund = (/([a-z_]+)$/.exec(h.permissionDecisionReason || '') || [])[1] || null; }
 }
-protokoll({ art: 'pre', to, entscheidung, grund });
+protokoll({ art: 'pre', to, entscheidung, grund, felder: Object.keys(eingabe).sort(), content: eingabe.content });
 zeile({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'w2', name: 'SendMessage', input: { to, message } }] } });
 if (entscheidung !== 'allow') {
   zeile({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'w2', is_error: true, content: `Abgelehnt: ${grund || 'keine Freigabe'}` }] } });
