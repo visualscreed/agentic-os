@@ -27,9 +27,10 @@
  *   tool_input (SendMessage, Probe 15.11.2026): {to:string, message:string, …}; laut Werkzeug-Schema (16.11.2026) zusätzlich
  *     optional summary:string (nur lokale Beschriftung) und notify_when_idle:boolean (wird abgelehnt).
  *     Echter Lauf 17.11.2026 (v0.4.1, claude 2.1.311): Claude Code ergänzt im Hook selbst type:'message', recipient (= to),
- *     recipient_kind:'name' und content (Text, nicht gleich message, Inhalt sonst unbekannt). Das Schema des Modells kennt sie
- *     nicht (additionalProperties: false). Zugelassen (Entscheidung des Inhabers 17.11.2026, Inbox 20261117-190824): jedes darf
- *     fehlen; ist es da, nur genau so – content ein Text mit höchstens 4000 Zeichen, der den festen Text wörtlich enthält.
+ *     recipient_kind:'name' und content (Vorschau: bei langem Text die ersten 49 Zeichen von message plus „…“, bei kurzem
+ *     gleich message). Das Schema des Modells kennt sie nicht (additionalProperties: false). Zugelassen (Entscheidung des
+ *     Inhabers 17.11.2026, Inbox 20261117-190824): jedes darf fehlen; ist es da, nur genau so – content gleich message oder
+ *     (mindestens 10 Zeichen, endet auf „…“, der Rest ist Anfang von message); message bleibt genau der feste Text.
  *
  * Zielerkennung (Review 6, 0.4.1), von hinten verankert: Eine Zeile zählt nur in genau der Form oben – Felder von hinten
  * „started …“ (optional), dann „tmux rc-<slug>[:<fenster>]“, davor genau <typ> und <status>; die Ref ist das [hex] direkt
@@ -62,15 +63,20 @@ const MAX_NAME = 200;
 const FELDER_SENDMESSAGE = new Set(['to', 'message', 'summary', 'type', 'recipient', 'recipient_kind', 'content']);
 const MAX_SUMMARY = 200;
 const MAX_CONTENT = 4000;
+const MIN_VORSCHAU = 10;
+/** `content` ist bei Claude Code 2.1.311 eine Vorschau von message: gleich message oder ein Anfang von message plus „…“
+ *  (U+2026; echt: 49 Zeichen + „…“), mindestens 10 Zeichen. message selbst ist dann schon als fester Text geprüft. */
+const vorschauPasst = (v, message) => typeof v === 'string' && typeof message === 'string' && v.length <= MAX_CONTENT
+  && (v === message || (v.length >= MIN_VORSCHAU && v.endsWith('\u2026') && message.startsWith(v.slice(0, -1))));
 /** Von Claude Code ergänzte Felder (nicht im Schema des Modells, additionalProperties: false): jedes darf fehlen; ist es da,
- *  dann nur in genau dieser Form, sonst deny ergaenzt_abweichend. `content` muss den festen Text wörtlich enthalten. */
+ *  dann nur in genau dieser Form, sonst deny ergaenzt_abweichend. */
 const ERGAENZT = {
   type: (v) => v === 'message',
   recipient: (v, ti) => typeof v === 'string' && v === ti.to,
   recipient_kind: (v) => v === 'name',
-  content: (v, ti, text) => typeof v === 'string' && v.length <= MAX_CONTENT && v.includes(text),
+  content: (v, ti) => vorschauPasst(v, ti.message),
 };
-const ergaenztPasst = (ti, text) => Object.entries(ERGAENZT).every(([k, ok]) => !(k in ti) || ok(ti[k], ti, text));
+const ergaenztPasst = (ti) => Object.entries(ERGAENZT).every(([k, ok]) => !(k in ti) || ok(ti[k], ti));
 const istObjekt = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const festGesperrt = (name) => require(path.join(__dirname, 'cockpit-inbox.cjs')).festGesperrt(name);
 const nameGueltig = (n) => n.length <= MAX_NAME && !/[\x00-\x1f\x7f·[\]]/.test(n) && !/tmux/i.test(n) && n.trim() === n;
@@ -183,7 +189,7 @@ function entscheide(eingabe, env) {
     if (!ziel) return nein('kein_ziel');
     if (an !== ziel) return nein('anderes_ziel');
     if (ti.message !== u.text) return nein('anderer_text');
-    if (!ergaenztPasst(ti, u.text)) return nein('ergaenzt_abweichend');
+    if (!ergaenztPasst(ti)) return nein('ergaenzt_abweichend');
     try { fs.writeFileSync(path.join(u.marke, 'gesendet'), '', { mode: 0o600, flag: 'wx' }); } catch { return nein('schon_gesendet'); }
     return { entscheidung: 'allow', grund: 'ziel' };
   } catch {

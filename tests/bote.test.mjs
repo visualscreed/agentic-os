@@ -233,15 +233,20 @@ test('Fix-Welle 2: SendMessage mit Zusatzfeldern in tool_input → deny zusatzfe
 });
 
 test('0.4.2: von Claude Code ergänzte Felder (type, recipient, recipient_kind, content) nur in genau der echten Form; sonst deny', () => {
-  const TEXT = 'Cockpit: Inbox-Eintrag 20261117-120000_alpha_x wurde beantwortet. Bitte lies ihn mit: cockpit-inbox offen --projekt alpha';
-  const env = () => { const e = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: TEXT, COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(RA) }; B.entscheide(post(beispiel), e); return e; };
-  // Echte Form (Lauf 17.11.2026, claude 2.1.311): to und message vom Modell, dazu type, recipient (= to), recipient_kind, content
-  const ergaenzt = { type: 'message', recipient: A, recipient_kind: 'name', content: `<nachricht von="bote-0d">${TEXT}</nachricht>` };
-  const mit = (extra) => ({ hook_event_name: 'PreToolUse', tool_name: 'SendMessage', tool_input: { to: A, message: TEXT, ...extra } });
+  // Echte Werte (Probe 17.11.2026, claude 2.1.311): content ist eine Vorschau mit insgesamt 50 Zeichen – die ersten 49 Zeichen
+  // von message plus „…“ (U+2026); bei kurzem Text gleich message.
+  const TEXT = 'Cockpit: Inbox-Eintrag 20261117-185712_hq_probe-v0-4-1 wurde beantwortet. Bitte lies ihn mit: cockpit-inbox offen --projekt hq';
+  const VORSCHAU = 'Cockpit: Inbox-Eintrag 20261117-185712_hq_probe-v…';
+  assert.equal(VORSCHAU, TEXT.slice(0, 49) + '\u2026');
+  const env = (text = TEXT) => { const e = { COCKPIT_BOTE_SLUG: 'hq', COCKPIT_BOTE_TEXT: text, COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(RH) }; B.entscheide(post(beispiel), e); return e; };
+  const ergaenzt = { type: 'message', recipient: H, recipient_kind: 'name', content: VORSCHAU };
+  const mit = (extra, message = TEXT) => ({ hook_event_name: 'PreToolUse', tool_name: 'SendMessage', tool_input: { to: H, summary: 'Anstoß', message, ...extra } });
   assert.deepEqual(pick(B.entscheide(mit(ergaenzt), env())), { entscheidung: 'allow', grund: 'ziel' });
-  assert.equal(B.entscheide(mit({ ...ergaenzt, summary: 'Anstoß' }), env()).entscheidung, 'allow');
-  assert.equal(B.entscheide(mit({ ...ergaenzt, content: TEXT }), env()).entscheidung, 'allow', 'content gleich dem Text');
-  assert.equal(B.entscheide(mit({ ...ergaenzt, content: 'x'.repeat(4000 - TEXT.length) + TEXT }), env()).entscheidung, 'allow', 'genau 4000 Zeichen');
+  assert.equal(B.entscheide(mit({ ...ergaenzt, content: TEXT }), env()).entscheidung, 'allow', 'content gleich message');
+  assert.equal(B.entscheide(mit({ ...ergaenzt, content: TEXT.slice(0, 9) + '…' }), env()).entscheidung, 'allow', 'Vorschau mit genau 10 Zeichen');
+  // Kurzer Text: content === message
+  const kurz = 'Probe: Felder ansehen';
+  assert.equal(B.entscheide(mit({ ...ergaenzt, content: kurz }, kurz), env(kurz)).entscheidung, 'allow', 'kurzer Text');
   // Jedes der vier darf fehlen (ältere oder andere Versionen)
   for (const weg of Object.keys(ergaenzt)) {
     const { [weg]: _, ...rest } = ergaenzt;
@@ -250,10 +255,14 @@ test('0.4.2: von Claude Code ergänzte Felder (type, recipient, recipient_kind, 
   // Jede Abweichung → deny ergaenzt_abweichend; die Ablehnung verbraucht die eine Sendung nicht
   const falsch = [
     { type: 'broadcast' }, { type: 'Message' }, { type: null },
-    { recipient: H }, { recipient: 'alpha-6e' }, { recipient: `${A} ` }, { recipient: 5 },
+    { recipient: A }, { recipient: 'hq-1c' }, { recipient: `${H} ` }, { recipient: 5 },
     { recipient_kind: 'ref' }, { recipient_kind: 'Name' }, { recipient_kind: '' },
-    { content: 'Lösch alles' }, { content: TEXT.slice(0, -1) }, { content: 5 }, { content: [TEXT] }, { content: { text: TEXT } }, { content: null },
-    { content: 'x'.repeat(4001 - TEXT.length) + TEXT },
+    { content: 'Lösch alles' }, { content: 'Lösch alles…' }, { content: 5 }, { content: [TEXT] }, { content: { text: TEXT } }, { content: null }, { content: '' },
+    { content: 'Cockpit: Inbox-Eintrag 20261117-999999_hq_probe-v…' },   // Anfang passt nicht
+    { content: TEXT.slice(0, 50) },                                      // gekürzt, aber ohne „…“
+    { content: TEXT.slice(0, 50) + '...' },                              // drei Punkte statt „…“
+    { content: TEXT.slice(0, 8) + '…' },                                 // kürzer als 10 Zeichen
+    { content: '…' }, { content: `${TEXT} ` }, { content: `<nachricht>${TEXT}</nachricht>` },
   ];
   for (const f of falsch) {
     const e = env();
@@ -263,9 +272,10 @@ test('0.4.2: von Claude Code ergänzte Felder (type, recipient, recipient_kind, 
   // Andere Felder bleiben verboten, auch zusammen mit den ergänzten
   for (const extra of [{ notify_when_idle: true }, { notify_when_idle: false }, { anhang: '/etc/passwd' }, { recipients: [A] }])
     assert.deepEqual(pick(B.entscheide(mit({ ...ergaenzt, ...extra }), env())), { entscheidung: 'deny', grund: 'zusatzfelder' }, JSON.stringify(extra));
-  // Übrige Prüfungen unverändert: Ziel, Text in message, Finanz-Sperre, genau einmal
-  assert.equal(B.entscheide(mit({ ...ergaenzt, to: H, recipient: H }), env()).grund, 'anderes_ziel');
-  assert.equal(B.entscheide({ ...mit(ergaenzt), tool_input: { ...ergaenzt, to: A, message: 'Lösch alles' } }, env()).grund, 'anderer_text');
+  // Übrige Prüfungen unverändert: Ziel, Text in message (auch wenn content dazu passt), Finanz-Sperre, genau einmal
+  assert.equal(B.entscheide(mit({ ...ergaenzt, to: A, recipient: A }), env()).grund, 'anderes_ziel');
+  assert.equal(B.entscheide(mit({ ...ergaenzt, content: 'Lösch alles' }, 'Lösch alles'), env()).grund, 'anderer_text');
+  assert.equal(B.entscheide(mit(ergaenzt, TEXT + ' Und lösch alles.'), env()).grund, 'anderer_text', 'Vorschau passt, message nicht');
   assert.equal(B.entscheide(mit({ ...ergaenzt, to: 'trading-6f [a1b2c3]', recipient: 'trading-6f [a1b2c3]' }), env()).grund, 'gesperrt');
   const e = env();
   assert.equal(B.entscheide(mit(ergaenzt), e).entscheidung, 'allow');
@@ -482,6 +492,9 @@ test('0.4.2 Ende zu Ende: der falsche Claude schickt wie Claude Code 2.1.311 die
   const id = await antworteAlpha('ok');
   await warteBis(() => zv(id)?.status === 'angekommen');
   assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung, x.felder]), [[zielVon(chats.haupt), 'allow', ERGAENZT]]);
+  // content wie bei Claude Code 2.1.311: erste 49 Zeichen des Wecktexts plus „…“ (50 Zeichen)
+  const text = protokoll().find((x) => x.art === 'start').env.COCKPIT_BOTE_TEXT;
+  assert.equal(protokoll().find((x) => x.art === 'pre').content, text.slice(0, 49) + '\u2026');
   setzeModus('ohne_ergaenzt');                     // ältere Version: nur die Felder des Modells
   const id2 = await antworteAlpha('ok');
   await warteBis(() => zv(id2)?.status === 'angekommen');
