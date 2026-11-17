@@ -38,8 +38,8 @@ MemoryMax=1G
 TasksMax=256
 LimitNOFILE=4096
 # Bote (0.4.1): Der Dienst liest nur das Register der laufenden Claude-Sitzungen (~/.claude/sessions/<pid>.json, nie *.key)
-# und /proc/<pid>/stat, um den richtigen Chat eines Reiters zu wecken. Keine Grenze hier verhindert das (geprüft 17.11.2026);
-# eine spätere Ordner-Sperre (ProtectHome, ReadOnlyPaths, ProtectProc) muss beides lesbar lassen.
+# sowie /proc/<pid>/stat und /proc/<vorfahr>/cmdline, um den richtigen Chat eines Reiters zu wecken und seine Herkunft zu prüfen. Keine Grenze hier verhindert das (geprüft 17.11.2026);
+# eine spätere Ordner-Sperre (ProtectHome, ReadOnlyPaths, ProtectProc) muss das lesbar lassen.
 
 # Bewusst nicht gesetzt (auf diesem Stand geprüft, Einzelheiten in docs/sicherheitspruefung-opus.md, M4):
 # - Ordner-Sperren und Schreibschutz des Betriebssystems, eigenes /tmp, Paketfilter: Im Benutzer-Dienst startet der Dienst

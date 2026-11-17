@@ -2,7 +2,8 @@
 // Ein kurzer Lauf „claude -p“ über das Kindprozess-Tor (schwer: einer nach dem anderen) mit genau zwei Werkzeugen,
 // ListAgents und SendMessage. Welcher Chat des Reiters gemeint ist, bestimmt der Server vorher aus dem Register der laufenden
 // Sitzungen (0.4.1, sitzungen.mjs): Antwort → der fragende Chat (von.session_id des Eintrags), ist er beendet, der zuletzt aktive;
-// Auftrag und Ticket → der zuletzt aktive. Ohne lebenden Chat startet kein Lauf („nicht_erreicht“). Der Server übergibt die
+// Auftrag und Ticket → der zuletzt aktive. Ohne lebenden Chat startet kein Lauf („nicht_erreicht“). Die Wahl gilt erst beim
+// echten Start des Laufs (kind: vorbereiten, nach der Warteschlange); die Prüfung beim Anstoß spart nur Läufe ohne Chat. Der Server übergibt die
 // erwarteten Refs (COCKPIT_BOTE_REF); der Hook werkzeuge/bote-ziel.cjs nagelt das Ziel fest: genau die eine Zeile mit tmux-Namen
 // rc-<slug> und dieser Ref (als „<name> [<ref>]“), nur der feste Text, nur einmal, die Finanz-Sitzung nie. SendMessage steht bewusst
 // nicht in --allowedTools: Mit --permission-prompts none geht es nur durch das allow des Hooks – ein stummer oder
@@ -116,7 +117,7 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
       if (!reg || !Array.isArray(reg.projekte)) return { refs: null, ziel: 'keins' };
       const e = anlass === 'antwort' ? liesRoh(config.inbox, id) : null;
       const sessionId = e && e.von && typeof e.von === 'object' && typeof e.von.session_id === 'string' ? e.von.session_id : null;
-      const ortOk = (cwd) => cwd === null || zielSlug({ projekt: slug, von: { cwd } }, reg, config.schreiben.hq_ordner, config.home) !== null;
+      const ortOk = (cwd) => typeof cwd === 'string' && zielSlug({ projekt: slug, von: { cwd } }, reg, config.schreiben.hq_ordner, config.home) !== null;
       const w = waehleZiel(sitzungen(), { slug, anlass, sessionId, ortOk });
       const refs = w.sitzung ? refKandidaten(w.sitzung) : [];
       return refs.length ? { refs, ziel: w.ziel } : { refs: null, ziel: 'keins' };
@@ -127,6 +128,7 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
     const text = botschaft(id, slug, anlass);
     const name = crypto.randomBytes(8).toString('hex');
     let uhrwerk = null;
+    let gewaehlt = chat; // Wahl beim Anstoß; vorbereiten ersetzt sie beim echten Start
     // Die Uhr startet erst, wenn claude wirklich läuft – nicht schon beim Einreihen hinter einem schweren Lauf.
     const beimStart = () => {
       uhrwerk = setTimeout(() => { if (versuch.get(id) === nr) setze(id, 'nicht_erreicht', ['gespeichert']); }, zustellMs);
@@ -136,23 +138,35 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
       const einstellungen = path.join(z.ordnerFuer('bote'), 'settings.json');
       const ort = z.ordnerFuer(`bote/${name}`);
       const marke = z.ordnerFuer(`bote/${name}/marke`);
-      const [r1, r2] = chat.refs.map((r) => r.slice(0, 6));
-      const auftrag = `Rufe ListAgents auf. Sende dann mit SendMessage an die Sitzung, deren tmux-Name rc-${slug} ist und deren Kennung in eckigen Klammern mit ${r1} oder ${r2} beginnt, genau diesen Text: «${text}». Tu sonst nichts.`;
-      const env = {
-        HOME: config.home, PATH: process.env.PATH || '/usr/bin:/bin',
-        ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}),
-        COCKPIT_BOTE_SLUG: slug, COCKPIT_BOTE_TEXT: text, COCKPIT_BOTE_MARKE: marke, COCKPIT_BOTE_REF: chat.refs.join(','),
-      };
       const modell = config.schreiben.bote_modell;
-      const r = await kind.fuehreAus(config.schreiben.claude, [
-        '-p', auftrag, '--tools', 'ListAgents,SendMessage', '--allowedTools', 'ListAgents', '--permission-prompts', 'none',
-        '--setting-sources', 'project', '--settings', einstellungen, '--strict-mcp-config', '--no-session-persistence',
-        '--max-budget-usd', '0.2', '--output-format', 'stream-json', '--verbose', ...(modell ? ['--model', modell] : []),
-      ], { cwd: ort, env, zeitlimit_ms: laufMs, schwer: true, beimStart });
+      /** Argumente und Umgebung für einen Chat (feste Reihenfolge; nur Slug, Text und die Ref-Präfixe sind variabel). */
+      const aufbau = (c) => {
+        const [r1, r2] = c.refs.map((r) => r.slice(0, 6));
+        const auftrag = `Rufe ListAgents auf. Sende dann mit SendMessage an die Sitzung, deren tmux-Name rc-${slug} ist und deren Kennung in eckigen Klammern mit ${r1} oder ${r2} beginnt, genau diesen Text: «${text}». Tu sonst nichts.`;
+        const env = {
+          HOME: config.home, PATH: process.env.PATH || '/usr/bin:/bin',
+          ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}),
+          COCKPIT_BOTE_SLUG: slug, COCKPIT_BOTE_TEXT: text, COCKPIT_BOTE_MARKE: marke, COCKPIT_BOTE_REF: c.refs.join(','),
+        };
+        return { args: [
+          '-p', auftrag, '--tools', 'ListAgents,SendMessage', '--allowedTools', 'ListAgents', '--permission-prompts', 'none',
+          '--setting-sources', 'project', '--settings', einstellungen, '--strict-mcp-config', '--no-session-persistence',
+          '--max-budget-usd', '0.2', '--output-format', 'stream-json', '--verbose', ...(modell ? ['--model', modell] : []),
+        ], env };
+      };
+      // Wahl erneut unmittelbar vor dem Start (nach der Warteschlange): Der Chat kann inzwischen beendet sein oder ein anderer aktiv.
+      const vorbereiten = () => { gewaehlt = chatFuer(id, slug, anlass); return gewaehlt.refs ? aufbau(gewaehlt) : null; };
+      const erst = aufbau(chat);
+      const r = await kind.fuehreAus(config.schreiben.claude, erst.args, { cwd: ort, env: erst.env, zeitlimit_ms: laufMs, schwer: true, beimStart, vorbereiten });
+      if (r.nichtGestartet) {
+        if (versuch.get(id) === nr) setze(id, 'nicht_erreicht', ['gespeichert']);
+        log?.warn('bote_kein_ziel', { anlass, ziel: 'keins' });
+        return;
+      }
       const ok = zugestellt(r.aus);
       if (ok) setze(id, 'angekommen', ['gespeichert', 'nicht_erreicht']);
       else if (versuch.get(id) === nr) setze(id, 'nicht_erreicht', ['gespeichert']);
-      log?.info('bote_lauf', { anlass, ziel: chat.ziel, ergebnis: ok ? 'angekommen' : 'nicht_erreicht', code: r.code, abgebrochen: r.abgebrochen, ms: r.ms, kosten: kostenVon(r.aus) });
+      log?.info('bote_lauf', { anlass, ziel: gewaehlt.ziel, ergebnis: ok ? 'angekommen' : 'nicht_erreicht', code: r.code, abgebrochen: r.abgebrochen, ms: r.ms, kosten: kostenVon(r.aus) });
     } catch (err) {
       if (versuch.get(id) === nr) setze(id, 'nicht_erreicht', ['gespeichert']);
       log?.warn('bote_fehler', { anlass, grund: (err && (err.code || err.name)) || 'unbekannt' });

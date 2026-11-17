@@ -55,7 +55,7 @@ export async function starteInstanz(web, name = 'pw', { registerProjekte, projek
   if (schreiben && !heimVon) { // eine zweite Instanz im selben Home nutzt Bote-Attrappe und Hooks der ersten (cockpit-dienst.json zeigt auf deren Zustand)
     const reg = JSON.parse(fs.readFileSync(path.join(f.heim, 'hq/cockpit/projekte.json'), 'utf8'));
     for (const slug of ['hq', ...reg.projekte.map((p) => p.slug).filter((x) => typeof x === 'string')]) {
-      const h = hilfsProzess(); chatProzesse.push(h);
+      const h = hilfsProzess({ tmux: `rc-${slug}`, zwischen: 2 }); chatProzesse.push(h); // Chat unter „tmux -L rc-<slug>“ (Herkunft)
       registerEintrag(f.heim, { ...h, slug, name: `${slug}-chat`, cwd: slug === 'hq' ? path.join(f.heim, 'hq') : f.heim });
     }
     fs.mkdirSync(bin, { recursive: true });

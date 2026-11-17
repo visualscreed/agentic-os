@@ -90,10 +90,37 @@ export function procStartVon(pid) {
   return s.slice(s.lastIndexOf(')') + 2).split(' ')[19];
 }
 
-/** Kleiner Hilfsprozess, der bis zum Beenden lebt (steht für einen Chat-Prozess). Beenden nur über seine PID. */
-export function hilfsProzess() {
-  const k = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore' });
-  return { pid: k.pid, procStart: procStartVon(k.pid), beende: () => { try { process.kill(k.pid); } catch { /* schon weg */ } } };
+const warteSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** Kind-PIDs eines Prozesses (/proc/<pid>/task/<pid>/children). */
+const kinderVon = (pid) => { try { return fs.readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(/\s+/).filter(Boolean).map(Number); } catch { return []; } };
+
+/**
+ * Kleiner Hilfsprozess, der bis zum Beenden lebt (steht für einen Chat-Prozess). Beenden nur über seine PID.
+ * Mit `tmux: 'rc-<slug>'` läuft er unter einem Elternprozess, dessen Kommandozeile wie ein tmux-Server aussieht
+ * (argv[0] „tmux“, dazu „-L rc-<slug>“) – so wie ein App-Chat im Reiter (Chat → claude remote-control → bash → tmux -L rc-<slug>).
+ * `zwischen`: Zahl zusätzlicher Zwischenprozesse (wie claude remote-control und bash).
+ */
+export function hilfsProzess({ tmux = null, zwischen = 0 } = {}) {
+  if (!tmux) {
+    const k = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore' });
+    return { pid: k.pid, procStart: procStartVon(k.pid), beende: () => { try { process.kill(k.pid); } catch { /* schon weg */ } } };
+  }
+  // Jede Stufe startet die nächste und lebt weiter; die letzte ist der „Chat“.
+  const stufe = (n) => (n <= 0 ? 'setInterval(() => {}, 1e9)'
+    : `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(stufe(n - 1))}], { stdio: 'ignore' }); setInterval(() => {}, 1e9)`);
+  const w = spawn(process.execPath, ['-e', stufe(zwischen + 1), '--', '-L', tmux], { argv0: 'tmux', stdio: 'ignore' });
+  const kette = [w.pid];
+  for (let i = 0; i < zwischen + 1; i++) {
+    let k = [];
+    for (let t = 0; t < 300 && !k.length; t++) { k = kinderVon(kette[kette.length - 1]); if (!k.length) warteSync(10); }
+    if (!k.length) throw new Error('Hilfsprozess: Kind nicht gefunden');
+    kette.push(k[0]);
+  }
+  const pid = kette[kette.length - 1];
+  return {
+    pid, procStart: procStartVon(pid), tmuxPid: w.pid,
+    beende: () => { for (const p of [...kette].reverse()) { try { process.kill(p); } catch { /* schon weg */ } } },
+  };
 }
 
 const SESSIONS = (heim) => path.join(heim, '.claude', 'sessions');

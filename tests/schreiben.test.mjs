@@ -169,6 +169,28 @@ test('Kindprozess-Tor: Abbruch-Signal beendet den laufenden Prozess, überspring
   assert.equal(k.wartend(), 0);
 });
 
+test('Kindprozess-Tor (0.4.1): vorbereiten läuft erst beim echten Start (nach der Warteschlange) und liefert Argumente und Umgebung; ohne Ergebnis kein Kind', async () => {
+  const k = erstelleKind({ log });
+  const t0 = Date.now();
+  const zeiten = [];
+  const A = k.fuehreAus(process.execPath, ['-e', 'setTimeout(()=>{},400)'], { cwd: heim, env: {}, zeitlimit_ms: 5000, schwer: true });
+  const B = k.fuehreAus(process.execPath, ['-e', 'console.log("alt")'], { cwd: heim, env: {}, zeitlimit_ms: 5000, schwer: true,
+    vorbereiten: () => { zeiten.push(Date.now() - t0); return { args: ['-e', 'console.log(process.env.WAHL)'], env: { WAHL: 'neu' } }; } });
+  const marke = path.join(heim, 'vorbereiten-marke');
+  const C = k.fuehreAus(process.execPath, ['-e', `require('node:fs').writeFileSync(${JSON.stringify(marke)}, 'x')`], { cwd: heim, env: {}, zeitlimit_ms: 5000, schwer: true,
+    vorbereiten: () => null });
+  const D = k.fuehreAus(process.execPath, ['-e', `require('node:fs').writeFileSync(${JSON.stringify(marke)}, 'x')`], { cwd: heim, env: {}, zeitlimit_ms: 5000, schwer: true,
+    vorbereiten: () => { throw new Error('kaputt'); } });
+  const [a, b, c, d] = await Promise.all([A, B, C, D]);
+  assert.equal(a.code, 0);
+  assert.equal(b.aus.trim(), 'neu', 'Argumente und Umgebung aus vorbereiten');
+  assert.ok(zeiten[0] >= 350, `vorbereiten erst nach A: ${zeiten[0]} ms`);
+  for (const x of [c, d]) assert.deepEqual([x.nichtGestartet, x.code, x.abgebrochen], [true, null, false]);
+  await new Promise((ok) => setTimeout(ok, 100));
+  assert.ok(!fs.existsSync(marke), 'ohne Vorbereitung startet kein Kind');
+  assert.equal(k.wartend(), 0);
+});
+
 test('Kindprozess-Tor: stdin wird immer geschlossen (Kind liest bis EOF und endet vor dem Zeitlimit)', async () => {
   const k = erstelleKind({ log });
   const LIES = "let d='';process.stdin.on('data',(x)=>{d+=x}).on('end',()=>console.log('ende',d.length))";

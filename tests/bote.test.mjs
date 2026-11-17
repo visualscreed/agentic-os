@@ -23,13 +23,15 @@ const beispiel = fs.readFileSync(path.join(REPO, 'tests/daten/listagents-beispie
 const T0 = Date.parse('2026-11-15T12:00:00Z');
 
 let heim, reg, config, configL, a, l, cookie, cookieL;
-// Register im Test-Home (0.4.1): Reiter alpha mit Grundprozess und zwei Chats, hq und gamma mit je einem Chat.
+// Register im Test-Home (0.4.1): Reiter alpha mit drei Chats (der älteste, „Haupt-Chat“, ist zugleich der zuletzt aktive),
+// hq und gamma mit je einem Chat, dazu ein Finanz-Chat im Reiter rc-finanzen.
 const prozesse = [];
 const chats = {};
 const ref6 = (c) => refKandidaten({ sock: c.messagingSocketPath, sessionId: c.sessionId })[0].slice(0, 6);
 const zielVon = (c) => `${c.name} [${ref6(c)}]`;
 function chatAnlegen(schluessel, p) {
-  const h = hilfsProzess(); prozesse.push(h);
+  // Chat-Prozess unter einem tmux-Vorfahr „-L rc-<slug>“ (wie Chat → claude remote-control → bash → tmux), Herkunft für den Server
+  const h = hilfsProzess({ tmux: p.tmux ? p.tmux.split(':')[0] : `rc-${p.slug}`, zwischen: 2 }); prozesse.push(h);
   chats[schluessel] = registerEintrag(heim, { ...h, ...p });
   return chats[schluessel];
 }
@@ -98,7 +100,7 @@ before(async () => {
   setzeModus('ok');
   const jetzt = Date.now();
   const alphaOrt = path.join(heim, 'projects/alpha');
-  chatAnlegen('grund', { slug: 'alpha', name: 'alpha-grund', cwd: alphaOrt, startedAt: jetzt - 9e6, statusUpdatedAt: jetzt - 1000 });
+  chatAnlegen('haupt', { slug: 'alpha', name: 'alpha-haupt', cwd: alphaOrt, startedAt: jetzt - 9e6, statusUpdatedAt: jetzt - 1000 });
   chatAnlegen('frager', { slug: 'alpha', name: 'Frage-Chat', cwd: alphaOrt, startedAt: jetzt - 5e6, statusUpdatedAt: jetzt - 4e6 });
   chatAnlegen('neu', { slug: 'alpha', name: 'Neuer Chat', cwd: alphaOrt, startedAt: jetzt - 3e6, statusUpdatedAt: jetzt - 2e6, status: 'busy' });
   chatAnlegen('hq', { slug: 'hq', name: 'hq-zentrale', cwd: path.join(heim, 'hq'), startedAt: jetzt - 9e6, statusUpdatedAt: jetzt - 1000 });
@@ -129,7 +131,7 @@ test('Ziel aus der Liste: genau die Zeile mit tmux rc-<slug> und der Ref des Ser
   for (const refs of [undefined, null, [], ['d4e5f6'], ['D4E5F6000000'], 'd4e5f6000000', [5], R('ffffff')]) assert.equal(B.zielAusListe(beispiel, 'alpha', refs), null, JSON.stringify(refs));
 });
 
-test('0.4.1: zwei Chats + Grundprozess im selben Reiter → genau die Zeile mit der Ref; Präfix nur, wenn eindeutig', () => {
+test('0.4.1: drei Chats im selben Reiter → genau die Zeile mit der Ref; Präfix nur, wenn eindeutig', () => {
   const liste = [
     'This session is bote-0d [b2d170] — the name other sessions use to message it.',
     '',
@@ -355,7 +357,7 @@ test('Antwort weckt: nur ListAgents,SendMessage, Umgebung nur das Nötige, Botsc
   assert.deepEqual(start.args.slice(i, i + 2), ['--tools', 'ListAgents,SendMessage']);
   for (const s of ['--strict-mcp-config', '--no-session-persistence', '--setting-sources']) assert.ok(start.args.includes(s), s);
   assert.deepEqual(Object.keys(start.env).filter((k) => k !== 'XDG_RUNTIME_DIR').sort(), ['COCKPIT_BOTE_MARKE', 'COCKPIT_BOTE_REF', 'COCKPIT_BOTE_SLUG', 'COCKPIT_BOTE_TEXT', 'HOME', 'PATH']);
-  const neu = chats.neu;
+  const neu = chats.haupt;
   const refs = refKandidaten({ sock: neu.messagingSocketPath, sessionId: neu.sessionId });
   assert.equal(start.env.COCKPIT_BOTE_REF, refs.join(','));
   assert.equal(start.env.COCKPIT_BOTE_TEXT, `Cockpit: Inbox-Eintrag ${id} wurde beantwortet. Bitte lies ihn mit: cockpit-inbox offen --projekt alpha`);
@@ -373,14 +375,14 @@ test('Antwort weckt: nur ListAgents,SendMessage, Umgebung nur das Nötige, Botsc
   await warteBis(() => fs.readdirSync(path.join(config.zustand, 'bote')).every((n) => n === 'settings.json'));
 });
 
-test('0.4.1: Antwort weckt genau den fragenden Chat (zwei Chats + Grundprozess im Reiter); ist er beendet, den zuletzt aktiven', async () => {
+test('0.4.1: Antwort weckt genau den fragenden Chat (drei Chats im Reiter); ist er beendet, den zuletzt aktiven', async () => {
   setzeModus('ok');
   const id = await antworteAlpha('ok', a, cookie, chats.frager.sessionId);
   assert.equal(liesEintrag(heim, id).von.session_id, chats.frager.sessionId);
   await warteBis(() => zv(id)?.status === 'angekommen');
   assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[zielVon(chats.frager), 'allow']]);
   assert.ok(a.log.some((x) => x.ereignis === 'bote_lauf' && x.ziel === 'fragender'));
-  // Fragender Chat beendet → zuletzt aktiver Chat, nicht der Grundprozess. Beendet heißt: Prozess tot (Registerdatei kann liegen bleiben)
+  // Fragender Chat beendet → zuletzt aktiver Chat (hier der älteste, Haupt-Chat). Beendet heißt: Prozess tot (Registerdatei kann liegen bleiben)
   // oder Registerdatei weg.
   const kurz = chatAnlegen('kurz', { slug: 'alpha', name: 'Kurzer Chat', cwd: path.join(heim, 'projects/alpha'), startedAt: Date.now() - 4e6, statusUpdatedAt: Date.now() - 3e6 });
   const kurzProzess = prozesse[prozesse.length - 1];
@@ -391,18 +393,18 @@ test('0.4.1: Antwort weckt genau den fragenden Chat (zwei Chats + Grundprozess i
   const r = await a.hole(`/api/inbox/${id2}/antwort`, { als: cookie, methode: 'POST', json: { option: 'a', text: '', version: 1, frage_pruefwert: I.echtHash(liesEintrag(heim, id2), 'frage') } });
   assert.equal(r.status, 200, r.text);
   await warteBis(() => zv(id2)?.status === 'angekommen');
-  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[zielVon(chats.neu), 'allow']]);
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[zielVon(chats.haupt), 'allow']]);
   assert.ok(a.log.some((x) => x.ereignis === 'bote_lauf' && x.ziel === 'zuletzt_aktiv'));
   registerWeg(heim, kurz.pid);
 });
 
-test('0.4.1: Auftrag weckt den zuletzt aktiven Chat des Reiters (nicht den Grundprozess)', async () => {
+test('0.4.1 / Fix-Runde I1: Auftrag weckt den zuletzt aktiven Chat des Reiters, auch wenn er der älteste ist', async () => {
   setzeModus('ok');
   const r = await a.hole('/api/auftrag', { als: cookie, methode: 'POST', json: { ziel: 'alpha', text: 'Bitte die Tests ansehen' } });
   assert.equal(r.status, 200, r.text);
   const id = r.json.eintrag.id;
   await warteBis(() => zv(id)?.status === 'angekommen');
-  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[zielVon(chats.neu), 'allow']]);
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[zielVon(chats.haupt), 'allow']]);
 });
 
 test('0.4.1: kein lebender Chat im Reiter → kein Lauf, sofort nicht_erreicht; erneut ohne Chat → 409', async () => {
@@ -428,7 +430,7 @@ test('Falscher Text → deny anderer_text, nicht_erreicht; Ausgang 1 → nicht_e
   setzeModus('falscher_text');
   const id = await antworteAlpha('ok');
   await warteBis(() => zv(id)?.status === 'nicht_erreicht');
-  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung, x.grund]), [[zielVon(chats.neu), 'deny', 'anderer_text']]);
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung, x.grund]), [[zielVon(chats.haupt), 'deny', 'anderer_text']]);
   setzeModus('fehler');
   const id2 = await antworteAlpha('ok');
   await warteBis(() => zv(id2)?.status === 'nicht_erreicht');
@@ -444,7 +446,7 @@ test('Review 6, Fail-open: SendMessage nicht in --allowedTools; ein stummer Hook
   try {
     const id = await antworteAlpha('ok');
     await warteBis(() => zv(id)?.status === 'nicht_erreicht');
-    assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[zielVon(chats.neu), null]]);
+    assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[zielVon(chats.haupt), null]]);
     const start = protokoll().find((x) => x.art === 'start');
     const i = start.args.indexOf('--allowedTools');
     assert.deepEqual(start.args.slice(i, i + 2), ['--allowedTools', 'ListAgents']);
@@ -498,6 +500,46 @@ test('Fix 14: 45-s-Uhr erst ab dem echten Start – Wartezeit hinter einem schwe
   await warteBis(() => zu.hole(id).status === 'angekommen');
   assert.equal(b.laeuft(id), false);
   assert.equal(protokoll().filter((x) => x.art === 'start').length, 1);
+});
+
+test('Fix-Runde M5: Chat und Ref werden erst beim Start des Laufs gewählt (nach der Warteschlange); ohne Chat dann kein claude-Lauf', async () => {
+  setzeModus('ok');
+  const h2 = neuesHeim('bote-start');
+  const reg2 = JSON.parse(fs.readFileSync(neuesHq(h2).register, 'utf8'));
+  const eigene = [];
+  const anlegen = (p) => { const h = hilfsProzess({ tmux: `rc-${p.slug}`, zwischen: 1 }); eigene.push(h); return { ...registerEintrag(h2, { ...h, cwd: path.join(h2, 'hq'), ...p }), prozess: h }; };
+  try {
+    const cfg = testConfig(h2, null, { schreiben: { aktiv: true, claude: bin('claude') }, zustand: path.join(h2, '.local/share/agentic-os/m5') });
+    const kind = erstelleKind({ log: logVon([]) });
+    const z = erstelleZustand(cfg.zustand); z.schreibeRoh('bote/settings.json', JSON.stringify(boteEinstellungen()));
+    const zu = erstelleZustellung({ zustand: z });
+    const log = [];
+    const b = erstelleBote({ config: cfg, kind, zustellung: zu, zustand: z, register: () => reg2, log: logVon(log), zustellMs: 5000 });
+    const alt = anlegen({ slug: 'hq', name: 'hq-alt', statusUpdatedAt: Date.now() - 5000 });
+    // 1) Während der Bote hinter einem schweren Lauf wartet, wird ein anderer Chat aktiv → der Lauf zielt auf ihn
+    let block = kind.fuehreAus(process.execPath, ['-e', 'setTimeout(()=>{},700)'], { env: {}, zeitlimit_ms: 5000, schwer: true });
+    const id1 = '20261117-200000_hq_m5a';
+    zu.setze(id1, { status: 'gespeichert', sitzung: 'HQ', slug: 'hq', anlass: 'auftrag' });
+    b.wecke(id1, 'hq', 'auftrag');
+    const neu = anlegen({ slug: 'hq', name: 'hq-jetzt', statusUpdatedAt: Date.now() });
+    await block;
+    await warteBis(() => zu.hole(id1).status === 'angekommen');
+    const start = protokoll().find((x) => x.art === 'start');
+    assert.equal(start.env.COCKPIT_BOTE_REF, refKandidaten({ sock: neu.messagingSocketPath, sessionId: neu.sessionId }).join(','));
+    assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[zielVon(neu), 'allow']]);
+    // 2) Während des Wartens enden alle Chats → kein claude-Lauf, nicht_erreicht, bote_kein_ziel
+    setzeModus('ok');
+    block = kind.fuehreAus(process.execPath, ['-e', 'setTimeout(()=>{},700)'], { env: {}, zeitlimit_ms: 5000, schwer: true });
+    const id2 = '20261117-200000_hq_m5b';
+    zu.setze(id2, { status: 'gespeichert', sitzung: 'HQ', slug: 'hq', anlass: 'auftrag' });
+    b.wecke(id2, 'hq', 'auftrag');
+    for (const c of [alt, neu]) c.prozess.beende();
+    await block;
+    await warteBis(() => zu.hole(id2).status === 'nicht_erreicht');
+    await warteBis(() => !b.laeuft(id2));
+    assert.equal(protokoll().filter((x) => x.art === 'start').length, 0, 'kein claude gestartet');
+    assert.ok(log.some((x) => x.ereignis === 'bote_kein_ziel' && x.ziel === 'keins'));
+  } finally { for (const h of eigene) h.beende(); aufraeumen(h2); }
 });
 
 test('Fix 14: erneut, während der Lauf noch läuft (Uhr schon abgelaufen) → 409 nicht_noetig, kein zweiter Lauf', async () => {

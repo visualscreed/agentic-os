@@ -29,7 +29,7 @@
  * Zielerkennung (Review 6, 0.4.1), von hinten verankert: Eine Zeile zählt nur in genau der Form oben – Felder von hinten
  * „started …“ (optional), dann „tmux rc-<slug>[:<fenster>]“, davor genau <typ> und <status>; die Ref ist das [hex] direkt
  * vor diesen Feldern. Der Namensteil darf weder „·“, „[“, „]“, „tmux“ noch Steuerzeichen enthalten. Im Reiter rc-<slug> laufen
- * Grundprozess und jeder App-Chat unter demselben tmux-Namen; welcher gemeint ist, sagt nur die Ref des Servers. Kein Ziel, wenn
+ * alle App-Chats unter demselben tmux-Namen; welcher gemeint ist, sagt nur die Ref des Servers. Kein Ziel, wenn
  *   - nicht genau eine Zeile irgendwo ein [ref] trägt, das (mit mindestens 6 Zeichen) Präfix einer erwarteten Ref ist
  *     (auch unlesbare Zeilen und „This session is …“ zählen mit),
  *   - diese Zeile nicht lesbar ist oder nicht tmux rc-<slug> trägt,
