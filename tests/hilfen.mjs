@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 
 export const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -81,3 +81,41 @@ export const GEHEIM = {
   passwort: 'pass' + 'word=' + 'SuperGeheim123',
 };
 export const MUSTER = [/sk-ant-/, /ghp_/, /BEGIN [A-Z ]*PRIVATE KEY/, /password=/i];
+
+// ───── Register der laufenden Claude-Sitzungen (<heim>/.claude/sessions/<pid>.json) für den Boten (0.4.1) ─────
+
+/** Feld 22 von /proc/<pid>/stat (Startzeit des Prozesses), wie es Claude Code als procStart ins Register schreibt. */
+export function procStartVon(pid) {
+  const s = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+  return s.slice(s.lastIndexOf(')') + 2).split(' ')[19];
+}
+
+/** Kleiner Hilfsprozess, der bis zum Beenden lebt (steht für einen Chat-Prozess). Beenden nur über seine PID. */
+export function hilfsProzess() {
+  const k = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore' });
+  return { pid: k.pid, procStart: procStartVon(k.pid), beende: () => { try { process.kill(k.pid); } catch { /* schon weg */ } } };
+}
+
+const SESSIONS = (heim) => path.join(heim, '.claude', 'sessions');
+
+/**
+ * Schreibt einen Registereintrag wie Claude Code 2.1.311 (Felder laut Spike B2) und daneben eine <pid>.<hash>.key-Datei,
+ * die der Server nie öffnen darf. `p`: { pid, procStart, slug | tmux, name, sessionId, status, statusUpdatedAt, startedAt, cwd, sock }.
+ * Liefert den Eintrag samt Socket-Pfad.
+ */
+export function registerEintrag(heim, p) {
+  fs.mkdirSync(SESSIONS(heim), { recursive: true });
+  const sock = p.sock || `/run/user/${process.getuid()}/cc-socks/${p.pid}.sock`;
+  const e = {
+    pid: p.pid, sessionId: p.sessionId || crypto.randomUUID(), cwd: p.cwd || heim, startedAt: p.startedAt ?? Date.now() - 3600000,
+    procStart: p.procStart, version: '2.1.311', kind: 'interactive', entrypoint: 'sdk-cli', pidDomain: 'host',
+    tmux: p.tmux || `rc-${p.slug}:@0.%0`, messagingSocketPath: sock, name: p.name || `chat-${p.pid}`, nameSource: 'auto', nameSince: Date.now(),
+    bridgeSessionId: 'cse_' + zufall(6), updatedAt: Date.now(), status: p.status || 'idle', statusUpdatedAt: p.statusUpdatedAt ?? Date.now() - 60000,
+    ...(p.extra || {}),
+  };
+  fs.writeFileSync(path.join(SESSIONS(heim), `${p.pid}.json`), JSON.stringify(e));
+  fs.writeFileSync(path.join(SESSIONS(heim), `${p.pid}.${zufall(8)}.key`), 'nie-lesen', { mode: 0o600 });
+  return e;
+}
+/** Entfernt den Registereintrag einer PID (Chat beendet). */
+export const registerWeg = (heim, pid) => fs.rmSync(path.join(SESSIONS(heim), `${pid}.json`), { force: true });

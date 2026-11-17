@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { erstelleApp } from '../server/http/server.mjs';
 import { erzeugeEinladung } from '../server/auth/einladung.mjs';
-import { REPO, aufraeumen, neuesHq } from './hilfen.mjs';
+import { REPO, aufraeumen, neuesHq, hilfsProzess, registerEintrag } from './hilfen.mjs';
 import { baueHeim, testConfig, LOGIN } from './fixture.mjs';
 import { neuesGeraet } from './passkey-geraet.mjs';
 
@@ -26,6 +26,8 @@ const PW_DIR = path.resolve(process.env.PW_DIR || path.join(REPO, '.tmp/pw'));
  *  Phase 2 (Belege, tests/phase2-belege.mjs):
  *  - `schreiben: true`: schreibende Instanz. Als „claude“ dient tests/daten/falscher-claude.mjs (<heim>/bin/claude, nie ein echter Lauf, F18;
  *    `boteModus(m)` setzt dessen Modus), die Hooks samt Deploy-Wache werden ins Test-HQ installiert (werkzeuge/installieren.cjs --hooks).
+ *    Seit 0.4.1 weckt der Bote nur einen lebenden Chat aus dem Register: Für hq und jedes Projekt des Registers läuft dafür ein
+ *    kleiner Hilfsprozess mit Eintrag unter <heim>/.claude/sessions (endet mit stopp()).
  *  - `heimVon`: eine zweite Instanz auf demselben Wegwerf-Home (eigener Zustand `zustandName`), z. B. die lesende mit `extra: { tailnet_url }`
  *    und – wie im Release – `ticket_schluessel_datei` auf die Schlüsseldatei der schreibenden Instanz.
  *  - `post(pfad, json)`: schreibende Anfrage wie der Browser (Sitzung, Origin); `geraet`: der Software-Passkey (für passkeyImBrowser).
@@ -49,7 +51,13 @@ export async function starteInstanz(web, name = 'pw', { registerProjekte, projek
     }
     fs.writeFileSync(path.join(sprachOrt, 'modus.txt'), 'ok');
   }
+  const chatProzesse = [];
   if (schreiben && !heimVon) { // eine zweite Instanz im selben Home nutzt Bote-Attrappe und Hooks der ersten (cockpit-dienst.json zeigt auf deren Zustand)
+    const reg = JSON.parse(fs.readFileSync(path.join(f.heim, 'hq/cockpit/projekte.json'), 'utf8'));
+    for (const slug of ['hq', ...reg.projekte.map((p) => p.slug).filter((x) => typeof x === 'string')]) {
+      const h = hilfsProzess(); chatProzesse.push(h);
+      registerEintrag(f.heim, { ...h, slug, name: `${slug}-chat`, cwd: slug === 'hq' ? path.join(f.heim, 'hq') : f.heim });
+    }
     fs.mkdirSync(bin, { recursive: true });
     const quelle = fs.readFileSync(path.join(REPO, 'tests/daten/falscher-claude.mjs'), 'utf8').split('\n');
     quelle[0] = `#!${process.execPath}`;
@@ -101,7 +109,7 @@ export async function starteInstanz(web, name = 'pw', { registerProjekte, projek
   const spracheModus = (m) => fs.writeFileSync(path.join(sprachOrt, 'modus.txt'), m);
   return {
     origin, kopf, register, schreibeRegister, scanne, post, geraet, browserGeraet, zaehler, neueSitzung, config, f, heim: f.heim, ids: f.ids, boteModus, spracheModus,
-    stopp: async () => { await app.schliesse(); if (!heimVon) aufraeumen(f.heim); },
+    stopp: async () => { await app.schliesse(); for (const p of chatProzesse) p.beende(); if (!heimVon) aufraeumen(f.heim); },
   };
 }
 

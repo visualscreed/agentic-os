@@ -1,20 +1,25 @@
 // Bote (SPEC 9, Design 10): stößt nach einer Antwort, einem Auftrag oder einem Ticket den Reiter des Ziels an.
 // Ein kurzer Lauf „claude -p“ über das Kindprozess-Tor (schwer: einer nach dem anderen) mit genau zwei Werkzeugen,
-// ListAgents und SendMessage. Das Ziel nagelt der Hook werkzeuge/bote-ziel.cjs fest: genau die Sitzung mit tmux-Namen
-// rc-<slug> (als „<name> [<ref>]“), nur der feste Text, nur einmal, die Finanz-Sitzung nie. SendMessage steht bewusst
+// ListAgents und SendMessage. Welcher Chat des Reiters gemeint ist, bestimmt der Server vorher aus dem Register der laufenden
+// Sitzungen (0.4.1, sitzungen.mjs): Antwort → der fragende Chat (von.session_id des Eintrags), ist er beendet, der zuletzt aktive;
+// Auftrag und Ticket → der zuletzt aktive. Ohne lebenden Chat startet kein Lauf („nicht_erreicht“). Der Server übergibt die
+// erwarteten Refs (COCKPIT_BOTE_REF); der Hook werkzeuge/bote-ziel.cjs nagelt das Ziel fest: genau die eine Zeile mit tmux-Namen
+// rc-<slug> und dieser Ref (als „<name> [<ref>]“), nur der feste Text, nur einmal, die Finanz-Sitzung nie. SendMessage steht bewusst
 // nicht in --allowedTools: Mit --permission-prompts none geht es nur durch das allow des Hooks – ein stummer oder
 // abgestürzter Hook lässt nichts durch (Review 6). Die Botschaft nennt nur Kennung und Slug (F17).
 // Zustellung: gespeichert → angekommen (tool_result von SendMessage mit "success":true) | nicht_erreicht (Fehler, kein Ziel,
 // oder nach zustellMs ohne Bestätigung; ein späterer Erfolg setzt noch „angekommen“). Die zustellMs zählen erst ab dem echten Start
 // des Laufs (beimStart): Wartet der Bote hinter einem schweren Lauf (Spracherkennung), bleibt es bei „gespeichert“.
 // Solange ein Lauf für eine Kennung wartet oder läuft (laeuft), gibt es keinen zweiten (erneut → false).
-// Grenzen: höchstens 60 Anstöße je Stunde, höchstens 10 wartende schwere Läufe. Protokoll nur Anlass, Ergebnis, Code,
-// Dauer und Kosten – nie Kennung, Text, Sitzungsliste oder Sitzungsnamen.
+// Grenzen: höchstens 60 Anstöße je Stunde, höchstens 10 wartende schwere Läufe. Protokoll nur Anlass, Ergebnis, Art des Ziels
+// (fragender | zuletzt_aktiv | keins), Code, Dauer und Kosten – nie Kennung, Text, Sitzungsliste, Sitzungsnamen oder etwas aus dem Register.
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { erstelleZustand } from '../zustand.mjs';
-import { ID_MUSTER, festGesperrt } from '../gemeinsam.mjs';
+import { ID_MUSTER, festGesperrt, zielSlug } from '../gemeinsam.mjs';
+import { liesRoh } from './inbox.mjs';
+import { leseSitzungen, waehleZiel, refKandidaten } from './sitzungen.mjs';
 
 const REPO = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const HOOK = path.join(REPO, 'werkzeuge', 'bote-ziel.cjs');
@@ -69,10 +74,12 @@ function kostenVon(aus) {
 }
 
 /**
- * abh: { config, kind, zustellung, register: () => register, log, uhr, zustellMs = 45000, laufMs = 90000, zustand? }.
+ * abh: { config, kind, zustellung, register: () => register, log, uhr, zustellMs = 45000, laufMs = 90000, zustand?,
+ *        sitzungen?: () => Liste lebender Chats (Standard: leseSitzungen(config.home)) }.
  * Liefert { wecke(id, slug, anlass), erneut(id): boolean, laeuft(id): boolean }.
  */
-export function erstelleBote({ config, kind, zustellung, register, log = null, uhr = () => Date.now(), zustellMs = 45000, laufMs = 90000, zustand = null }) {
+export function erstelleBote({ config, kind, zustellung, register, log = null, uhr = () => Date.now(), zustellMs = 45000, laufMs = 90000, zustand = null,
+  sitzungen = () => leseSitzungen(config.home) }) {
   const z = zustand || erstelleZustand(config.zustand);
   const starts = []; // Zeitpunkte der Anstöße der letzten Stunde
   const versuch = new Map(); // Kennung → Nummer des jüngsten Versuchs (ältere Zeitgeber und Fehlschläge zählen nicht mehr)
@@ -99,7 +106,24 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
     return null;
   }
 
-  async function lauf(id, slug, anlass, nr) {
+  /**
+   * Chat des Reiters für diesen Anstoß: { refs, ziel } oder { refs: null, ziel: 'keins' }. Bei einer Antwort zählt die Kennung des
+   * fragenden Chats aus dem Eintrag (von.session_id). Chats, deren Ort gesperrt ist, zählen nie (gleiche Regel wie zielSlug).
+   */
+  function chatFuer(id, slug, anlass) {
+    try {
+      const reg = register();
+      if (!reg || !Array.isArray(reg.projekte)) return { refs: null, ziel: 'keins' };
+      const e = anlass === 'antwort' ? liesRoh(config.inbox, id) : null;
+      const sessionId = e && e.von && typeof e.von === 'object' && typeof e.von.session_id === 'string' ? e.von.session_id : null;
+      const ortOk = (cwd) => cwd === null || zielSlug({ projekt: slug, von: { cwd } }, reg, config.schreiben.hq_ordner, config.home) !== null;
+      const w = waehleZiel(sitzungen(), { slug, anlass, sessionId, ortOk });
+      const refs = w.sitzung ? refKandidaten(w.sitzung) : [];
+      return refs.length ? { refs, ziel: w.ziel } : { refs: null, ziel: 'keins' };
+    } catch { return { refs: null, ziel: 'keins' }; }
+  }
+
+  async function lauf(id, slug, anlass, nr, chat) {
     const text = botschaft(id, slug, anlass);
     const name = crypto.randomBytes(8).toString('hex');
     let uhrwerk = null;
@@ -112,11 +136,12 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
       const einstellungen = path.join(z.ordnerFuer('bote'), 'settings.json');
       const ort = z.ordnerFuer(`bote/${name}`);
       const marke = z.ordnerFuer(`bote/${name}/marke`);
-      const auftrag = `Rufe ListAgents auf. Sende dann mit SendMessage an die Sitzung, deren tmux-Name rc-${slug} ist, genau diesen Text: «${text}». Tu sonst nichts.`;
+      const [r1, r2] = chat.refs.map((r) => r.slice(0, 6));
+      const auftrag = `Rufe ListAgents auf. Sende dann mit SendMessage an die Sitzung, deren tmux-Name rc-${slug} ist und deren Kennung in eckigen Klammern mit ${r1} oder ${r2} beginnt, genau diesen Text: «${text}». Tu sonst nichts.`;
       const env = {
         HOME: config.home, PATH: process.env.PATH || '/usr/bin:/bin',
         ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}),
-        COCKPIT_BOTE_SLUG: slug, COCKPIT_BOTE_TEXT: text, COCKPIT_BOTE_MARKE: marke,
+        COCKPIT_BOTE_SLUG: slug, COCKPIT_BOTE_TEXT: text, COCKPIT_BOTE_MARKE: marke, COCKPIT_BOTE_REF: chat.refs.join(','),
       };
       const modell = config.schreiben.bote_modell;
       const r = await kind.fuehreAus(config.schreiben.claude, [
@@ -127,7 +152,7 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
       const ok = zugestellt(r.aus);
       if (ok) setze(id, 'angekommen', ['gespeichert', 'nicht_erreicht']);
       else if (versuch.get(id) === nr) setze(id, 'nicht_erreicht', ['gespeichert']);
-      log?.info('bote_lauf', { anlass, ergebnis: ok ? 'angekommen' : 'nicht_erreicht', code: r.code, abgebrochen: r.abgebrochen, ms: r.ms, kosten: kostenVon(r.aus) });
+      log?.info('bote_lauf', { anlass, ziel: chat.ziel, ergebnis: ok ? 'angekommen' : 'nicht_erreicht', code: r.code, abgebrochen: r.abgebrochen, ms: r.ms, kosten: kostenVon(r.aus) });
     } catch (err) {
       if (versuch.get(id) === nr) setze(id, 'nicht_erreicht', ['gespeichert']);
       log?.warn('bote_fehler', { anlass, grund: (err && (err.code || err.name)) || 'unbekannt' });
@@ -138,12 +163,12 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
     }
   }
 
-  function starte(id, slug, anlass) {
+  function starte(id, slug, anlass, chat) {
     starts.push(uhr());
     const nr = (versuch.get(id) || 0) + 1;
     versuch.set(id, nr);
     aktiv.set(id, (aktiv.get(id) || 0) + 1);
-    lauf(id, slug, anlass, nr);
+    lauf(id, slug, anlass, nr, chat);
   }
 
   return {
@@ -155,7 +180,13 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
         if (typeof id === 'string' && KENNUNG.test(id)) setze(id, 'nicht_erreicht', ['gespeichert']);
         return;
       }
-      starte(id, slug, anlass);
+      const chat = chatFuer(id, slug, anlass);
+      if (!chat.refs) {
+        log?.warn('bote_kein_ziel', { anlass, ziel: 'keins' });
+        setze(id, 'nicht_erreicht', ['gespeichert']);
+        return;
+      }
+      starte(id, slug, anlass, chat);
     },
     /** Neuer Anstoß, nur bei Status „nicht_erreicht“ und innerhalb der Grenzen. true = Lauf gestartet. */
     erneut(id) {
@@ -163,8 +194,10 @@ export function erstelleBote({ config, kind, zustellung, register, log = null, u
       if (!e || e.status !== 'nicht_erreicht' || aktiv.has(id)) return false;
       const h = hindernis(id, e.slug, e.anlass);
       if (h) { log?.warn(h, { anlass: istAnlass(e.anlass) ? e.anlass : null }); return false; }
+      const chat = chatFuer(id, e.slug, e.anlass);
+      if (!chat.refs) { log?.warn('bote_kein_ziel', { anlass: e.anlass, ziel: 'keins' }); return false; }
       zustellung.setze(id, { status: 'gespeichert', sitzung: e.sitzung, slug: e.slug, anlass: e.anlass });
-      starte(id, e.slug, e.anlass);
+      starte(id, e.slug, e.anlass, chat);
       return true;
     },
     /** Wartet oder läuft für diese Kennung gerade ein Bote? */

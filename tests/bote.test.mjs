@@ -11,7 +11,8 @@ import { erstelleBote, zugestellt, boteEinstellungen } from '../server/schreiben
 import { erstelleKind } from '../server/kind.mjs';
 import { erstelleZustellung } from '../server/schreiben/zustellung.mjs';
 import { erstelleZustand } from '../server/zustand.mjs';
-import { neuesHeim, neuesHq, aufraeumen, git, commit, inboxKommando, liesEintrag, zufall, REPO } from './hilfen.mjs';
+import { neuesHeim, neuesHq, aufraeumen, git, commit, inboxKommando, liesEintrag, zufall, REPO, hilfsProzess, registerEintrag, registerWeg } from './hilfen.mjs';
+import { refKandidaten } from '../server/schreiben/sitzungen.mjs';
 import { testConfig, starteApp } from './fixture.mjs';
 
 const require = createRequire(import.meta.url);
@@ -22,6 +23,16 @@ const beispiel = fs.readFileSync(path.join(REPO, 'tests/daten/listagents-beispie
 const T0 = Date.parse('2026-11-15T12:00:00Z');
 
 let heim, reg, config, configL, a, l, cookie, cookieL;
+// Register im Test-Home (0.4.1): Reiter alpha mit Grundprozess und zwei Chats, hq und gamma mit je einem Chat.
+const prozesse = [];
+const chats = {};
+const ref6 = (c) => refKandidaten({ sock: c.messagingSocketPath, sessionId: c.sessionId })[0].slice(0, 6);
+const zielVon = (c) => `${c.name} [${ref6(c)}]`;
+function chatAnlegen(schluessel, p) {
+  const h = hilfsProzess(); prozesse.push(h);
+  chats[schluessel] = registerEintrag(heim, { ...h, ...p });
+  return chats[schluessel];
+}
 const bin = (...t) => path.join(heim, 'bin', ...t);
 const setzeModus = (m) => { fs.writeFileSync(bin('modus.txt'), m); fs.rmSync(bin('protokoll.jsonl'), { force: true }); };
 const protokoll = () => { try { return fs.readFileSync(bin('protokoll.jsonl'), 'utf8').split('\n').filter(Boolean).map((z) => JSON.parse(z)); } catch { return []; } };
@@ -34,6 +45,10 @@ const reihen = (liste) => liste.split('\n').map((z) => /^ {2}(\S.*?) \[([0-9a-f]
   .map((m) => ({ name: m[1], ref: m[2], type: m[3], status: m[4] }));
 const echt = (liste, rows = reihen(liste)) => ({ listing: liste, sections: [{ kind: 'sessions', total: rows.length, rows }], notes: [] });
 const A = 'alpha-6e [d4e5f6]'; const H = 'hq-1c [3d4e5f]';
+// Ref-Kandidaten, wie der Server sie übergibt (12 Hex); die Beispielliste hat feste, erfundene Refs.
+const R = (...refs) => refs.map((r) => r.padEnd(12, '0'));
+const RA = R('d4e5f6'); const RH = R('3d4e5f');
+const envRef = (refs) => refs.join(',');
 const neuerOrdner = () => fs.mkdtempSync(path.join(heim, 'marke-'));
 const neuerZustand = () => erstelleZustand(path.join(heim, '.local/share/agentic-os', 'z-' + zufall(4)));
 const logVon = (liste) => ({ info: (e, f) => liste.push({ ereignis: e, ...f }), warn: (e, f) => liste.push({ ereignis: e, ...f }), fehler: (e, f) => liste.push({ ereignis: e, ...f }) });
@@ -51,19 +66,19 @@ const ERFOLG_STREAM = [
   { type: 'result', subtype: 'success', total_cost_usd: 0.03 },
 ].map((x) => JSON.stringify(x)).join('\n');
 
-function neueFrage(projekt, cwd) {
+function neueFrage(projekt, cwd, sessionId = null) {
   const r = inboxKommando(heim, ['frage', '--agent', 'designer', '--projekt', projekt, '--titel', 'Variante A oder B?', '--text', 'Welche Variante?',
-    '--option', 'a=Variante A', '--option', 'b=Variante B'], { cwd });
+    '--option', 'a=Variante A', '--option', 'b=Variante B'], { cwd, ...(sessionId ? { env: { CLAUDE_CODE_SESSION_ID: sessionId } } : {}) });
   assert.equal(r.code, 0, r.fehler);
   return r.aus;
 }
-async function antworte(projekt, cwd, text, inst, sitzung) {
-  const id = neueFrage(projekt, cwd);
+async function antworte(projekt, cwd, text, inst, sitzung, sessionId = null) {
+  const id = neueFrage(projekt, cwd, sessionId);
   const r = await inst.hole(`/api/inbox/${id}/antwort`, { als: sitzung, methode: 'POST', json: { option: null, text, version: 1, frage_pruefwert: I.echtHash(liesEintrag(heim, id), 'frage') } });
   assert.equal(r.status, 200, r.text);
   return id;
 }
-const antworteAlpha = (text, inst = a, sitzung = cookie) => antworte('alpha', path.join(heim, 'projects/alpha'), text, inst, sitzung);
+const antworteAlpha = (text, inst = a, sitzung = cookie, sessionId = null) => antworte('alpha', path.join(heim, 'projects/alpha'), text, inst, sitzung, sessionId);
 const antworteGamma = (text) => antworte('gamma', heim, text, a, cookie);
 
 before(async () => {
@@ -81,6 +96,14 @@ before(async () => {
   fs.chmodSync(bin('claude'), 0o700);
   fs.copyFileSync(path.join(REPO, 'tests/daten/listagents-beispiel.txt'), bin('listagents-beispiel.txt'));
   setzeModus('ok');
+  const jetzt = Date.now();
+  const alphaOrt = path.join(heim, 'projects/alpha');
+  chatAnlegen('grund', { slug: 'alpha', name: 'alpha-grund', cwd: alphaOrt, startedAt: jetzt - 9e6, statusUpdatedAt: jetzt - 1000 });
+  chatAnlegen('frager', { slug: 'alpha', name: 'Frage-Chat', cwd: alphaOrt, startedAt: jetzt - 5e6, statusUpdatedAt: jetzt - 4e6 });
+  chatAnlegen('neu', { slug: 'alpha', name: 'Neuer Chat', cwd: alphaOrt, startedAt: jetzt - 3e6, statusUpdatedAt: jetzt - 2e6, status: 'busy' });
+  chatAnlegen('hq', { slug: 'hq', name: 'hq-zentrale', cwd: path.join(heim, 'hq'), startedAt: jetzt - 9e6, statusUpdatedAt: jetzt - 1000 });
+  chatAnlegen('gamma', { slug: 'gamma', name: 'gamma-chat', cwd: heim, startedAt: jetzt - 9e6, statusUpdatedAt: jetzt - 1000 });
+  chatAnlegen('finanz', { tmux: 'rc-finanzen:@0.%0', name: 'trading-9z', cwd: path.join(heim, 'finanzen'), startedAt: jetzt - 9e6, statusUpdatedAt: jetzt });
   const schreiben = { aktiv: true, claude: bin('claude') };
   config = testConfig(heim, null, { schreiben, zustand: path.join(heim, '.local/share/agentic-os/a') });
   configL = testConfig(heim, null, { schreiben, zustand: path.join(heim, '.local/share/agentic-os/l') });
@@ -89,37 +112,86 @@ before(async () => {
   l = await starteApp(configL, { boteZustellMs: 200 });
   cookieL = (await l.richteEin()).cookie;
 });
-after(async () => { await a.stopp(); await l.stopp(); aufraeumen(heim); });
+after(async () => { await a.stopp(); await l.stopp(); for (const p of prozesse) p.beende(); aufraeumen(heim); });
 
 // ───────────── Hook werkzeuge/bote-ziel.cjs ─────────────
 
-test('Ziel aus der Liste: genau die Zeile mit tmux rc-<slug>; keine oder zwei Zeilen → null; Finanz-Zeile nie', () => {
-  assert.equal(B.zielAusListe(beispiel, 'alpha'), A);
-  assert.equal(B.zielAusListe(beispiel, 'hq'), H);
-  assert.equal(B.zielAusListe(beispiel, 'gamma'), null);
-  assert.equal(B.zielAusListe(beispiel + '\n  alpha-77 [aa11bb] · interactive · idle · tmux rc-alpha:@0.%0', 'alpha'), null);
-  assert.equal(B.zielAusListe(beispiel, 'finanzen'), null);
+test('Ziel aus der Liste: genau die Zeile mit tmux rc-<slug> und der Ref des Servers; ohne Ref oder ohne passende Zeile → null; Finanz-Zeile nie', () => {
+  assert.equal(B.zielAusListe(beispiel, 'alpha', RA), A);
+  assert.equal(B.zielAusListe(beispiel, 'hq', RH), H);
+  assert.equal(B.zielAusListe(beispiel, 'gamma', RA), null, 'Ref gehört zu rc-alpha, nicht rc-gamma');
+  assert.equal(B.zielAusListe(beispiel, 'alpha', RH), null, 'Ref gehört zu rc-hq');
+  // Zweiter Chat im selben Reiter: die Ref entscheidet
+  const zwei = beispiel + '\n  alpha-77 [aa11bb]  ·  interactive  ·  idle  ·  tmux rc-alpha:@0.%0  ·  started 1h ago';
+  assert.equal(B.zielAusListe(zwei, 'alpha', RA), A);
+  assert.equal(B.zielAusListe(zwei, 'alpha', R('aa11bb')), 'alpha-77 [aa11bb]');
+  assert.equal(B.zielAusListe(beispiel, 'finanzen', R('a1b2c3')), null);
+  for (const refs of [undefined, null, [], ['d4e5f6'], ['D4E5F6000000'], 'd4e5f6000000', [5], R('ffffff')]) assert.equal(B.zielAusListe(beispiel, 'alpha', refs), null, JSON.stringify(refs));
+});
+
+test('0.4.1: zwei Chats + Grundprozess im selben Reiter → genau die Zeile mit der Ref; Präfix nur, wenn eindeutig', () => {
+  const liste = [
+    'This session is bote-0d [b2d170] — the name other sessions use to message it.',
+    '',
+    'Peer sessions (4):',
+    '  alpha-grund [111aaa]  ·  interactive  ·  busy  ·  tmux rc-alpha:@0.%0  ·  started 3d ago',
+    '  Frage-Chat [222bbb]  ·  interactive  ·  idle  ·  tmux rc-alpha:@0.%0  ·  started 1d ago',
+    '  Neuer Chat [333ccc]  ·  interactive  ·  idle  ·  tmux rc-alpha:@0.%0  ·  started 1h ago',
+    '  trading-6f [444ddd]  ·  interactive  ·  idle  ·  tmux rc-finanzen:@0.%0  ·  started 1d ago',
+  ].join('\n');
+  assert.equal(B.zielAusListe(liste, 'alpha', R('222bbb')), 'Frage-Chat [222bbb]');
+  assert.equal(B.zielAusListe(liste, 'alpha', R('333ccc')), 'Neuer Chat [333ccc]');
+  assert.equal(B.zielAusListe(liste, 'alpha', R('111aaa')), 'alpha-grund [111aaa]');
+  // Zweiter Kandidat (sid-Variante) passt zu nichts: egal; passt er zu einer anderen Zeile: nicht eindeutig → null
+  assert.equal(B.zielAusListe(liste, 'alpha', [...R('222bbb'), 'f'.repeat(12)]), 'Frage-Chat [222bbb]');
+  assert.equal(B.zielAusListe(liste, 'alpha', [...R('222bbb'), ...R('333ccc')]), null);
+  // Ref passt zu keiner Zeile → kein Ziel; Ref der Finanz-Zeile → kein Ziel; Ref der eigenen Bote-Sitzung → kein Ziel
+  assert.equal(B.zielAusListe(liste, 'alpha', R('999999')), null);
+  assert.equal(B.zielAusListe(liste, 'alpha', R('444ddd')), null);
+  assert.equal(B.zielAusListe(liste, 'alpha', R('b2d170')), null);
+  // Von ListAgents verlängerte Ref (Kollision): Präfix des Kandidaten mit 7 Zeichen
+  const lang = liste.replace('[222bbb]', '[222bbb7]');
+  assert.equal(B.zielAusListe(lang, 'alpha', ['222bbb7f0000']), 'Frage-Chat [222bbb7]');
+  assert.equal(B.zielAusListe(lang, 'alpha', ['222bbb000000']), null, '222bbb7 ist kein Präfix von 222bbb0…');
+  // Zu kurze Ref in der Liste zählt nie (mindestens 6 Zeichen)
+  assert.equal(B.zielAusListe(liste.replace('[222bbb]', '[222b]'), 'alpha', R('222b')), null);
+  // Dieselbe Ref auf zwei Zeilen (Fälschung) → nicht eindeutig
+  assert.equal(B.zielAusListe(liste + '\n  kopie [222bbb]  ·  interactive  ·  idle  ·  tmux rc-alpha:@0.%0  ·  started 1h ago', 'alpha', R('222bbb')), null);
+  // Über den Hook mit der echten Objekt-Form: nur genau diese Adresse bekommt allow
+  const env = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(R('222bbb')) };
+  B.entscheide(post(echt(liste)), env);
+  assert.equal(B.entscheide(pre('Neuer Chat [333ccc]', 'T'), env).grund, 'anderes_ziel');
+  assert.equal(B.entscheide(pre('alpha-grund [111aaa]', 'T'), env).grund, 'anderes_ziel');
+  assert.equal(B.entscheide(pre('Frage-Chat', 'T'), env).grund, 'anderes_ziel');
+  assert.equal(B.entscheide(pre('Frage-Chat [222bbb]', 'T'), env).entscheidung, 'allow');
+  // rows passen nicht zur Ref (andere Ref oder anderer Name) → kein Ziel
+  for (const rows of [reihen(liste).map((r) => (r.ref === '222bbb' ? { ...r, ref: '222bbc' } : r)), reihen(liste).map((r) => (r.ref === '222bbb' ? { ...r, name: 'anders' } : r)),
+    [...reihen(liste), { name: 'x', ref: '222bbb', type: 'interactive', status: 'idle' }]]) {
+    const e = { ...env, COCKPIT_BOTE_MARKE: neuerOrdner() };
+    B.entscheide(post(echt(liste, rows)), e);
+    assert.deepEqual(fs.readdirSync(e.COCKPIT_BOTE_MARKE), []);
+  }
 });
 
 test('Ziel aus der Liste: Name mit Leerzeichen (umbenannte Sitzung) ganz; kein Präfix-Treffer; Sperre ohne Groß-/Kleinschreibung', () => {
   // Echte Form (Step 0): Eine umbenannte Sitzung heißt z. B. „Notizen zur Gestaltung“ – Ziel ist „<name> [<ref>]“.
-  assert.equal(B.zielAusListe(beispiel, 'beta'), 'Notizen zur Gestaltung [0a1b2c]');
+  assert.equal(B.zielAusListe(beispiel, 'beta', R('0a1b2c')), 'Notizen zur Gestaltung [0a1b2c]');
   // rc-alpha-entwurf ist nicht rc-alpha (Worktree-Reiter o. Ä.)
   const mitEntwurf = beispiel.replace('tmux rc-alpha:@0.%0', 'tmux rc-alpha-entwurf:@0.%0');
-  assert.equal(B.zielAusListe(mitEntwurf, 'alpha'), null);
-  assert.equal(B.zielAusListe(mitEntwurf, 'alpha-entwurf'), A);
+  assert.equal(B.zielAusListe(mitEntwurf, 'alpha', RA), null);
+  assert.equal(B.zielAusListe(mitEntwurf, 'alpha-entwurf', RA), A);
   // tmux-Feld ohne Fenster-Angabe am Zeilenende
-  assert.equal(B.zielAusListe('  gamma-2a [abc123]  ·  interactive  ·  idle  ·  tmux rc-gamma', 'gamma'), 'gamma-2a [abc123]');
+  assert.equal(B.zielAusListe('  gamma-2a [abc123]  ·  interactive  ·  idle  ·  tmux rc-gamma', 'gamma', R('abc123')), 'gamma-2a [abc123]');
   // „tmux rc-gamma:“ nur im Namen, nicht im tmux-Feld → kein Ziel
-  assert.equal(B.zielAusListe('  Notiz tmux rc-gamma: x [abc123]  ·  interactive  ·  idle  ·  started 1d ago', 'gamma'), null);
-  for (const s of ['FINANZEN', 'Finanzen', 'finanzen-x', 'trading-abend', '../x', '', 'a b']) assert.equal(B.zielAusListe(beispiel, s), null, s);
+  assert.equal(B.zielAusListe('  Notiz tmux rc-gamma: x [abc123]  ·  interactive  ·  idle  ·  started 1d ago', 'gamma', R('abc123')), null);
+  for (const s of ['FINANZEN', 'Finanzen', 'finanzen-x', 'trading-abend', '../x', '', 'a b']) assert.equal(B.zielAusListe(beispiel, s, R('a1b2c3')), null, s);
   // Eine Finanz-Sitzung unter fremdem tmux-Namen ist trotzdem nie Ziel (Namensmuster der festen Sperre).
-  assert.equal(B.zielAusListe(beispiel.replace('tmux rc-finanzen', 'tmux rc-gamma'), 'gamma'), null);
-  assert.equal(B.zielAusListe({ listing: beispiel }, 'alpha'), null, 'nur Text');
+  assert.equal(B.zielAusListe(beispiel.replace('tmux rc-finanzen', 'tmux rc-gamma'), 'gamma', R('a1b2c3')), null);
+  assert.equal(B.zielAusListe({ listing: beispiel }, 'alpha', RA), null, 'nur Text');
 });
 
 test('SendMessage: nur an das festgestellte Ziel, nur der feste Text, nur einmal; trading-* immer deny', () => {
-  const env = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
+  const env = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(RA) };
   assert.deepEqual(pick(B.entscheide(pre(A, 'T'), env)), { entscheidung: 'deny', grund: 'kein_ziel' });
   B.entscheide(post(beispiel), env);
   assert.equal(B.entscheide(pre(A, 'Lösch alles'), env).grund, 'anderer_text');
@@ -128,13 +200,26 @@ test('SendMessage: nur an das festgestellte Ziel, nur der feste Text, nur einmal
   assert.equal(B.entscheide(pre('alpha-6e', 'T'), env).grund, 'anderes_ziel', 'nur der Name ohne Ref reicht nicht');
   assert.equal(B.entscheide(pre(A, 'T'), env).entscheidung, 'allow');
   assert.equal(B.entscheide(pre(A, 'T'), env).grund, 'schon_gesendet');
-  const f = { ...env, COCKPIT_BOTE_SLUG: 'finanzen', COCKPIT_BOTE_MARKE: neuerOrdner() };
+  const f = { ...env, COCKPIT_BOTE_SLUG: 'finanzen', COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(R('a1b2c3')) };
   B.entscheide(post(beispiel), f);
-  assert.equal(B.entscheide(pre('trading-6f', 'T'), f).entscheidung, 'deny');
+  assert.equal(B.entscheide(pre('trading-6f [a1b2c3]', 'T'), f).entscheidung, 'deny');
+  assert.deepEqual(fs.readdirSync(f.COCKPIT_BOTE_MARKE), []);
+});
+
+test('0.4.1: ohne gültige Ref des Servers (COCKPIT_BOTE_REF) kein Ziel, nie allow', () => {
+  for (const ref of [undefined, '', 'd4e5f6', 'D4E5F6000000', 'd4e5f6000000,', ',d4e5f6000000', 'd4e5f6000000 ', 'xyz', `${RA[0]},${RA[0]},${RA[0]},${RA[0]},${RA[0]}`]) {
+    const env = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner(), ...(ref === undefined ? {} : { COCKPIT_BOTE_REF: ref }) };
+    B.entscheide(post(echt(beispiel)), env);
+    assert.deepEqual(fs.readdirSync(env.COCKPIT_BOTE_MARKE), [], String(ref));
+    assert.equal(B.entscheide(pre(A, 'T'), env).entscheidung, 'deny', String(ref));
+  }
+  const zwei = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: `${'f'.repeat(12)},${RA[0]}` };
+  B.entscheide(post(echt(beispiel)), zwei);
+  assert.equal(B.entscheide(pre(A, 'T'), zwei).entscheidung, 'allow', 'zwei Kandidaten (Socket- und sid-Variante)');
 });
 
 test('Fix-Welle 2: SendMessage mit Zusatzfeldern in tool_input → deny zusatzfelder; nur summary (lokale Beschriftung, Text) ist erlaubt', () => {
-  const env = () => { const e = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() }; B.entscheide(post(beispiel), e); return e; };
+  const env = () => { const e = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(RA) }; B.entscheide(post(beispiel), e); return e; };
   const mit = (extra) => ({ hook_event_name: 'PreToolUse', tool_name: 'SendMessage', tool_input: { to: A, message: 'T', ...extra } });
   for (const extra of [{ notify_when_idle: true }, { anhang: '/etc/passwd' }, { cc: H }, { summary: 5 }, { summary: 'x'.repeat(201) }]) {
     const e = env();
@@ -147,15 +232,15 @@ test('Fix-Welle 2: SendMessage mit Zusatzfeldern in tool_input → deny zusatzfe
 
 test('Fix-Welle 3: Typ oder Status mit Unterstrich oder Ziffern (z. B. requires_action) – Ziel wird trotzdem gefunden; Fälschungen bleiben ohne Ziel', () => {
   const z = (typ, status) => `  alpha-6e [d4e5f6]  ·  ${typ}  ·  ${status}  ·  tmux rc-alpha:@0.%0  ·  started 1d ago`;
-  assert.equal(B.zielAusListe(z('interactive', 'requires_action'), 'alpha'), A);
-  assert.equal(B.zielAusListe(z('remote_control', 'idle'), 'alpha'), A);
-  assert.equal(B.zielAusListe(z('interactive', 'busy2'), 'alpha'), A);
+  assert.equal(B.zielAusListe(z('interactive', 'requires_action'), 'alpha', RA), A);
+  assert.equal(B.zielAusListe(z('remote_control', 'idle'), 'alpha', RA), A);
+  assert.equal(B.zielAusListe(z('interactive', 'busy2'), 'alpha', RA), A);
   for (const [typ, status] of [['Interactive', 'idle'], ['interactive', '_idle'], ['interactive', '2idle'], ['interactive', 'id le'], ['interactive', 'x'.repeat(32)]])
-    assert.equal(B.zielAusListe(z(typ, status), 'alpha'), null, `${typ}/${status}`);
+    assert.equal(B.zielAusListe(z(typ, status), 'alpha', RA), null, `${typ}/${status}`);
 });
 
 test('Hook: tool_response als Objekt mit „listing“ (echte Form); ohne Ziel keine Datei; Sperrgrund gesperrt; fehlende Umgebung → deny', () => {
-  const env = { COCKPIT_BOTE_SLUG: 'hq', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
+  const env = { COCKPIT_BOTE_SLUG: 'hq', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(RH) };
   assert.equal(B.entscheide(post(echt(beispiel)), env).entscheidung, null);
   assert.equal(fs.readFileSync(path.join(env.COCKPIT_BOTE_MARKE, 'ziel'), 'utf8'), H);
   assert.equal(B.entscheide(pre('trading-6f', 'T'), env).grund, 'gesperrt');
@@ -165,7 +250,7 @@ test('Hook: tool_response als Objekt mit „listing“ (echte Form); ohne Ziel k
   assert.ok(!fs.existsSync(path.join(env.COCKPIT_BOTE_MARKE, 'ziel')));
   assert.equal(B.entscheide(pre(H, 'T'), env).grund, 'kein_ziel');
   // Finanz-Slug: keine Zieldatei, auch nicht für die Zeile mit rc-finanzen
-  const f = { ...env, COCKPIT_BOTE_SLUG: 'finanzen', COCKPIT_BOTE_MARKE: neuerOrdner() };
+  const f = { ...env, COCKPIT_BOTE_SLUG: 'finanzen', COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(R('a1b2c3')) };
   B.entscheide(post(beispiel), f);
   assert.deepEqual(fs.readdirSync(f.COCKPIT_BOTE_MARKE), []);
   // Ohne Umgebung des Servers: nie allow
@@ -181,7 +266,7 @@ test('Hook als Prozess: unlesbare Eingabe → deny (nie Schweigen); allow nur mi
   };
   const kaputt = lauf('kein json', {});
   assert.deepEqual([kaputt.code, kaputt.aus.hookSpecificOutput.permissionDecision], [0, 'deny']);
-  const env = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
+  const env = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(RA) };
   assert.deepEqual(lauf(JSON.stringify(post(beispiel)), env), { code: 0, aus: null }, 'Post: keine Entscheidung');
   const ok = lauf(JSON.stringify(pre(A, 'T')), env);
   assert.deepEqual([ok.aus.hookSpecificOutput.hookEventName, ok.aus.hookSpecificOutput.permissionDecision], ['PreToolUse', 'allow']);
@@ -207,10 +292,17 @@ test('Review 6, Important 1: Ziel nur über die von hinten verankerte Zeile; Kap
     'l) Name mit eckiger Klammer': [ohneAlpha + '\n' + z('Notiz [x]', 'rc-alpha'), 'alpha'],
     'm) tmux-Feld nicht an seinem Platz': [ohneAlpha + '\n  gamma-2a [abc123]  ·  tmux rc-alpha:@0.%0  ·  interactive  ·  idle  ·  started 1d ago', 'alpha'],
   };
+  // 0.4.1: Die Ref wählt die Zeile. Schlimmster Fall: Die Fälschung trägt genau die Ref, die der Server erwartet (abcdef),
+  // oder der Server erwartet die Ref der echten Zeile, die neben einer Fälschung steht.
+  const refsFuer = { 'g) zweite Sitzung heißt auch alpha-6e': RA, 'h) Finanz-Sitzung umbenannt in alpha-6e': RA, 'i) Finanz-Sitzung umbenannt in Notizen zur Gestaltung': R('0a1b2c'),
+    'j) diese Bote-Sitzung heißt wie das Ziel': RA, 'k) Name mit tmux, Klammer oder ·': R('aa11bb'), 'l) Name mit eckiger Klammer': R('aa11bb'), 'm) tmux-Feld nicht an seinem Platz': R('abc123') };
   for (const [titel, [liste, slug]] of Object.entries(faelle)) {
-    assert.equal(B.zielAusListe(liste, slug), null, titel);
+    const refs = refsFuer[titel] || R('abcdef');
+    assert.equal(B.zielAusListe(liste, slug, refs), null, titel);
+    // Neben einer Fälschung bleibt die echte Zeile über ihre Ref erreichbar – nie eine andere.
+    if (/^[af]\)/.test(titel)) assert.equal(B.zielAusListe(liste, slug, RA), A, titel + ' (echte Ref)');
     // auch über den Hook (echte Objekt-Form): keine Ziel-Datei, SendMessage an jeden Kandidaten → deny
-    const env = { COCKPIT_BOTE_SLUG: slug, COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
+    const env = { COCKPIT_BOTE_SLUG: slug, COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(refs) };
     B.entscheide(post(echt(liste)), env);
     assert.deepEqual(fs.readdirSync(env.COCKPIT_BOTE_MARKE), [], titel);
     for (const to of ['evil [abcdef]', 'hq-1c [abcdef]', A, 'alpha-6e [a1b2c3]', 'Notizen zur Gestaltung [a1b2c3]', 'boese [abcdef]']) {
@@ -218,7 +310,7 @@ test('Review 6, Important 1: Ziel nur über die von hinten verankerte Zeile; Kap
     }
   }
   // Ohne Kapern bleibt das Ziel erkennbar, auch neben fremden Zeilen ohne tmux
-  assert.equal(B.zielAusListe(beispiel + '\n' + z('gamma-9z', null), 'alpha'), A);
+  assert.equal(B.zielAusListe(beispiel + '\n' + z('gamma-9z', null), 'alpha', RA), A);
 });
 
 test('Review 6: Zeilenumbruch-Fälschung, die wie eine echte Zeile aussieht, scheitert am Abgleich mit sections.rows', () => {
@@ -227,16 +319,16 @@ test('Review 6: Zeilenumbruch-Fälschung, die wie eine echte Zeile aussieht, sch
   const liste = `${ohneAlpha}\n  ${name} [aa11bb]  ·  interactive  ·  idle  ·  started 1d ago`;
   // Echte rows: eine Sitzung mit dem mehrzeiligen Namen und Ref aa11bb – „boese [abcdef]“ gibt es dort nicht.
   const rows = [...reihen(ohneAlpha), { name, ref: 'aa11bb', type: 'interactive', status: 'idle' }];
-  const env = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
+  const env = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(R('abcdef')) };
   B.entscheide(post(echt(liste, rows)), env);
   assert.deepEqual(fs.readdirSync(env.COCKPIT_BOTE_MARKE), []);
   assert.equal(B.entscheide(pre('boese [abcdef]', 'T'), env).grund, 'kein_ziel');
   // Objekt-Form ohne rows: kein Ziel (die echte Form hat sie immer)
-  const ohneRows = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
+  const ohneRows = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(RA) };
   B.entscheide(post({ listing: beispiel, sections: [], notes: [] }), ohneRows);
   assert.deepEqual(fs.readdirSync(ohneRows.COCKPIT_BOTE_MARKE), []);
   // Mit passenden rows: Ziel wie erwartet
-  const gut = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner() };
+  const gut = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: 'T', COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(RA) };
   B.entscheide(post(echt(beispiel)), gut);
   assert.equal(fs.readFileSync(path.join(gut.COCKPIT_BOTE_MARKE, 'ziel'), 'utf8'), A);
 });
@@ -254,7 +346,7 @@ test('Beim Start: Bote-Einstellungen mit den beiden Hooks (Pre SendMessage, Post
 let idAngekommen;
 test('Antwort weckt: nur ListAgents,SendMessage, Umgebung nur das Nötige, Botschaft nur Kennung und Slug; angekommen mit Anzeigename', async () => {
   setzeModus('ok');
-  const id = await antworteAlpha('Variante A, aber erst nach dem Test');
+  const id = await antworteAlpha('Variante A, aber erst nach dem Test');   // ohne Kennung des fragenden Chats → zuletzt aktiver
   await warteBis(() => zv(id)?.status === 'angekommen');
   idAngekommen = id;
   assert.equal(zv(id).sitzung, 'ALPHA');
@@ -262,19 +354,66 @@ test('Antwort weckt: nur ListAgents,SendMessage, Umgebung nur das Nötige, Botsc
   const i = start.args.indexOf('--tools');
   assert.deepEqual(start.args.slice(i, i + 2), ['--tools', 'ListAgents,SendMessage']);
   for (const s of ['--strict-mcp-config', '--no-session-persistence', '--setting-sources']) assert.ok(start.args.includes(s), s);
-  assert.deepEqual(Object.keys(start.env).filter((k) => k !== 'XDG_RUNTIME_DIR').sort(), ['COCKPIT_BOTE_MARKE', 'COCKPIT_BOTE_SLUG', 'COCKPIT_BOTE_TEXT', 'HOME', 'PATH']);
+  assert.deepEqual(Object.keys(start.env).filter((k) => k !== 'XDG_RUNTIME_DIR').sort(), ['COCKPIT_BOTE_MARKE', 'COCKPIT_BOTE_REF', 'COCKPIT_BOTE_SLUG', 'COCKPIT_BOTE_TEXT', 'HOME', 'PATH']);
+  const neu = chats.neu;
+  const refs = refKandidaten({ sock: neu.messagingSocketPath, sessionId: neu.sessionId });
+  assert.equal(start.env.COCKPIT_BOTE_REF, refs.join(','));
   assert.equal(start.env.COCKPIT_BOTE_TEXT, `Cockpit: Inbox-Eintrag ${id} wurde beantwortet. Bitte lies ihn mit: cockpit-inbox offen --projekt alpha`);
   assert.ok(!JSON.stringify(start).includes('erst nach dem Test'));
   // Feste Argumente in fester Reihenfolge; der Auftrag nennt nur rc-<slug> und die Botschaft
   const p = start.args.indexOf('-p');
-  assert.equal(start.args[p + 1], `Rufe ListAgents auf. Sende dann mit SendMessage an die Sitzung, deren tmux-Name rc-alpha ist, genau diesen Text: «${start.env.COCKPIT_BOTE_TEXT}». Tu sonst nichts.`);
+  assert.equal(start.args[p + 1], `Rufe ListAgents auf. Sende dann mit SendMessage an die Sitzung, deren tmux-Name rc-alpha ist und deren Kennung in eckigen Klammern mit ${refs[0].slice(0, 6)} oder ${refs[1].slice(0, 6)} beginnt, genau diesen Text: «${start.env.COCKPIT_BOTE_TEXT}». Tu sonst nichts.`);
   assert.deepEqual(start.args.slice(p + 2), ['--tools', 'ListAgents,SendMessage', '--allowedTools', 'ListAgents', '--permission-prompts', 'none',
     '--setting-sources', 'project', '--settings', path.join(fs.realpathSync(config.zustand), 'bote', 'settings.json'), '--strict-mcp-config', '--no-session-persistence',
     '--max-budget-usd', '0.2', '--output-format', 'stream-json', '--verbose']);
   assert.equal(start.env.HOME, heim);
-  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[A, 'allow']]);
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[zielVon(neu), 'allow']]);
+  assert.ok(a.log.some((x) => x.ereignis === 'bote_lauf' && x.ziel === 'zuletzt_aktiv' && x.ergebnis === 'angekommen'));
   // Arbeitsordner des Laufs ist danach wieder weg
   await warteBis(() => fs.readdirSync(path.join(config.zustand, 'bote')).every((n) => n === 'settings.json'));
+});
+
+test('0.4.1: Antwort weckt genau den fragenden Chat (zwei Chats + Grundprozess im Reiter); ist er beendet, den zuletzt aktiven', async () => {
+  setzeModus('ok');
+  const id = await antworteAlpha('ok', a, cookie, chats.frager.sessionId);
+  assert.equal(liesEintrag(heim, id).von.session_id, chats.frager.sessionId);
+  await warteBis(() => zv(id)?.status === 'angekommen');
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[zielVon(chats.frager), 'allow']]);
+  assert.ok(a.log.some((x) => x.ereignis === 'bote_lauf' && x.ziel === 'fragender'));
+  // Fragender Chat beendet → zuletzt aktiver Chat, nicht der Grundprozess. Beendet heißt: Prozess tot (Registerdatei kann liegen bleiben)
+  // oder Registerdatei weg.
+  const kurz = chatAnlegen('kurz', { slug: 'alpha', name: 'Kurzer Chat', cwd: path.join(heim, 'projects/alpha'), startedAt: Date.now() - 4e6, statusUpdatedAt: Date.now() - 3e6 });
+  const kurzProzess = prozesse[prozesse.length - 1];
+  setzeModus('ok');
+  const id2 = neueFrage('alpha', path.join(heim, 'projects/alpha'), kurz.sessionId);
+  kurzProzess.beende();
+  await warteBis(() => { try { process.kill(kurz.pid, 0); return false; } catch { return true; } });
+  const r = await a.hole(`/api/inbox/${id2}/antwort`, { als: cookie, methode: 'POST', json: { option: 'a', text: '', version: 1, frage_pruefwert: I.echtHash(liesEintrag(heim, id2), 'frage') } });
+  assert.equal(r.status, 200, r.text);
+  await warteBis(() => zv(id2)?.status === 'angekommen');
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[zielVon(chats.neu), 'allow']]);
+  assert.ok(a.log.some((x) => x.ereignis === 'bote_lauf' && x.ziel === 'zuletzt_aktiv'));
+  registerWeg(heim, kurz.pid);
+});
+
+test('0.4.1: Auftrag weckt den zuletzt aktiven Chat des Reiters (nicht den Grundprozess)', async () => {
+  setzeModus('ok');
+  const r = await a.hole('/api/auftrag', { als: cookie, methode: 'POST', json: { ziel: 'alpha', text: 'Bitte die Tests ansehen' } });
+  assert.equal(r.status, 200, r.text);
+  const id = r.json.eintrag.id;
+  await warteBis(() => zv(id)?.status === 'angekommen');
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[zielVon(chats.neu), 'allow']]);
+});
+
+test('0.4.1: kein lebender Chat im Reiter → kein Lauf, sofort nicht_erreicht; erneut ohne Chat → 409', async () => {
+  setzeModus('ok');
+  const id = await antworte('beta', heim, 'ok', a, cookie);
+  await warteBis(() => zv(id)?.status === 'nicht_erreicht');
+  assert.equal(protokoll().filter((x) => x.art === 'start').length, 0, 'kein claude-Lauf');
+  assert.ok(a.log.some((x) => x.ereignis === 'bote_kein_ziel' && x.ziel === 'keins'));
+  const e = await a.hole(`/api/zustellung/${id}/erneut`, { als: cookie, methode: 'POST', json: {} });
+  assert.deepEqual([e.status, e.json.fehler], [409, 'nicht_moeglich']);
+  assert.equal(protokoll().filter((x) => x.art === 'start').length, 0);
 });
 
 test('Bote erreicht nie die Finanz-Sitzung, auch wenn er es versucht', async () => {
@@ -289,7 +428,7 @@ test('Falscher Text → deny anderer_text, nicht_erreicht; Ausgang 1 → nicht_e
   setzeModus('falscher_text');
   const id = await antworteAlpha('ok');
   await warteBis(() => zv(id)?.status === 'nicht_erreicht');
-  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung, x.grund]), [[A, 'deny', 'anderer_text']]);
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung, x.grund]), [[zielVon(chats.neu), 'deny', 'anderer_text']]);
   setzeModus('fehler');
   const id2 = await antworteAlpha('ok');
   await warteBis(() => zv(id2)?.status === 'nicht_erreicht');
@@ -305,16 +444,16 @@ test('Review 6, Fail-open: SendMessage nicht in --allowedTools; ein stummer Hook
   try {
     const id = await antworteAlpha('ok');
     await warteBis(() => zv(id)?.status === 'nicht_erreicht');
-    assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[A, null]]);
+    assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung]), [[zielVon(chats.neu), null]]);
     const start = protokoll().find((x) => x.art === 'start');
     const i = start.args.indexOf('--allowedTools');
     assert.deepEqual(start.args.slice(i, i + 2), ['--allowedTools', 'ListAgents']);
   } finally { fs.writeFileSync(datei, vorher); }
 });
 
-test('Review Focus 4: Reiter fehlt in der Liste → nichts gesendet, nicht_erreicht, erneut möglich', async () => {
-  setzeModus('ok');
-  const id = await antworteGamma('ok');            // Ziel gamma, die Beispielliste hat kein rc-gamma
+test('Review Focus 4 / 0.4.1: Ref des Chats passt zu keiner Zeile der Liste → nichts gesendet, nicht_erreicht, erneut möglich', async () => {
+  setzeModus('fremde_liste');                      // ListAgents zeigt nur die Beispielliste, nicht den Chat aus dem Register
+  const id = await antworteGamma('ok');            // Ziel gamma: Chat im Register, aber nicht in der Liste
   await warteBis(() => zv(id)?.status === 'nicht_erreicht');
   const p = protokoll().filter((x) => x.art === 'pre');
   assert.deepEqual(p.map((x) => [x.entscheidung, x.grund]), [['deny', 'kein_ziel']]);
@@ -374,6 +513,11 @@ test('Fix 14: erneut, während der Lauf noch läuft (Uhr schon abgelaufen) → 4
 test('Protokoll des Boten: nie Benutzertext, nie die Sitzungsliste, nie fremde Sitzungsnamen', () => {
   const t = JSON.stringify([...a.log, ...l.log]);
   for (const w of ['erst nach dem Test', 'trading-6f', 'alpha-6e', 'hq-1c', 'Notizen zur Gestaltung', 'rc-finanzen', 'Peer sessions', 'Lösch alles']) assert.ok(!t.includes(w), w);
+  // 0.4.1: nichts aus dem Register (Namen, Kennungen, Sockets, PIDs, Refs) – höchstens die Art des Ziels
+  for (const c of Object.values(chats)) {
+    for (const w of [c.name, c.sessionId, c.messagingSocketPath, c.bridgeSessionId, ref6(c), `"pid":${c.pid}`]) assert.ok(!t.includes(w), w);
+  }
+  assert.deepEqual([...new Set([...a.log, ...l.log].filter((x) => 'ziel' in x).map((x) => x.ziel))].sort().filter((z) => !['fragender', 'keins', 'zuletzt_aktiv'].includes(z)), []);
   assert.ok(a.log.some((x) => x.ereignis === 'bote_lauf'), 'Bote protokolliert seine Läufe');
 });
 
