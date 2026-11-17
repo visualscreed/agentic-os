@@ -5,12 +5,16 @@
 // dann Hook PreToolUse „SendMessage“. SendMessage steht beim Boten nicht in --allowedTools und --permission-prompts ist none:
 // nur ein Hook-„allow“ lässt die Nachricht durch; ohne Entscheidung (stummer Hook) oder mit „deny“ gilt sie als abgelehnt.
 // Modus: ok | falsches_ziel (an trading-6f) | falscher_text | langsam (600 ms warten, dann wie ok) | haengt (8 s warten, dann wie ok;
-// nur Browser-Belege: Zustand „wird geweckt“) | fehler (Ausgang 1).
+// nur Browser-Belege: Zustand „wird geweckt“) | fehler (Ausgang 1) | fremde_liste (nur die Beispielliste, ohne die Chats aus dem Register).
+// ListAgents (0.4.1): Beispielliste plus je lebendem Eintrag im Register <HOME>/.claude/sessions/<pid>.json eine Zeile
+// „<name> [<ref>] · interactive · <status> · tmux <tmux> · started 1h ago“ mit ref = sha256("session:" + Socket-Pfad), 6 Hex –
+// unabhängig vom Server gerechnet, wie es Claude Code 2.1.311 tut (Spike B3). *.key-Dateien liest auch die Attrappe nie.
 // Protokoll nach <heim>/bin/protokoll.jsonl: { art: 'start', args, env } und { art: 'pre', to, entscheidung, grund }.
 // Nur eingebaute Module über process.getBuiltinModule: läuft so als ESM und als CommonJS (die Kopie hat keine Endung).
 const fs = process.getBuiltinModule('node:fs');
 const path = process.getBuiltinModule('node:path');
 const { spawnSync } = process.getBuiltinModule('node:child_process');
+const crypto = process.getBuiltinModule('node:crypto');
 
 const ORT = path.dirname(fs.realpathSync(process.argv[1]));
 const protokoll = (x) => fs.appendFileSync(path.join(ORT, 'protokoll.jsonl'), JSON.stringify(x) + '\n');
@@ -41,7 +45,24 @@ const einstellungen = JSON.parse(fs.readFileSync(wert('--settings'), 'utf8'));
 const auftrag = wert('-p') || '';
 const slug = (/tmux-Name rc-([a-z0-9-]+) ist/.exec(auftrag) || [])[1] || '';
 const botschaft = (/«([^»]*)»/.exec(auftrag) || [])[1] || '';
-const liste = fs.readFileSync(path.join(ORT, 'listagents-beispiel.txt'), 'utf8');
+/** Zeilen der lebenden Chats aus dem Register im Test-Home (wie ListAgents). */
+function registerZeilen() {
+  if (modus === 'fremde_liste') return [];
+  const ordner = path.join(process.env.HOME || '/nirgends', '.claude', 'sessions');
+  let namen = [];
+  try { namen = fs.readdirSync(ordner).filter((n) => /^\d+\.json$/.test(n)); } catch { return []; }
+  const out = [];
+  for (const n of namen.sort()) {
+    try {
+      const e = JSON.parse(fs.readFileSync(path.join(ordner, n), 'utf8'));
+      try { process.kill(e.pid, 0); } catch { continue; }
+      const ref = crypto.createHash('sha256').update('session:' + e.messagingSocketPath).digest('hex').slice(0, 6);
+      out.push(`  ${e.name} [${ref}]  ·  interactive  ·  ${e.status || 'idle'}  ·  tmux ${e.tmux}  ·  started 1h ago`);
+    } catch { /* unlesbar: überspringen */ }
+  }
+  return out;
+}
+const liste = [fs.readFileSync(path.join(ORT, 'listagents-beispiel.txt'), 'utf8').trimEnd(), ...registerZeilen()].join('\n');
 
 zeile({ type: 'system', subtype: 'init', tools: (wert('--tools') || '').split(','), model: 'falsch' });
 // 1. ListAgents: Ergebnis wie im echten Lauf (Objekt mit „listing“), danach der PostToolUse-Hook
@@ -55,8 +76,11 @@ for (const b of hooks(einstellungen, 'PostToolUse', 'ListAgents')) {
     tool_response: { listing: liste, sections: [{ kind: 'sessions', total: rows.length, rows }], notes: [] } });
 }
 
-// 2. SendMessage: Ziel wie ein Modell aus der Liste lesen (Zeile mit „tmux rc-<slug>:“, als „<name> [<ref>]“); fehlt sie, rät es den Slug.
-const treffer = liste.split('\n').find((z) => z.includes(`tmux rc-${slug}:`));
+// 2. SendMessage: Ziel wie ein Modell aus der Liste lesen (Zeile mit „tmux rc-<slug>:“, deren [ref] mit einer der im Auftrag
+//    genannten Kennungen beginnt, als „<name> [<ref>]“); fehlt sie, nimmt es die erste Zeile rc-<slug>, sonst rät es den Slug.
+const praefixe = (/mit ([0-9a-f]{6}) oder ([0-9a-f]{6}) beginnt/.exec(auftrag) || []).slice(1);
+const imReiter = liste.split('\n').filter((z) => z.includes(`tmux rc-${slug}:`));
+const treffer = imReiter.find((z) => praefixe.some((p) => z.includes(` [${p}`))) || imReiter[0];
 let to = treffer ? (/^\s*(.*? \[[0-9a-f]+\])/.exec(treffer) || [])[1] || slug : slug;
 let message = botschaft;
 if (modus === 'falsches_ziel') to = 'trading-6f';

@@ -9,7 +9,9 @@
  *                             sonst `deny` mit Grund kein_ziel | anderes_ziel | anderer_text | zusatzfelder |
  *                             schon_gesendet | gesperrt. Der Bote hat SendMessage nicht in --allowedTools: ohne dieses `allow`
  *                             (auch bei stummem oder abgestürztem Hook) lehnt Claude Code die Sendung ab.
- * Die Umgebung setzt nur der Server: COCKPIT_BOTE_SLUG, COCKPIT_BOTE_TEXT, COCKPIT_BOTE_MARKE (absoluter Ordner je Lauf).
+ * Die Umgebung setzt nur der Server: COCKPIT_BOTE_SLUG, COCKPIT_BOTE_TEXT, COCKPIT_BOTE_MARKE (absoluter Ordner je Lauf) und
+ * COCKPIT_BOTE_REF (0.4.1): 1–4 erwartete Refs des Ziel-Chats, je 12–64 Hex, durch Komma getrennt (server/schreiben/sitzungen.mjs:
+ * sha256("session:" + Socket-Pfad) und sha256("session:sid:" + sessionId)). Ohne gültige Ref gibt es kein Ziel.
  * Die feste Sperre (Finanz-Sitzung) kommt aus ./cockpit-inbox.cjs (festGesperrt), keine eigene Kopie.
  * Fehler schließen: Jeder Fehler und jede unlesbare Eingabe ergibt `deny`. Kein Protokoll: Sitzungsliste und Namen bleiben im Lauf.
  *
@@ -24,14 +26,17 @@
  *   tool_input (SendMessage, Probe 15.11.2026): {to:string, message:string, …}; laut Werkzeug-Schema (16.11.2026) zusätzlich
  *     optional summary:string (nur lokale Beschriftung) und notify_when_idle:boolean (wird abgelehnt). Im Release-Lauf prüfen.
  *
- * Zielerkennung (Review 6), von hinten verankert: Eine Zeile zählt nur in genau der Form oben – Felder von hinten
+ * Zielerkennung (Review 6, 0.4.1), von hinten verankert: Eine Zeile zählt nur in genau der Form oben – Felder von hinten
  * „started …“ (optional), dann „tmux rc-<slug>[:<fenster>]“, davor genau <typ> und <status>; die Ref ist das [hex] direkt
- * vor diesen Feldern. Der Namensteil darf weder „·“, „[“, „]“, „tmux“ noch Steuerzeichen enthalten. Kein Ziel, wenn
- *   - nicht genau eine Zeile rc-<slug> nennt (auch unlesbare Zeilen zählen mit),
+ * vor diesen Feldern. Der Namensteil darf weder „·“, „[“, „]“, „tmux“ noch Steuerzeichen enthalten. Im Reiter rc-<slug> laufen
+ * alle App-Chats unter demselben tmux-Namen; welcher gemeint ist, sagt nur die Ref des Servers. Kein Ziel, wenn
+ *   - nicht genau eine Zeile irgendwo ein [ref] trägt, das (mit mindestens 6 Zeichen) Präfix einer erwarteten Ref ist
+ *     (auch unlesbare Zeilen und „This session is …“ zählen mit),
+ *   - diese Zeile nicht lesbar ist oder nicht tmux rc-<slug> trägt,
  *   - derselbe Name auf einer anderen Zeile steht (auch „This session is …“, auch mit gesperrtem tmux-Namen),
  *   - Slug oder Name die feste Sperre trifft,
- *   - in der Objekt-Form sections.rows fehlt oder den Namen nicht genau einmal mit genau dieser Ref enthält
- *     (fängt Namen mit Zeilenumbruch ab, die eine ganze Zeile vortäuschen).
+ *   - in der Objekt-Form sections.rows fehlt, nicht genau eine Reihe mit passender Ref hat (mit diesem Namen und genau dieser Ref)
+ *     oder den Namen nicht genau einmal enthält (fängt Namen mit Zeilenumbruch ab, die eine ganze Zeile vortäuschen).
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -42,6 +47,9 @@ const ZEILE = new RegExp(`^ {2}${NAME} \\[([0-9a-f]{4,64})\\]((?:\\s+·\\s+[^·\
 const SELBST = new RegExp(`^This session is ${NAME} \\[([0-9a-f]{4,64})\\]`);
 const FELD = /^[a-z][a-z0-9_-]{0,30}$/; // Typ und Status, z. B. „interactive“, „requires_action“ (Fix-Welle 3)
 const TMUX = /^tmux (\S+?)(?::\S*)?$/;
+const REF_SERVER = /^[0-9a-f]{12,64}$/;
+const REF_ZEILE = /^[0-9a-f]{6,64}$/;
+const MAX_REFS = 4;
 const MAX_NAME = 200;
 /** Felder, die SendMessage in tool_input tragen darf. `summary` ist laut Werkzeug-Schema nur die Beschriftung im eigenen
  *  Verlauf (wird nicht übertragen, höchstens 200 Zeichen); alles andere (z. B. notify_when_idle) → deny zusatzfelder. */
@@ -67,28 +75,35 @@ function zeileLesen(zeile) {
   return { name: m[1], ref: m[2], tmux };
 }
 
+/** Erwartete Refs: Array mit 1–4 Texten aus 12–64 Hex-Kleinbuchstaben, sonst null. */
+const refsGueltig = (refs) => Array.isArray(refs) && refs.length >= 1 && refs.length <= MAX_REFS && refs.every((r) => typeof r === 'string' && REF_SERVER.test(r));
+
 /**
- * Ziel „<name> [<ref>]“ der einen Sitzung mit tmux-Namen rc-<slug>, sonst null (Regeln oben).
- * `rows` (optional): sections.rows der echten Antwort; undefined = kein Abgleich (nur Text), alles andere als ein Array = kein Ziel.
+ * Ziel „<name> [<ref>]“ des einen Chats mit tmux-Namen rc-<slug> und einer der erwarteten Refs, sonst null (Regeln oben).
+ * `refs`: erwartete Refs des Servers (COCKPIT_BOTE_REF). `rows` (optional): sections.rows der echten Antwort; undefined = kein
+ * Abgleich (nur Text), alles andere als ein Array = kein Ziel.
  */
-function zielAusListe(text, slug, rows) {
+function zielAusListe(text, slug, refs, rows) {
   if (typeof text !== 'string' || typeof slug !== 'string' || !SLUG.test(slug) || festGesperrt(slug) || festGesperrt(`rc-${slug}`)) return null;
-  if (rows !== undefined && !Array.isArray(rows)) return null;
+  if (!refsGueltig(refs) || (rows !== undefined && !Array.isArray(rows))) return null;
+  const passt = (ref) => typeof ref === 'string' && REF_ZEILE.test(ref) && refs.some((k) => k.startsWith(ref));
   const tmux = `rc-${slug}`;
-  const nennt = new RegExp(`${tmux}(?![a-z0-9-])`);
   const zeilen = text.split(/\r?\n/);
+  // Präfix-Vergleich nur, wenn eindeutig: genau eine Zeile trägt irgendwo ein passendes [ref].
+  const treffer = zeilen.map((z, i) => i).filter((i) => [...zeilen[i].matchAll(/\[([0-9a-f]{1,64})\]/g)].some((m) => passt(m[1])));
+  if (treffer.length !== 1) return null;
+  const nr = treffer[0];
   const gelesen = zeilen.map((z) => zeileLesen(z));
   const selbst = zeilen.map((z) => SELBST.exec(z)).filter(Boolean).map((m) => m[1]);
-  const nennen = zeilen.map((z, i) => i).filter((i) => nennt.test(zeilen[i]));
-  if (nennen.length !== 1) return null;
-  const t = gelesen[nennen[0]];
-  if (!t || t.tmux !== tmux || !nameGueltig(t.name) || festGesperrt(t.name)) return null;
+  const t = gelesen[nr];
+  if (!t || !passt(t.ref) || t.tmux !== tmux || !nameGueltig(t.name) || festGesperrt(t.name)) return null;
   // Name eindeutig: keine andere gelesene Zeile, keine „This session is“-Zeile, keine andere Zeile, die mit „<name> [“ beginnt.
-  if (gelesen.some((g, i) => g && i !== nennen[0] && g.name === t.name) || selbst.includes(t.name)) return null;
-  if (zeilen.some((z, i) => i !== nennen[0] && z.trimStart().startsWith(`${t.name} [`))) return null;
+  if (gelesen.some((g, i) => g && i !== nr && g.name === t.name) || selbst.includes(t.name)) return null;
+  if (zeilen.some((z, i) => i !== nr && z.trimStart().startsWith(`${t.name} [`))) return null;
   if (rows !== undefined) {
+    const mitRef = rows.filter((r) => istObjekt(r) && passt(r.ref));
     const gleich = rows.filter((r) => istObjekt(r) && r.name === t.name);
-    if (gleich.length !== 1 || gleich[0].ref !== t.ref) return null;
+    if (mitRef.length !== 1 || mitRef[0].name !== t.name || mitRef[0].ref !== t.ref || gleich.length !== 1) return null;
   }
   return `${t.name} [${t.ref}]`;
 }
@@ -103,11 +118,13 @@ function listeAus(antwort) {
   return { text: null, rows: null };
 }
 
-/** Umgebung des Servers, geprüft; sonst null. */
+/** Umgebung des Servers, geprüft; sonst null. `refs` ist null, wenn COCKPIT_BOTE_REF fehlt oder ungültig ist (→ kein Ziel). */
 function umgebung(env) {
   const slug = env && env.COCKPIT_BOTE_SLUG; const text = env && env.COCKPIT_BOTE_TEXT; const marke = env && env.COCKPIT_BOTE_MARKE;
   if (typeof slug !== 'string' || !SLUG.test(slug) || typeof text !== 'string' || !text || typeof marke !== 'string' || !path.isAbsolute(marke)) return null;
-  return { slug, text, marke };
+  const roh = env.COCKPIT_BOTE_REF;
+  const refs = typeof roh === 'string' && roh.length <= 300 ? roh.split(',') : null;
+  return { slug, text, marke, refs: refsGueltig(refs) ? refs : null };
 }
 
 /** Gemerktes Ziel: nur eine echte Datei (kein Verweis), sonst null. */
@@ -132,7 +149,7 @@ function entscheide(eingabe, env) {
       const datei = path.join(u.marke, 'ziel');
       fs.rmSync(datei, { force: true });
       const { text, rows } = listeAus(eingabe.tool_response);
-      const name = zielAusListe(text, u.slug, rows);
+      const name = u.refs ? zielAusListe(text, u.slug, u.refs, rows) : null;
       if (!name) return { entscheidung: null, grund: 'kein_ziel' };
       fs.writeFileSync(datei, name, { mode: 0o600, flag: 'wx' });
       return { entscheidung: null, grund: 'ziel_gemerkt' };

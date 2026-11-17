@@ -11,6 +11,8 @@
 // - `signal` (AbortSignal, optional): Abbruch von außen (z. B. das Gerät legt auf). Läuft das Kind, endet die Gruppe wie beim Zeitlimit;
 //   wartet ein schwerer Lauf noch, löst er sofort auf (abgebrochen) und startet nie; schon abgebrochen → kein Kind;
 // - `beimStart` (optional): Rückruf, sobald das Kind wirklich gestartet ist (nach der Wartezeit in der Schlange);
+// - `vorbereiten` (optional): wird unmittelbar vor dem Start aufgerufen (nach der Wartezeit in der Schlange) und liefert
+//   { args, env } für diesen Start; liefert es nichts (oder wirft es), startet kein Kind (Ergebnis nichtGestartet: true);
 // - Protokoll nur Basisname des Programms, Code und Dauer – nie Argumente, Umgebung oder Ausgabe.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -48,8 +50,16 @@ export function erstelleKind({ log }) {
   /** Ergebnis eines Laufs, der nie gestartet ist (vorher abgebrochen). */
   const nieGestartet = () => ({ code: null, aus: '', fehler: '', ms: 0, abgebrochen: true });
 
-  function lauf(programm, args, { cwd, env, eingabe, zeitlimit_ms, max_ausgabe, signal = null, beimStart = null }) {
+  function lauf(programm, args0, opts) {
+    const { cwd, eingabe, zeitlimit_ms, max_ausgabe, signal = null, beimStart = null, vorbereiten = null } = opts;
     if (signal?.aborted) return Promise.resolve(nieGestartet());
+    let args = args0; let env = opts.env;
+    if (typeof vorbereiten === 'function') {
+      let v = null;
+      try { v = vorbereiten(); } catch { v = null; }
+      if (!v || !Array.isArray(v.args)) return Promise.resolve({ code: null, aus: '', fehler: 'nicht_vorbereitet', ms: 0, abgebrochen: false, nichtGestartet: true });
+      args = v.args; env = v.env;
+    }
     return new Promise((ok) => {
       const t0 = Date.now();
       const max = positiv(max_ausgabe) && max_ausgabe !== Infinity ? max_ausgabe : MAX_AUSGABE;
