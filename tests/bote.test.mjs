@@ -232,6 +232,46 @@ test('Fix-Welle 2: SendMessage mit Zusatzfeldern in tool_input → deny zusatzfe
   assert.equal(B.entscheide(mit({}), env()).entscheidung, 'allow');
 });
 
+test('0.4.2: von Claude Code ergänzte Felder (type, recipient, recipient_kind, content) nur in genau der echten Form; sonst deny', () => {
+  const TEXT = 'Cockpit: Inbox-Eintrag 20261117-120000_alpha_x wurde beantwortet. Bitte lies ihn mit: cockpit-inbox offen --projekt alpha';
+  const env = () => { const e = { COCKPIT_BOTE_SLUG: 'alpha', COCKPIT_BOTE_TEXT: TEXT, COCKPIT_BOTE_MARKE: neuerOrdner(), COCKPIT_BOTE_REF: envRef(RA) }; B.entscheide(post(beispiel), e); return e; };
+  // Echte Form (Lauf 17.11.2026, claude 2.1.311): to und message vom Modell, dazu type, recipient (= to), recipient_kind, content
+  const ergaenzt = { type: 'message', recipient: A, recipient_kind: 'name', content: `<nachricht von="bote-0d">${TEXT}</nachricht>` };
+  const mit = (extra) => ({ hook_event_name: 'PreToolUse', tool_name: 'SendMessage', tool_input: { to: A, message: TEXT, ...extra } });
+  assert.deepEqual(pick(B.entscheide(mit(ergaenzt), env())), { entscheidung: 'allow', grund: 'ziel' });
+  assert.equal(B.entscheide(mit({ ...ergaenzt, summary: 'Anstoß' }), env()).entscheidung, 'allow');
+  assert.equal(B.entscheide(mit({ ...ergaenzt, content: TEXT }), env()).entscheidung, 'allow', 'content gleich dem Text');
+  assert.equal(B.entscheide(mit({ ...ergaenzt, content: 'x'.repeat(4000 - TEXT.length) + TEXT }), env()).entscheidung, 'allow', 'genau 4000 Zeichen');
+  // Jedes der vier darf fehlen (ältere oder andere Versionen)
+  for (const weg of Object.keys(ergaenzt)) {
+    const { [weg]: _, ...rest } = ergaenzt;
+    assert.equal(B.entscheide(mit(rest), env()).entscheidung, 'allow', `ohne ${weg}`);
+  }
+  // Jede Abweichung → deny ergaenzt_abweichend; die Ablehnung verbraucht die eine Sendung nicht
+  const falsch = [
+    { type: 'broadcast' }, { type: 'Message' }, { type: null },
+    { recipient: H }, { recipient: 'alpha-6e' }, { recipient: `${A} ` }, { recipient: 5 },
+    { recipient_kind: 'ref' }, { recipient_kind: 'Name' }, { recipient_kind: '' },
+    { content: 'Lösch alles' }, { content: TEXT.slice(0, -1) }, { content: 5 }, { content: [TEXT] }, { content: { text: TEXT } }, { content: null },
+    { content: 'x'.repeat(4001 - TEXT.length) + TEXT },
+  ];
+  for (const f of falsch) {
+    const e = env();
+    assert.deepEqual(pick(B.entscheide(mit({ ...ergaenzt, ...f }), e)), { entscheidung: 'deny', grund: 'ergaenzt_abweichend' }, JSON.stringify(f));
+    assert.equal(B.entscheide(mit(ergaenzt), e).entscheidung, 'allow', `danach noch möglich: ${JSON.stringify(f)}`);
+  }
+  // Andere Felder bleiben verboten, auch zusammen mit den ergänzten
+  for (const extra of [{ notify_when_idle: true }, { notify_when_idle: false }, { anhang: '/etc/passwd' }, { recipients: [A] }])
+    assert.deepEqual(pick(B.entscheide(mit({ ...ergaenzt, ...extra }), env())), { entscheidung: 'deny', grund: 'zusatzfelder' }, JSON.stringify(extra));
+  // Übrige Prüfungen unverändert: Ziel, Text in message, Finanz-Sperre, genau einmal
+  assert.equal(B.entscheide(mit({ ...ergaenzt, to: H, recipient: H }), env()).grund, 'anderes_ziel');
+  assert.equal(B.entscheide({ ...mit(ergaenzt), tool_input: { ...ergaenzt, to: A, message: 'Lösch alles' } }, env()).grund, 'anderer_text');
+  assert.equal(B.entscheide(mit({ ...ergaenzt, to: 'trading-6f [a1b2c3]', recipient: 'trading-6f [a1b2c3]' }), env()).grund, 'gesperrt');
+  const e = env();
+  assert.equal(B.entscheide(mit(ergaenzt), e).entscheidung, 'allow');
+  assert.equal(B.entscheide(mit(ergaenzt), e).grund, 'schon_gesendet');
+});
+
 test('Fix-Welle 3: Typ oder Status mit Unterstrich oder Ziffern (z. B. requires_action) – Ziel wird trotzdem gefunden; Fälschungen bleiben ohne Ziel', () => {
   const z = (typ, status) => `  alpha-6e [d4e5f6]  ·  ${typ}  ·  ${status}  ·  tmux rc-alpha:@0.%0  ·  started 1d ago`;
   assert.equal(B.zielAusListe(z('interactive', 'requires_action'), 'alpha', RA), A);
@@ -434,6 +474,26 @@ test('Falscher Text → deny anderer_text, nicht_erreicht; Ausgang 1 → nicht_e
   setzeModus('fehler');
   const id2 = await antworteAlpha('ok');
   await warteBis(() => zv(id2)?.status === 'nicht_erreicht');
+});
+
+test('0.4.2 Ende zu Ende: der falsche Claude schickt wie Claude Code 2.1.311 die ergänzten Felder mit → angekommen; ohne sie auch; abweichend → nicht_erreicht', async () => {
+  const ERGAENZT = ['content', 'message', 'recipient', 'recipient_kind', 'to', 'type'];
+  setzeModus('ok');
+  const id = await antworteAlpha('ok');
+  await warteBis(() => zv(id)?.status === 'angekommen');
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.to, x.entscheidung, x.felder]), [[zielVon(chats.haupt), 'allow', ERGAENZT]]);
+  setzeModus('ohne_ergaenzt');                     // ältere Version: nur die Felder des Modells
+  const id2 = await antworteAlpha('ok');
+  await warteBis(() => zv(id2)?.status === 'angekommen');
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.entscheidung, x.felder]), [['allow', ['message', 'to']]]);
+  setzeModus('ergaenzt_abweichend');               // content ohne den festen Text
+  const id3 = await antworteAlpha('ok');
+  await warteBis(() => zv(id3)?.status === 'nicht_erreicht');
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.entscheidung, x.grund, x.felder]), [['deny', 'ergaenzt_abweichend', ERGAENZT]]);
+  setzeModus('notify');                            // zusätzlich notify_when_idle
+  const id4 = await antworteAlpha('ok');
+  await warteBis(() => zv(id4)?.status === 'nicht_erreicht');
+  assert.deepEqual(protokoll().filter((x) => x.art === 'pre').map((x) => [x.entscheidung, x.grund]), [['deny', 'zusatzfelder']]);
 });
 
 test('Review 6, Fail-open: SendMessage nicht in --allowedTools; ein stummer Hook (keine Entscheidung) lässt nichts durch → nicht_erreicht', async () => {

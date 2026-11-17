@@ -5,9 +5,10 @@
  *   PostToolUse „ListAgents“: stellt das Ziel fest und merkt es als „<name> [<ref>]“ in <marke>/ziel (die Ref ist eindeutig,
  *                             Namen sind es nicht und können selbst gewählt werden).
  *   PreToolUse „SendMessage“: `allow` nur, wenn `to` genau „<name> [<ref>]“ ist, nur mit dem festen Text und nur einmal
- *                             (<marke>/gesendet, „wx“), ohne andere Felder als to, message und summary (Text ≤ 200);
+ *                             (<marke>/gesendet, „wx“), ohne andere Felder als to, message und summary (Text ≤ 200) und die
+ *                             vier von Claude Code ergänzten Felder in genau ihrer Form (0.4.2, siehe ERGAENZT);
  *                             sonst `deny` mit Grund kein_ziel | anderes_ziel | anderer_text | zusatzfelder |
- *                             schon_gesendet | gesperrt. Der Bote hat SendMessage nicht in --allowedTools: ohne dieses `allow`
+ *                             ergaenzt_abweichend | schon_gesendet | gesperrt. Der Bote hat SendMessage nicht in --allowedTools: ohne dieses `allow`
  *                             (auch bei stummem oder abgestürztem Hook) lehnt Claude Code die Sendung ab.
  * Die Umgebung setzt nur der Server: COCKPIT_BOTE_SLUG, COCKPIT_BOTE_TEXT, COCKPIT_BOTE_MARKE (absoluter Ordner je Lauf) und
  * COCKPIT_BOTE_REF (0.4.1): 1–4 erwartete Refs des Ziel-Chats, je 12–64 Hex, durch Komma getrennt (server/schreiben/sitzungen.mjs:
@@ -24,7 +25,11 @@
  *                (tmux-Feld fehlt bei Sitzungen ohne tmux; <name> kann Leerzeichen enthalten).
  *     sections – [{kind:'sessions', total, rows:[{name, ref, type, status}]}] (ohne tmux-Namen).
  *   tool_input (SendMessage, Probe 15.11.2026): {to:string, message:string, …}; laut Werkzeug-Schema (16.11.2026) zusätzlich
- *     optional summary:string (nur lokale Beschriftung) und notify_when_idle:boolean (wird abgelehnt). Im Release-Lauf prüfen.
+ *     optional summary:string (nur lokale Beschriftung) und notify_when_idle:boolean (wird abgelehnt).
+ *     Echter Lauf 17.11.2026 (v0.4.1, claude 2.1.311): Claude Code ergänzt im Hook selbst type:'message', recipient (= to),
+ *     recipient_kind:'name' und content (Text, nicht gleich message, Inhalt sonst unbekannt). Das Schema des Modells kennt sie
+ *     nicht (additionalProperties: false). Zugelassen (Entscheidung des Inhabers 17.11.2026, Inbox 20261117-190824): jedes darf
+ *     fehlen; ist es da, nur genau so – content ein Text mit höchstens 4000 Zeichen, der den festen Text wörtlich enthält.
  *
  * Zielerkennung (Review 6, 0.4.1), von hinten verankert: Eine Zeile zählt nur in genau der Form oben – Felder von hinten
  * „started …“ (optional), dann „tmux rc-<slug>[:<fenster>]“, davor genau <typ> und <status>; die Ref ist das [hex] direkt
@@ -52,9 +57,20 @@ const REF_ZEILE = /^[0-9a-f]{6,64}$/;
 const MAX_REFS = 4;
 const MAX_NAME = 200;
 /** Felder, die SendMessage in tool_input tragen darf. `summary` ist laut Werkzeug-Schema nur die Beschriftung im eigenen
- *  Verlauf (wird nicht übertragen, höchstens 200 Zeichen); alles andere (z. B. notify_when_idle) → deny zusatzfelder. */
-const FELDER_SENDMESSAGE = new Set(['to', 'message', 'summary']);
+ *  Verlauf (wird nicht übertragen, höchstens 200 Zeichen). Dazu die vier Felder, die Claude Code 2.1.311 selbst ergänzt
+ *  (0.4.2, ERGAENZT); alles andere (z. B. notify_when_idle) → deny zusatzfelder. */
+const FELDER_SENDMESSAGE = new Set(['to', 'message', 'summary', 'type', 'recipient', 'recipient_kind', 'content']);
 const MAX_SUMMARY = 200;
+const MAX_CONTENT = 4000;
+/** Von Claude Code ergänzte Felder (nicht im Schema des Modells, additionalProperties: false): jedes darf fehlen; ist es da,
+ *  dann nur in genau dieser Form, sonst deny ergaenzt_abweichend. `content` muss den festen Text wörtlich enthalten. */
+const ERGAENZT = {
+  type: (v) => v === 'message',
+  recipient: (v, ti) => typeof v === 'string' && v === ti.to,
+  recipient_kind: (v) => v === 'name',
+  content: (v, ti, text) => typeof v === 'string' && v.length <= MAX_CONTENT && v.includes(text),
+};
+const ergaenztPasst = (ti, text) => Object.entries(ERGAENZT).every(([k, ok]) => !(k in ti) || ok(ti[k], ti, text));
 const istObjekt = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const festGesperrt = (name) => require(path.join(__dirname, 'cockpit-inbox.cjs')).festGesperrt(name);
 const nameGueltig = (n) => n.length <= MAX_NAME && !/[\x00-\x1f\x7f·[\]]/.test(n) && !/tmux/i.test(n) && n.trim() === n;
@@ -167,6 +183,7 @@ function entscheide(eingabe, env) {
     if (!ziel) return nein('kein_ziel');
     if (an !== ziel) return nein('anderes_ziel');
     if (ti.message !== u.text) return nein('anderer_text');
+    if (!ergaenztPasst(ti, u.text)) return nein('ergaenzt_abweichend');
     try { fs.writeFileSync(path.join(u.marke, 'gesendet'), '', { mode: 0o600, flag: 'wx' }); } catch { return nein('schon_gesendet'); }
     return { entscheidung: 'allow', grund: 'ziel' };
   } catch {
