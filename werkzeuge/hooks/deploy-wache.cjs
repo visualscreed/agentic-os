@@ -9,6 +9,13 @@
  *
  * Ablauf (`entscheide`):
  *   - nicht bewacht (auch ein einfacher Aufruf des installierten cockpit-inbox) → keine Ausgabe;
+ *   - seit 0.4.3 (Entscheidung vom 17.11.2026, alle Repos privat) ebenso normales `git push`, `git merge` und `gh pr merge`
+ *     (Liste FREI, an `bewacht` als `frei` übergeben), aber nur an einem Projekt-Ort (Projekt aus dem Register samt Worktree,
+ *     `~/hq` als hq; dieselbe Ortsprüfung wie für Tickets). An gesperrten Orten (Finanz-Sitzung, gesperrter Slug) und an Orten
+ *     ohne Projekt → `ask` mit `kein_projekt`, ohne die Inbox zu lesen. Fix-Runde 1: Pfade von -C, --git-dir und --work-tree
+ *     werden ebenso geprüft; bei einem Push liest die Wache die .git/config des Ziel-Repos (Mirror, Push-Refspec mit + oder :,
+ *     pushurl, sshCommand, hooksPath, !-Helfer, include → `ask` mit `git_einstellung`). Force-Push, Löschen auf GitHub, nicht eindeutige Formen
+ *     und jeder Deploy oder Upload im selben Befehl bleiben bewacht (Regel in befehl-erkennung.cjs, `erkenne`);
  *   - bewacht und gültiges Einmal-Ticket des Projekts → Marke anlegen, Ticket als verbraucht eintragen, dann `allow`;
  *     scheitert das Eintragen (z. B. inzwischen zurückgezogen oder abgelehnt), `ask` – die Marke bleibt, das Ticket ist verbrannt;
  *   - sonst, bei jedem Fehler und bei nicht lesbarer Eingabe (auch Bash ohne Text in `tool_input.command` oder ohne `tool_name`)
@@ -31,6 +38,9 @@ const os = require('node:os');
 const DIENST_DATEI = 'cockpit-dienst.json';
 const SCHLUESSEL_DATEI = 'ticket-schluessel.json';
 
+/** 0.4.3: Stichwörter, deren eindeutige Funde die Wache nicht bewacht (normales git push, git merge, gh pr merge). */
+const FREI = Object.freeze(['git push', 'git merge', 'gh pr merge']);
+
 const istObjekt = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const lade = (name) => require(path.join(__dirname, '..', name));
 const zustandsOrdner = (heim) => path.join(heim, '.local', 'state', 'agentic-os');
@@ -38,8 +48,8 @@ const zustandsOrdner = (heim) => path.join(heim, '.local', 'state', 'agentic-os'
 const askText = (stichwort, ohneTicket) => (ohneTicket
   ? `Deploy-Wache: Der Befehl enthält „${stichwort}“. Das schaltet Schutz des Cockpits ab oder ändert ihn (Wache, Regeln, Passkeys). `
     + 'Das geht nur nach Rückfrage hier, nie über ein Einmal-Ticket.'
-  : `Deploy-Wache: Der Befehl enthält „${stichwort}“. Deploy, Upload, Push und Merge laufen nur mit ausdrücklicher `
-    + 'Freigabe (Einmal-Ticket im Cockpit oder Rückfrage hier).');
+  : `Deploy-Wache: Der Befehl enthält „${stichwort}“. Deploy, Upload, Force-Push und nicht eindeutige Push- oder Merge-Befehle laufen `
+    + 'nur mit ausdrücklicher Freigabe (Einmal-Ticket im Cockpit oder Rückfrage hier).');
 
 function protokoll(heim, text) {
   try {
@@ -120,6 +130,118 @@ function setzeMarke(ordner, id) {
   }
 }
 
+/* ──────── 0.4.3 Fix-Runde 1: Ziel eines freien push/merge (-C, --git-dir, --work-tree) und .git/config des Ziel-Repos ──────── */
+
+/** Höchstgröße einer gelesenen git-Konfiguration; größer → nachfragen. */
+const MAX_CONFIG = 256 * 1024;
+
+/** Ist der Ort ein Projekt (Register samt Worktree, ~/hq als hq), mit derselben Sperre wie für Tickets? */
+function projektOrt(ort, register, orte, I) {
+  const projekt = I.projektVonOrt(ort, register, orte.hq, orte.heim);
+  return projekt !== null && I.zielSlug({ projekt, von: { cwd: null } }, register, orte.hq, orte.heim) === projekt;
+}
+
+/** Wert einer Zeile der git-Konfiguration: Anführungszeichen und Escapes aufgelöst, Kommentar (# ;) außerhalb von "…" entfernt. */
+function configWert(roh) {
+  if (roh === undefined) return 'true';
+  let aus = '', zitat = false;
+  for (let i = 0; i < roh.length; i++) {
+    const c = roh[i];
+    if (c === '\\') { const n = roh[++i]; aus += n === 'n' ? '\n' : n === 't' ? '\t' : (n ?? ''); continue; }
+    if (c === '"') { zitat = !zitat; continue; }
+    if (!zitat && (c === '#' || c === ';')) break;
+    aus += c;
+  }
+  return aus.trim();
+}
+
+/**
+ * Text einer git-Konfiguration ohne Einstellung, die einen Push überschreiben, umleiten oder ein Programm starten lässt?
+ * Unsicher: remote.*.mirror (wahr), remote.*.push mit führendem `+` oder `:`, remote.*.pushurl, remote.*.receivepack,
+ * url.*.pushInsteadOf, core.sshCommand, core.hooksPath, credential(.*).helper mit `!`, [include]/[includeIf], kaputte Zeilen.
+ */
+function configSicher(text) {
+  let abschnitt = '';
+  for (const zeile of text.replace(/\\\r?\n/g, '').split(/\r?\n/)) {
+    let z = zeile.trim();
+    if (!z || z[0] === '#' || z[0] === ';') continue;
+    if (z[0] === '[') {
+      const m = /^\[\s*([A-Za-z0-9.-]+)(\s+"(?:[^"\\]|\\.)*")?\s*\](.*)$/.exec(z);
+      if (!m) return false;
+      abschnitt = m[1].toLowerCase().split('.')[0];
+      z = m[3].trim();
+      if (!z || z[0] === '#' || z[0] === ';') continue;
+    }
+    if (abschnitt === 'include' || abschnitt === 'includeif') return false;
+    const m = /^([A-Za-z][A-Za-z0-9-]*)\s*(?:=(.*))?$/.exec(z);
+    if (!m) return false;
+    const schluessel = m[1].toLowerCase(), wert = configWert(m[2]);
+    if (abschnitt === 'remote') {
+      if (schluessel === 'mirror' && /^(true|yes|on|1)$/i.test(wert)) return false;
+      if (schluessel === 'push' && /^[+:]/.test(wert)) return false;
+      if (schluessel === 'pushurl' || schluessel === 'receivepack') return false;
+    }
+    if (abschnitt === 'url' && schluessel === 'pushinsteadof') return false;
+    if (abschnitt === 'core' && (schluessel === 'sshcommand' || schluessel === 'hookspath')) return false;
+    if (abschnitt === 'credential' && schluessel === 'helper' && wert.startsWith('!')) return false;
+  }
+  return true;
+}
+
+/**
+ * Konfiguration des Repos, in das ein freier Push geht: `.git` (Ordner oder Datei mit `gitdir:`) über `ort` bzw. `gitDir`,
+ * gemeinsame config (über `commondir`), dazu `config.worktree`. Liest nur, startet kein git. Fehlt etwas oder ist es unsicher → false.
+ */
+function gitConfigSicher(ort, gitDir) {
+  try {
+    let g = gitDir;
+    for (let d = ort; !g; d = path.dirname(d)) {
+      const kandidat = path.join(d, '.git');
+      let st = null;
+      try { st = fs.statSync(kandidat); } catch { st = null; }
+      if (st && st.isDirectory()) g = kandidat;
+      else if (st && st.isFile()) {
+        const m = /^gitdir: *(.+?)\s*$/m.exec(fs.readFileSync(kandidat, 'utf8').slice(0, 4096));
+        if (!m) return false;
+        g = path.resolve(d, m[1]);
+      } else if (path.dirname(d) === d) return false;
+    }
+    let gemeinsam = g;
+    if (fs.existsSync(path.join(g, 'commondir'))) gemeinsam = path.resolve(g, fs.readFileSync(path.join(g, 'commondir'), 'utf8').trim());
+    const dateien = [path.join(gemeinsam, 'config')];
+    if (fs.existsSync(path.join(g, 'config.worktree'))) dateien.push(path.join(g, 'config.worktree'));
+    for (const datei of dateien) {
+      const st = fs.statSync(datei);
+      if (!st.isFile() || st.size > MAX_CONFIG || !configSicher(fs.readFileSync(datei, 'utf8'))) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+
+/**
+ * Ziele der freien Funde prüfen: jeder Pfad von -C, --git-dir, --work-tree (gegen cwd bzw. HOME aufgelöst) muss ein Projekt-Ort sein;
+ * bei einem Push dazu die .git/config des Ziel-Repos. Liefert null (frei) oder den Grund für die Rückfrage.
+ */
+function pruefeZiele(ziele, cwd, orte, register, I) {
+  if (!Array.isArray(ziele) || ziele.length === 0) return 'fehler';
+  for (const z of ziele) {
+    if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return 'kein_projekt';
+    let basis = cwd, gitDir = null;
+    for (const p of z.pfade || []) {
+      let w = p.wert;
+      if (p.tilde) {
+        if (w !== '~' && !w.startsWith('~/')) return 'kein_projekt';
+        w = path.join(orte.heim, w.slice(1));
+      }
+      const ort = path.resolve(basis, w);
+      if (!projektOrt(ort, register, orte, I)) return 'kein_projekt';
+      if (p.schalter === '-C') basis = ort; else if (p.schalter === '--git-dir') gitDir = ort;
+    }
+    if (z.art === 'push' && !gitConfigSicher(basis, gitDir)) return 'git_einstellung';
+  }
+  return null;
+}
+
 const gleicherBefehl = (T, a, b) => { try { return typeof a === 'string' && T.normiere(a) === T.normiere(b); } catch { return false; } };
 
 /**
@@ -138,7 +260,11 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
     const T = lade('ticket.cjs');
     const I = lade('cockpit-inbox.cjs');
     const werkzeug = [path.join(orte.hq, 'tools', 'cockpit-inbox'), path.join(orte.hq, 'tools', 'cockpit-inbox.cjs')];
-    const treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug });
+    // 0.4.3: Ist der Befehl nur dank FREI nicht bewacht, gilt das erst nach der Ortsprüfung unten (nur an einem Projekt-Ort).
+    const ziele = [];
+    let treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug, frei: [...FREI], ziele });
+    const frei = treffer === null;
+    if (frei) treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug });
     if (!treffer) return { entscheidung: null, grund: '' };
     stichwort = treffer.stichwort;
     // Aktion ohne Ticket (Abschluss 1 und 2): immer nachfragen, Register und Inbox bleiben ungelesen.
@@ -151,6 +277,13 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
     // Dieselbe Sperre wie für Zustellung und Aufträge: ein gesperrter Slug (feste Liste ohne Groß-/Kleinschreibung,
     // Namensmuster, Repo in sperr_ordner) gilt nie als Projekt.
     if (projekt === null || I.zielSlug({ projekt, von: { cwd: null } }, register, orte.hq, orte.heim) !== projekt) return frage('kein_projekt');
+    // 0.4.3: freies push/merge an einem Projekt-Ort → keine Ausgabe (Schlüssel und Inbox werden nicht gebraucht).
+    // Fix-Runde 1: Ziele (-C, --git-dir, --work-tree) ebenso nur an Projekt-Orten, bei Push die .git/config des Ziel-Repos ohne
+    // Mirror, Force-Refspec, pushurl, sshCommand, hooksPath, !-Helfer und include.
+    if (frei) {
+      const grund = pruefeZiele(ziele, eingabe.cwd, orte, register, I);
+      return grund ? frage(grund) : { entscheidung: null, grund: '' };
+    }
     const schluessel = leseSchluessel(orte.schluesselDatei);
     if (!schluessel) return frage('schluessel_fehlt');
 
@@ -209,7 +342,7 @@ function haupt() {
 }
 
 // skriptHash nutzt auch der Hook inbox-kontext (dieselbe Auflösung des Skript-Pfads wie hier).
-module.exports = { pruefe, orteAus, entscheide, skriptHash };
+module.exports = { pruefe, orteAus, entscheide, skriptHash, FREI, configSicher, gitConfigSicher };
 if (require.main === module) {
   try { haupt(); } catch {
     // z. B. Werkzeug fehlt neben dem Hook: lieber nachfragen als schweigen

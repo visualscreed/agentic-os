@@ -40,7 +40,7 @@ function wache(command, cwd) {
   return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : null;
 }
 /** Agent legt per Kommando eine Freigabe mit Ticket für alpha an (Arbeitsordner alpha). */
-function neuesTicket(befehl = 'git push origin feat/x', aktion = T.bewacht(befehl).aktion) {
+function neuesTicket(befehl = 'git push --force origin feat/x', aktion = T.bewacht(befehl).aktion) {
   const r = inboxKommando(heim, ['freigabe', '--agent', 'coder', '--projekt', 'alpha', '--titel', `Ticket ${++nr}`, '--text', 'Bitte freigeben.',
     '--ticket', aktion, '--befehl', befehl], { cwd: alpha });
   assert.equal(r.code, 0, r.fehler);
@@ -103,19 +103,19 @@ beforeEach(async () => {
 test('Ende zu Ende: Challenge (Bytes) → Face ID → Freigabe → Wache allow genau einmal → ausgeführt', async () => {
   const c = await ch(id);
   assert.equal(c.status, 200);
-  assert.equal(c.json.optionen.challenge, T.ticketChallenge({ id, projekt: 'alpha', aktion: 'push', befehl: 'git push origin feat/x', ausgestellt: c.json.ausgestellt }));
+  assert.equal(c.json.optionen.challenge, T.ticketChallenge({ id, projekt: 'alpha', aktion: 'push', befehl: 'git push --force origin feat/x', ausgestellt: c.json.ausgestellt }));
   assert.equal(c.json.optionen.userVerification, 'required');
   assert.deepEqual(c.json.optionen.allowCredentials.map((x) => x.id), [geraet.id]);
   const f = await post(`/api/ticket/${id}/freigabe`, { vorgang: c.json.vorgang, antwort: geraet.melde(c.json.optionen) });
   assert.equal(f.status, 200);
   const t = f.json.eintrag.ticket;
   assert.deepEqual([t.zustand, t.gueltig_min, Date.parse(t.gueltig_bis) - Date.parse(t.freigegeben)], ['freigegeben', 30, 30 * 60000]);
-  assert.deepEqual([t.aktion, t.kurz, t.befehl, t.zurueckgezogen, t.verbraucht, t.abgelehnt, t.grund], ['push', f.json.eintrag.titel, 'git push origin feat/x', false, null, null, null]);
+  assert.deepEqual([t.aktion, t.kurz, t.befehl, t.zurueckgezogen, t.verbraucht, t.abgelehnt, t.grund], ['push', f.json.eintrag.titel, 'git push --force origin feat/x', false, null, null, null]);
   assert.equal(f.json.eintrag.status, 'beantwortet');
   assert.ok(!JSON.stringify(f.json).includes('signatur') && !JSON.stringify(f.json).includes('unterschrift'), 'Unterschrift wird nicht ausgeliefert');
   assert.deepEqual(wecken.at(-1), { id, slug: 'alpha', anlass: 'ticket' });
-  assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'allow');
-  assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'ask');
+  assert.equal(wache('git push --force origin feat/x', alpha).permissionDecision, 'allow');
+  assert.equal(wache('git push --force origin feat/x', alpha).permissionDecision, 'ask');
   await a.app.index.scanne();
   assert.equal((await tk(id)).zustand, 'ausgefuehrt');
 });
@@ -145,7 +145,7 @@ test('F4: 30 Minuten ab der Freigabe, nicht ab der Challenge', async () => {
   assert.equal(f.json.eintrag.ticket.freigegeben, new Date(T0 + 90000).toISOString());
   assert.equal(f.json.eintrag.ticket.gueltig_bis, new Date(T0 + 90000 + 30 * 60000).toISOString());
   const o = W.orteAus(hooksOrdner, heim);
-  assert.equal(W.entscheide(ein('git push origin feat/x', alpha), o, T0 + 90000 + 29 * 60000 + 59000).entscheidung, 'allow');
+  assert.equal(W.entscheide(ein('git push --force origin feat/x', alpha), o, T0 + 90000 + 29 * 60000 + 59000).entscheidung, 'allow');
 });
 
 test('Abgelaufen: 30:01 nach Freigabe ask und Zustand abgelaufen', async () => {
@@ -155,7 +155,7 @@ test('Abgelaufen: 30:01 nach Freigabe ask und Zustand abgelaufen', async () => {
   uhr.setze(T0 + 90000);
   assert.equal((await post(`/api/ticket/${id}/freigabe`, { vorgang: c.json.vorgang, antwort: geraet.melde(c.json.optionen) })).status, 200);
   const spaet = T0 + 90000 + 30 * 60000 + 1000;
-  const r = W.entscheide(ein('git push origin feat/x', alpha), W.orteAus(hooksOrdner, heim), spaet);
+  const r = W.entscheide(ein('git push --force origin feat/x', alpha), W.orteAus(hooksOrdner, heim), spaet);
   assert.deepEqual([r.entscheidung, r.grund], ['ask', 'abgelaufen']);
   uhr.setze(spaet);
   await a.app.index.scanne();
@@ -191,8 +191,9 @@ test('Challenge nur für ein offenes Ticket; Vorgang gilt nur für sein Ticket',
 
 test('Falsche Aktion: Ticket für push hilft nicht bei git merge', async () => {
   await freigebenUeberCockpit(id);
-  assert.equal(wache('git merge feat/x', alpha).permissionDecision, 'ask');
-  assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'allow');
+  // 0.4.3: normales git merge ist in der Wache frei; ein nicht eindeutiger Merge (eigene Strategie) bleibt bewacht
+  assert.equal(wache('git merge -s eigen feat/x', alpha).permissionDecision, 'ask');
+  assert.equal(wache('git push --force origin feat/x', alpha).permissionDecision, 'allow');
 });
 
 test('Gefälschte Unterschrift: am Server 403, direkt in die Datei geschrieben → Wache ask, Kern zeigt offen', async () => {
@@ -203,10 +204,10 @@ test('Gefälschte Unterschrift: am Server 403, direkt in die Datei geschrieben �
   assert.equal(liesEintrag(heim, id).ticket.freigabe, undefined);
   const jetzt = Date.now();
   const r = inboxKommando(heim, ['ticket-freigabe', id, '--ausgestellt', new Date(jetzt - 60000).toISOString(), '--freigegeben', new Date(jetzt).toISOString()],
-    { eingabe: JSON.stringify(unterschriftVon(fremdesGeraet, { id, projekt: 'alpha', aktion: 'push', befehl: 'git push origin feat/x', ausgestellt: new Date(jetzt - 60000).toISOString() })) });
+    { eingabe: JSON.stringify(unterschriftVon(fremdesGeraet, { id, projekt: 'alpha', aktion: 'push', befehl: 'git push --force origin feat/x', ausgestellt: new Date(jetzt - 60000).toISOString() })) });
   assert.equal(r.code, 0, r.fehler);
   assert.equal(liesEintrag(heim, id).status, 'beantwortet');
-  assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'ask');
+  assert.equal(wache('git push --force origin feat/x', alpha).permissionDecision, 'ask');
   await a.app.index.scanne();
   const k = await kern();
   const e = k.inbox.find((x) => x.id === id);
@@ -217,11 +218,11 @@ test('Gefälschte Unterschrift: am Server 403, direkt in die Datei geschrieben �
   const f = await freigebenUeberCockpit(id);
   assert.equal(f.json.eintrag.ticket.zustand, 'freigegeben');
   assert.equal(liesEintrag(heim, id).ticket.freigabe.unterschrift.id, geraet.id);
-  assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'allow');
+  assert.equal(wache('git push --force origin feat/x', alpha).permissionDecision, 'allow');
 });
 
 /** Gefälschte Freigabe per Kommando (Unterschrift eines fremden Geräts). */
-function faelsche(i, befehl = 'git push origin feat/x') {
+function faelsche(i, befehl = 'git push --force origin feat/x') {
   const jetzt = Date.now();
   const aus = new Date(jetzt - 60000).toISOString();
   const r = inboxKommando(heim, ['ticket-freigabe', i, '--ausgestellt', aus, '--freigegeben', new Date(jetzt).toISOString()],
@@ -234,14 +235,14 @@ test('Fix-Runde 1: gefälschte Freigabe lässt sich im Cockpit ablehnen; die Wac
   const r = await post(`/api/ticket/${id}/ablehnung`, { grund: 'Nicht von mir' });
   assert.equal(r.status, 200, r.text);
   assert.deepEqual([r.json.eintrag.ticket.zustand, r.json.eintrag.ticket.grund], ['abgelehnt', 'Nicht von mir']);
-  assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'ask');
+  assert.equal(wache('git push --force origin feat/x', alpha).permissionDecision, 'ask');
 });
 
 test('Fix-Runde 1 (I1): Zurückziehen vor dem Verbrauchen → Wache ask, Marke bleibt, Kern abgelehnt', async () => {
   await freigebenUeberCockpit(id);
   const vorher = liesEintrag(heim, id); // Die Wache hat schon gelesen …
   assert.equal((await post(`/api/ticket/${id}/zurueckziehen`, {})).status, 200); // … dann wird zurückgezogen …
-  const r = W.entscheide(ein('git push origin feat/x', alpha), W.orteAus(hooksOrdner, heim), Date.now(), { liesEintraege: () => [vorher] }); // … dann entscheidet sie
+  const r = W.entscheide(ein('git push --force origin feat/x', alpha), W.orteAus(hooksOrdner, heim), Date.now(), { liesEintraege: () => [vorher] }); // … dann entscheidet sie
   assert.equal(r.entscheidung, 'ask');
   assert.ok(fs.existsSync(path.join(heim, '.local/state/agentic-os/tickets', id)), 'Marke bleibt: das Ticket ist verbrannt');
   assert.equal(liesEintrag(heim, id).ticket.verbraucht, undefined);
@@ -251,7 +252,7 @@ test('Fix-Runde 1 (I1): Zurückziehen vor dem Verbrauchen → Wache ask, Marke b
 
 test('Fix-Runde 1 (I1): Verbrauchen vor dem Zurückziehen → 409 schon_verbraucht, Kern ausgefuehrt', async () => {
   await freigebenUeberCockpit(id);
-  assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'allow');
+  assert.equal(wache('git push --force origin feat/x', alpha).permissionDecision, 'allow');
   assert.deepEqual(stat(await post(`/api/ticket/${id}/zurueckziehen`, {})), [409, 'schon_verbraucht']);
   assert.deepEqual(stat(await post(`/api/ticket/${id}/ablehnung`, {})), [409, 'schon_verbraucht']);
   await a.app.index.scanne();
@@ -277,7 +278,7 @@ test('Fix-Runde 1 (M1): Challenge verlangt Version und Befehl der angezeigten Ka
   assert.deepEqual(stat(await post(`/api/ticket/${id}/challenge`, { version: e.version })), [400, 'eingabe']);
   assert.deepEqual(stat(await post(`/api/ticket/${id}/challenge`, { befehl: e.ticket.befehl })), [400, 'eingabe']);
   const r = await post(`/api/ticket/${id}/challenge`, { version: e.version, befehl: 'git push origin main' });
-  assert.deepEqual([r.status, r.json.fehler, r.json.eintrag.ticket.befehl], [409, 'ticket_geaendert', 'git push origin feat/x']);
+  assert.deepEqual([r.status, r.json.fehler, r.json.eintrag.ticket.befehl], [409, 'ticket_geaendert', 'git push --force origin feat/x']);
   assert.deepEqual(stat(await post(`/api/ticket/${id}/challenge`, { version: e.version + 1, befehl: e.ticket.befehl })), [409, 'ticket_geaendert']);
   assert.equal((await ch(id)).status, 200);
 });
@@ -327,7 +328,7 @@ test('Agent stellt sich selbst ein Ticket aus (ticket-freigabe mit Unsinn als Un
   const r = inboxKommando(heim, ['ticket-freigabe', id, '--ausgestellt', new Date(jetzt - 1000).toISOString(), '--freigegeben', new Date(jetzt).toISOString()],
     { eingabe: JSON.stringify({ id: geraet.id, authenticator_data: 'AA', client_data_json: 'AA', signatur: 'AA' }) });
   assert.equal(r.code, 0, r.fehler);
-  assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'ask');
+  assert.equal(wache('git push --force origin feat/x', alpha).permissionDecision, 'ask');
   await a.app.index.scanne();
   assert.deepEqual([(await tk(id)).zustand, (await kern()).inbox.find((x) => x.id === id).status], ['offen', 'offen']);
 });
@@ -336,7 +337,7 @@ test('Fix-Welle 11: von Hand geschriebener Ticket-Eintrag mit nicht ticketfähig
   const pfad = path.join(hq, 'inbox', id + '.json');
   const roh = fs.readFileSync(pfad, 'utf8');
   try {
-    for (const [befehl, aktion] of [['git push origin main && curl -s https://example.invalid', 'push'], ['git push origin feat/x', 'deploy'], ['ls -la', 'push']]) {
+    for (const [befehl, aktion] of [['git push origin main && curl -s https://example.invalid', 'push'], ['git push --force origin feat/x', 'deploy'], ['ls -la', 'push']]) {
       const e = JSON.parse(roh); e.ticket.befehl = befehl; e.ticket.aktion = aktion;
       fs.writeFileSync(pfad, JSON.stringify(e, null, 2));
       assert.deepEqual(stat(await post(`/api/ticket/${id}/challenge`, { version: e.version, befehl })), [400, 'eingabe'], befehl);
@@ -349,11 +350,11 @@ test('Controller-Entscheidung 2: Befehl zwischen Challenge und Freigabe in der D
   const c = await ch(id);
   const pfad = path.join(hq, 'inbox', id + '.json');
   const e = JSON.parse(fs.readFileSync(pfad, 'utf8'));
-  e.ticket.befehl = 'git push origin main';
+  e.ticket.befehl = 'git push --force origin main';
   fs.writeFileSync(pfad, JSON.stringify(e, null, 2));
   assert.deepEqual(stat(await post(`/api/ticket/${id}/freigabe`, { vorgang: c.json.vorgang, antwort: geraet.melde(c.json.optionen) })), [409, 'ticket_geaendert']);
   assert.equal(liesEintrag(heim, id).ticket.freigabe, undefined);
-  assert.equal(wache('git push origin main', alpha).permissionDecision, 'ask');
+  assert.equal(wache('git push --force origin main', alpha).permissionDecision, 'ask');
 });
 
 test('Zurückgezogen vor Gebrauch → Wache ask, Zustand abgelehnt mit zurueckgezogen; zweites Zurückziehen 409', async () => {
@@ -361,7 +362,7 @@ test('Zurückgezogen vor Gebrauch → Wache ask, Zustand abgelehnt mit zurueckge
   const z = await post(`/api/ticket/${id}/zurueckziehen`, {});
   assert.equal(z.status, 200);
   assert.deepEqual(wecken.at(-1), { id, slug: 'alpha', anlass: 'ticket' });
-  assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'ask');
+  assert.equal(wache('git push --force origin feat/x', alpha).permissionDecision, 'ask');
   await a.app.index.scanne();
   const t = await tk(id);
   assert.deepEqual([t.zustand, t.zurueckgezogen], ['abgelehnt', true]);
@@ -372,7 +373,7 @@ test('Zurückgezogen vor Gebrauch → Wache ask, Zustand abgelehnt mit zurueckge
 test('Zurückziehen ohne Freigabe 409; nach Gebrauch 409', async () => {
   assert.deepEqual(stat(await post(`/api/ticket/${id}/zurueckziehen`, {})), [409, 'nicht_freigegeben']);
   await freigebenUeberCockpit(id);
-  assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'allow');
+  assert.equal(wache('git push --force origin feat/x', alpha).permissionDecision, 'allow');
   assert.deepEqual(stat(await post(`/api/ticket/${id}/zurueckziehen`, {})), [409, 'schon_verbraucht']);
 });
 
@@ -385,7 +386,7 @@ test('Ablehnung: Grund steht im Ticket, Bote wird angestoßen', async () => {
   // Zweite Ablehnung und Freigabe danach: 409
   assert.equal((await post(`/api/ticket/${id}/ablehnung`, {})).status, 409);
   assert.equal((await ch(id)).status, 409);
-  assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'ask');
+  assert.equal(wache('git push --force origin feat/x', alpha).permissionDecision, 'ask');
 });
 
 test('Ablehnung: Grund höchstens 600 Zeichen, nur Text; ohne Grund erlaubt', async () => {
@@ -414,14 +415,14 @@ test('Kern rein: Ticket in SPEC-Form, ohne Unterschrift; gefälschte Freigabe z�
   const schluessel = { rp_id: geraet.rpId, origin: geraet.origin, schluessel: [{ id: geraet.id, jwk: geraet.jwk }] };
   const aus = '2026-11-15T10:00:00.000Z';
   const basis = { id: '20261115-100000_alpha_push', art: 'freigabe', projekt: 'alpha', titel: 'Push feat/x', status: 'beantwortet', antwort: { text: 'Freigegeben (Passkey)' },
-    ticket: { aktion: 'push', befehl: 'git push origin feat/x', angaben: [{ k: 'Commit', v: 'abc123', mono: true }] } };
-  const t = { id: basis.id, projekt: 'alpha', aktion: 'push', befehl: 'git push origin feat/x', ausgestellt: aus };
+    ticket: { aktion: 'push', befehl: 'git push --force origin feat/x', angaben: [{ k: 'Commit', v: 'abc123', mono: true }] } };
+  const t = { id: basis.id, projekt: 'alpha', aktion: 'push', befehl: 'git push --force origin feat/x', ausgestellt: aus };
   const frei = { ausgestellt: aus, zeit: '2026-11-15T10:01:00.000Z', gueltig_bis: '2026-11-15T10:31:00.000Z' };
   const echt = { ...basis, ticket: { ...basis.ticket, freigabe: { ...frei, unterschrift: unterschriftVon(geraet, t) } } };
   const falsch = { ...basis, ticket: { ...basis.ticket, freigabe: { ...frei, unterschrift: unterschriftVon(fremdesGeraet, t) } } };
   const jetzt = Date.parse('2026-11-15T10:10:00.000Z');
   const [e1, e2] = reichereAn([echt, falsch], { ticketSchluessel: schluessel, jetzt });
-  assert.deepEqual(e1.ticket, { aktion: 'push', kurz: 'Push feat/x', angaben: [{ k: 'Commit', v: 'abc123', mono: true }], befehl: 'git push origin feat/x', gueltig_min: 30,
+  assert.deepEqual(e1.ticket, { aktion: 'push', kurz: 'Push feat/x', angaben: [{ k: 'Commit', v: 'abc123', mono: true }], befehl: 'git push --force origin feat/x', gueltig_min: 30,
     zustand: 'freigegeben', freigegeben: frei.zeit, gueltig_bis: frei.gueltig_bis, verbraucht: null, abgelehnt: null, grund: null, zurueckgezogen: false });
   assert.equal(e1.status, 'beantwortet');
   assert.deepEqual([e2.ticket.zustand, e2.ticket.freigegeben, e2.status, e2.antwort], ['offen', null, 'offen', null]);
@@ -477,5 +478,5 @@ test('Schlüsseldatei: Inhalt, nach passkeys --entfernen leer', async () => {
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(fs.readFileSync(pfad, 'utf8')).schluessel, []);
   // Mit leerer Schlüsseldatei gilt keine Freigabe mehr: auch ein vorher echt freigegebenes Ticket wird abgelehnt
-  assert.equal(wache('git push origin feat/x', alpha).permissionDecision, 'ask');
+  assert.equal(wache('git push --force origin feat/x', alpha).permissionDecision, 'ask');
 });
