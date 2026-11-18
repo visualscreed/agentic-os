@@ -16,6 +16,14 @@
  *
  * Harte Regeln: keine Pakete, kein `require`, kein Dateizugriff, keine Umgebung, keine Uhr. Wirft nie (Fehler → strenge Prüfung).
  * Restrisiko: wie in ticket.cjs beschrieben (statische Erkennung, gleiches Linux-Konto, zweite Schicht ist die Auto-Prüfung).
+ *
+ * 0.4.3 (Entscheidung vom 17.11.2026, alle Repos privat): `erkenne(befehl, { frei: [...] })` übergeht Funde von normalem
+ * `git push`, `git merge` und `gh pr merge`, deren Stichwort in `frei` steht. Übergangen wird nur ein Fund, den die Zerlegung als
+ * eindeutig markiert hat (`freigebbar`: Befehlswort genau `git`/`gh`, Unterbefehl ohne Quoting, nur bekannte Schalter ohne
+ * Force/Löschen, keine Variable in Schalter oder Refspec, keine Zuweisung, kein sudo/doas/env/xargs davor, bei git keine
+ * Einstellungen mit `-c` und kein `--exec-path`). Alle anderen Funde im selben Befehl (Deploy, Upload, verschleiert, unklar,
+ * Force-Push mit eigenem Stichwort STICHWORT_FORCE) bleiben. Ohne `frei` bleibt jede Entscheidung wie vor 0.4.3; neu ist nur das
+ * Stichwort STICHWORT_FORCE (Aktion push) für einen erkannten Force-Push oder ein Löschen.
  */
 
 /* ════════════════════════ Teil 1: strenge Prüfung (Erkennung bis Aufgabe 13, Rückfall bei unklarem Text) ════════════════════════ */
@@ -47,6 +55,8 @@ const MUSTER = [
   [/deploy/i, 'deploy', 'deploy'],
 ];
 const STICHWORT_VERSCHLEIERT = 'verschleierter Befehl';
+/** 0.4.3: Stichwort für einen Push, der auf GitHub etwas überschreibt oder löscht (nie frei, Aktion push wie bisher). */
+const STICHWORT_FORCE = 'git push --force/--delete';
 
 /** Ein einfacher Befehl besteht nur aus druckbarem ASCII (0x20–0x7E). */
 const NUR_ASCII = /^[\x20-\x7e]*$/;
@@ -590,9 +600,15 @@ const sprache = (name) => (/^(python|pypy)/.test(name) ? 'python' : /^(perl|ruby
 const FTPLIB_IMPORT = /(^|[;:\n])[ \t]*(import[ \t]+[\w \t.,]*\bftplib\b|from[ \t]+ftplib\b)|(__import__|import_module)\s*\(\s*['"]ftplib/;
 /** Muster für Code mit Prozessstart: die bisherigen Muster, dazu Vercel vor dem allgemeinen „deploy“. */
 const TEXT_MUSTER = [...MUSTER.slice(0, -1), [/\bvercel\b/i, 'deploy', 'Vercel'], MUSTER[MUSTER.length - 1]];
-/** Rangfolge der festen Stichwörter (wie die Reihenfolge der Muster); verschleierte Befehle zählen erst danach. */
-const STICHWORT_REIHE = [...TEXT_MUSTER.slice(0, -1).map(([, , stichwort]) => stichwort), 'GitHub-Workflow', 'Deploy-API', 'deploy'];
-const AKTION_VON = { ...Object.fromEntries(TEXT_MUSTER.map(([, aktion, stichwort]) => [stichwort, aktion])), 'GitHub-Workflow': 'deploy', 'Deploy-API': 'deploy' };
+/**
+ * Rangfolge der festen Stichwörter (wie die Reihenfolge der Muster); verschleierte Befehle zählen erst danach.
+ * 0.4.3: STICHWORT_FORCE steht direkt vor 'git push'. Es kommt nur aus der Zerlegung (pruefeGit), nicht aus MUSTER: Ein eigenes
+ * Muster für die strenge Prüfung wäre bei langen Texten deutlich langsamer und änderte dort nur das Stichwort (bewacht ist es so oder so).
+ */
+const STICHWORT_REIHE = TEXT_MUSTER.slice(0, -1).map(([, , stichwort]) => stichwort).flatMap((x) => (x === 'git push' ? [STICHWORT_FORCE, x] : [x]))
+  .concat(['GitHub-Workflow', 'Deploy-API', 'deploy']);
+const AKTION_VON = { ...Object.fromEntries(TEXT_MUSTER.map(([, aktion, stichwort]) => [stichwort, aktion])), [STICHWORT_FORCE]: 'push',
+  'GitHub-Workflow': 'deploy', 'Deploy-API': 'deploy' };
 /** Bekannte Deploy-Schnittstellen (Fix-Runde 1): Aufruf über curl/wget/httpie zählt wie die Kommandozeile. */
 const DEPLOY_API = /\bapi\.netlify\.com\b|\bapi\.vercel\.com\b|\bapi\.cloudflare\.com\/\S*\/(pages\/|deployments)|\bapi\.github\.com\/\S*\/(dispatches|deployments)\b/i;
 const MERGE_API = /\bapi\.github\.com\/\S*\/(merges\b|pulls\/\d+\/merge\b)/i;
@@ -992,7 +1008,8 @@ function catDateien(b) {
 function neuerKontext() {
   const ctx = {
     funde: [], woerter: [], budget: MAX_TEXTE, abbruch: false, definiert: false, kopie: false, gitPfad: false, ersetzt: false,
-    fund(stichwort, aktion) { ctx.funde.push({ stichwort, aktion }); },
+    /** `freigebbar`: eindeutiger Fund von normalem git push, git merge oder gh pr merge (0.4.3, nur dann wirkt `frei`). */
+    fund(stichwort, aktion, freigebbar) { ctx.funde.push({ stichwort, aktion, freigebbar: freigebbar === true }); },
     verschleiert(aktion) { ctx.funde.push({ stichwort: STICHWORT_VERSCHLEIERT, aktion: aktion || '' }); },
     /** Unklarer Text: die strenge Prüfung entscheidet (sie kennt auch harmlose Alltagsformen wie `$CHROME_PATH --headless`). */
     unklar(text) { const r = analyse(text).treffer; if (r) ctx.funde.push(r); },
@@ -1001,7 +1018,7 @@ function neuerKontext() {
   };
   return ctx;
 }
-const fundVon = (ctx, stichwort) => ctx.fund(stichwort, AKTION_VON[stichwort] || 'deploy');
+const fundVon = (ctx, stichwort, freigebbar) => ctx.fund(stichwort, AKTION_VON[stichwort] || 'deploy', freigebbar);
 
 function pruefeShell(text, tiefe, ctx, stdinFremd) {
   if (ctx.abbruch) return;
@@ -1085,7 +1102,118 @@ function pruefeCockpitCli(argObjs, ctx) {
   if (w.includes('einladung') || (w.includes('passkeys') && w.some((x) => x.startsWith('--entf')))) fundVon(ctx, COCKPIT_PASSKEY);
 }
 
-function pruefeGit(args, meta, tiefe, ctx, kontext) {
+/* ──────── 0.4.3: eindeutige Formen von git push, git merge und gh pr merge (nur dann wirkt die Option `frei`) ──────── */
+
+/** Wort ohne Variable, Ersetzung, $'…', Glob oder Klammer-Expansion: steht schon vor der Ausführung fest. */
+const festesWort = (x) => !(x.hatVar || x.ansi || expandiert(x));
+/** Wert eines Schalters: fest, oder ganz ein einziges "…" (keine Worttrennung, kann keinen weiteren Schalter bilden). */
+const festerWert = (x) => !!x && (festesWort(x) || /^"(?:[^"\\]|\\[\s\S])*"$/.test(x.roh || ''));
+/** Eingebaute Merge-Strategien; jede andere startet ein Programm `git-merge-<name>` aus dem PATH. */
+const MERGE_STRATEGIEN = new Set(['ort', 'recursive', 'resolve', 'octopus', 'ours', 'subtree']);
+/**
+ * Bekannte, harmlose Schalter. lang: ohne Wert; langWert: Wert mit `=` oder als nächstes Wort; langGleich: Wert nur mit `=`;
+ * kurz: Buchstaben ohne Wert (auch zusammengezogen); kurzWert: Buchstaben mit Wert (Rest des Worts oder nächstes Wort);
+ * wert: Prüfung des Werts je Schalter. Alles andere (auch Abkürzungen langer Schalter) gilt als nicht eindeutig.
+ */
+const PUSH_SCHALTER = {
+  lang: new Set(['--all', '--branches', '--tags', '--follow-tags', '--no-follow-tags', '--atomic', '--no-atomic', '--dry-run', '--porcelain',
+    '--verbose', '--quiet', '--progress', '--no-progress', '--verify', '--no-verify', '--set-upstream', '--thin', '--no-thin', '--ipv4', '--ipv6',
+    '--signed', '--no-signed', '--no-recurse-submodules']),
+  langWert: new Set(['--push-option', '--recurse-submodules']), langGleich: new Set(['--signed']),
+  kurz: 'uvqn46', kurzWert: 'o', wert: {},
+};
+const MERGE_SCHALTER = {
+  lang: new Set(['--no-ff', '--ff', '--ff-only', '--squash', '--no-squash', '--commit', '--no-commit', '--edit', '--no-edit', '--log', '--no-log',
+    '--stat', '--no-stat', '--summary', '--no-summary', '--signoff', '--no-signoff', '--verbose', '--quiet', '--progress', '--no-progress', '--abort',
+    '--continue', '--quit', '--allow-unrelated-histories', '--autostash', '--no-autostash', '--verify', '--no-verify', '--rerere-autoupdate',
+    '--no-rerere-autoupdate', '--gpg-sign', '--no-gpg-sign', '--overwrite-ignore', '--no-overwrite-ignore']),
+  langWert: new Set(['--message', '--file', '--strategy', '--strategy-option', '--into-name', '--cleanup']), langGleich: new Set(['--log', '--gpg-sign']),
+  kurz: 'neqv', kurzWert: 'mFsX',
+  wert: { '--strategy': (v) => MERGE_STRATEGIEN.has(v), s: (v) => MERGE_STRATEGIEN.has(v) },
+};
+/** gh pr merge: ohne `--delete-branch`/`-d` (löscht den Zweig auf GitHub) und ohne `--admin` (umgeht den Schutz). */
+const GH_MERGE_SCHALTER = {
+  lang: new Set(['--squash', '--merge', '--rebase', '--auto', '--disable-auto']),
+  langWert: new Set(['--body', '--body-file', '--subject', '--match-head-commit', '--author-email', '--repo']), langGleich: new Set(),
+  kurz: 'smr', kurzWert: 'bFtAR', wert: {},
+};
+
+/**
+ * Sind alle Argumente bekannte Schalter mit festen Werten und alle übrigen Wörter feste Positionswörter?
+ * Liefert { schlicht, positionen } (positionen = Wörter, die keine Schalter sind; nach `--` alles).
+ */
+function schlichteArgumente(args, spec) {
+  const positionen = [];
+  let schlicht = true, nachEnde = false;
+  const wertOk = (name, v) => festerWert(v) && (!spec.wert[name] || spec.wert[name](v.wert));
+  for (let k = 0; k < args.length; k++) {
+    const x = args[k], w = x.wert;
+    if (nachEnde || !w.startsWith('-') || w === '-') {
+      if (!festesWort(x) || (nachEnde && w.startsWith('-'))) schlicht = false;
+      positionen.push(x);
+      continue;
+    }
+    if (!festesWort(x)) { schlicht = false; continue; }
+    if (w === '--') { nachEnde = true; continue; }
+    if (w.startsWith('--')) {
+      const g = w.indexOf('=');
+      const name = g > 0 ? w.slice(0, g) : w;
+      if (g > 0) {
+        if (!(spec.langWert.has(name) || spec.langGleich.has(name)) || (spec.wert[name] && !spec.wert[name](w.slice(g + 1)))) schlicht = false;
+      } else if (spec.langWert.has(name)) {
+        if (!wertOk(name, args[k + 1])) schlicht = false;
+        k++;
+      } else if (!spec.lang.has(name)) schlicht = false;
+      continue;
+    }
+    for (let i = 1; i < w.length; i++) {
+      const c = w[i];
+      if (spec.kurzWert.includes(c)) {
+        if (i < w.length - 1) { if (spec.wert[c] && !spec.wert[c](w.slice(i + 1))) schlicht = false; } else { if (!wertOk(c, args[k + 1])) schlicht = false; k++; }
+        break;
+      }
+      if (!spec.kurz.includes(c)) { schlicht = false; break; }
+    }
+  }
+  return { schlicht, positionen };
+}
+
+/** Überschreibt oder löscht der Push etwas (Force, Löschen, Mirror, Prune, auch abgekürzt; Refspec mit `+` oder `:ziel`)? */
+function pushUeberschreibt(args) {
+  let nachEnde = false;
+  for (const x of args) {
+    const w = x.wert;
+    if (!nachEnde && w === '--') { nachEnde = true; continue; }
+    if (!nachEnde && w.startsWith('--')) {
+      const name = w.slice(2).split('=')[0].toLowerCase();
+      if (name.length >= 3 && ['force', 'force-with-lease', 'force-if-includes', 'delete', 'mirror', 'prune'].some((o) => o.startsWith(name))) return true;
+      continue;
+    }
+    if (!nachEnde && /^-[^-]/.test(w)) {
+      for (const c of w.slice(1)) { if (c === 'o') break; if (c === 'f' || c === 'd') return true; }
+      continue;
+    }
+    if (w.startsWith('+') || /^:./.test(w)) return true;
+  }
+  return false;
+}
+
+/** Ziel eines eindeutigen Push: kein Ziel oder ein Remote-Name (`origin`), keine Adresse und kein Pfad (`https://…`, `../x.git`). */
+const REMOTE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** git-Schalter vor dem Unterbefehl, die einen eindeutigen Push oder Merge nicht ändern (Ablageort, Pager, Sperren). */
+function gitVorneSchlicht(vorne) {
+  for (let k = 0; k < vorne.length; k++) {
+    const x = vorne[k], w = x.wert;
+    if (!festesWort(x)) return false;
+    if (['-C', '--git-dir', '--work-tree'].includes(w)) { if (!festerWert(vorne[k + 1])) return false; k++; continue; }
+    if (/^--(git-dir|work-tree)=./.test(w) || ['--no-pager', '-P', '--no-optional-locks'].includes(w)) continue;
+    return false;
+  }
+  return true;
+}
+
+function pruefeGit(args, meta, tiefe, ctx, kontext, umfeld) {
   /**
    * Befehlstext, den git selbst ausführt (submodule foreach, bisect run, rebase --exec …): wie Shell-Text prüfen.
    * Das erste Wort ist selbst Shell-Text (git gibt es bei `submodule foreach` an `sh -c '<wort1> "$@"'`); die übrigen Wörter
@@ -1124,8 +1252,17 @@ function pruefeGit(args, meta, tiefe, ctx, kontext) {
   const unter = args[j];
   if (!unter) return;
   const u = unter.wert.toLowerCase();
-  if (GIT_PUSH_UNTERBEFEHLE.has(u)) return fundVon(ctx, 'git push');
-  if (u === 'merge') return fundVon(ctx, 'git merge');
+  // 0.4.3: eindeutig = Befehlswort genau `git` ohne Zuweisung oder fremden Vorsatz (umfeld), harmlose Schalter davor, Unterbefehl
+  // wörtlich, nur bekannte Schalter mit festen Werten. Force und Löschen haben ein eigenes Stichwort und sind nie freigebbar.
+  // Ein Push geht nur an einen Remote-Namen (erstes Positionswort), nie an eine Adresse oder einen Pfad.
+  const eindeutig = (spec, ziel) => {
+    if (umfeld !== true || unter.roh !== u || !gitVorneSchlicht(args.slice(0, j))) return false;
+    const a = schlichteArgumente(args.slice(j + 1), spec);
+    return a.schlicht && (!ziel || !a.positionen.length || REMOTE_NAME.test(a.positionen[0].wert));
+  };
+  if (u === 'push' && pushUeberschreibt(args.slice(j + 1))) return fundVon(ctx, STICHWORT_FORCE);
+  if (GIT_PUSH_UNTERBEFEHLE.has(u)) return fundVon(ctx, 'git push', u === 'push' && eindeutig(PUSH_SCHALTER, true));
+  if (u === 'merge') return fundVon(ctx, 'git merge', eindeutig(MERGE_SCHALTER, false));
   if (unsauber(unter) || /['"]/.test(unter.roh || '') || !/^[a-z][a-z0-9-]*$/.test(u)) {
     // Unterbefehl aus Variable, Glob, Klammer, $'…' oder Quoting: nicht sicher erkennbar
     const t = entschaerft(u);
@@ -1159,7 +1296,7 @@ function pruefeGit(args, meta, tiefe, ctx, kontext) {
   }
 }
 
-function pruefeGh(args, ctx) {
+function pruefeGh(args, ctx, umfeld) {
   const unter = [];
   let k = 0;
   for (; k < args.length && unter.length < 2; k++) {
@@ -1190,7 +1327,11 @@ function pruefeGh(args, ctx) {
     return;
   }
   if (unter.some((x) => unsauber(x) || !/^[a-z][a-z-]*$/.test(x.wert.toLowerCase()))) return ctx.verschleiert('merge');
-  if (unter[0] && unter[0].wert === 'pr' && unter[1] && unter[1].wert.toLowerCase() === 'merge') return fundVon(ctx, 'gh pr merge');
+  if (unter[0] && unter[0].wert === 'pr' && unter[1] && unter[1].wert.toLowerCase() === 'merge') {
+    // 0.4.3: eindeutig wie bei git (umfeld, Unterbefehl wörtlich, bekannte Schalter, höchstens ein fester PR-Bezug)
+    const a = schlichteArgumente(args.filter((x) => !unter.includes(x)), GH_MERGE_SCHALTER);
+    return fundVon(ctx, 'gh pr merge', umfeld === true && unter.every((x) => x.roh === x.wert) && unter[1].wert === 'merge' && a.schlicht && a.positionen.length <= 1);
+  }
   if (unter[0] && unter[0].wert === 'workflow' && unter[1] && unter[1].wert === 'run') return fundVon(ctx, 'GitHub-Workflow');
   if (unter[0] && unter[0].wert === 'alias' && args.some((x) => mergeWort(x.wert))) return fundVon(ctx, 'gh pr merge');
 }
@@ -1349,9 +1490,12 @@ function pruefeBefehl(woerter, meta, kontext, tiefe, ctx, fremd) {
   // git und gh
   if (['git-push', 'git-send-pack', 'git-http-push', 'git-receive-pack'].includes(name)) fundVon(ctx, 'git push');
   if (name === 'git-merge') fundVon(ctx, 'git merge');
-  if (name === 'git') pruefeGit(argObjs, meta, tiefe, ctx, kontext);
+  // 0.4.3: Befehlswort genau `git`/`gh` (ohne Pfad, ohne Quoting), davor keine Zuweisung und kein sudo/doas/env/xargs/parallel
+  const umfeld = (wo.roh === 'git' || wo.roh === 'gh') && !idx.bauer
+    && !woerter.slice(0, idx.i).some((x) => zuweisungsWort(x.wert) || ['sudo', 'doas', 'env'].includes(basis(x.wert)));
+  if (name === 'git') pruefeGit(argObjs, meta, tiefe, ctx, kontext, umfeld);
   if (name === 'git-lfs' && nichtSchalter(args)[0] === 'push') fundVon(ctx, 'git push');
-  if (name === 'gh') pruefeGh(argObjs, ctx);
+  if (name === 'gh') pruefeGh(argObjs, ctx, umfeld);
   if (CLAUDE_NAMEN.has(name)) pruefeClaude(argObjs, ctx);
   if (cockpitKommando(name)) pruefeCockpitCli(argObjs, ctx);
 
@@ -1439,11 +1583,15 @@ function wertQuelle(text) {
   return bezug(lesartenVon(text).texte).ja || /\$\(|`|<\(/.test(text) || saetze(text).some(({ woerter }) => woerter.some(setzt));
 }
 
-/** Wahl unter den Funden: feste Stichwörter nach ihrer Rangfolge, danach der erste verschleierte (Aktion wie die strenge Prüfung). */
-function waehle(funde, text) {
+/**
+ * Wahl unter den Funden: feste Stichwörter nach ihrer Rangfolge, danach der erste verschleierte (Aktion wie die strenge Prüfung).
+ * 0.4.3: Funde mit einem Stichwort aus `frei` fallen weg, aber nur, wenn sie als eindeutig markiert sind (`freigebbar`).
+ */
+function waehle(funde, text, frei) {
   let bester = null, rang = Infinity;
   for (const f of funde) {
     if (f.stichwort === STICHWORT_VERSCHLEIERT) continue;
+    if (f.freigebbar && frei.includes(f.stichwort)) continue;
     const r = STICHWORT_REIHE.indexOf(f.stichwort);
     const x = r < 0 ? STICHWORT_REIHE.length : r;
     if (x < rang) { bester = f; rang = x; }
@@ -1457,12 +1605,15 @@ function waehle(funde, text) {
 }
 
 /**
- * Bewachter Befehl? `{ stichwort, aktion }` (aktion: push | merge | deploy) oder null. Ohne Ausnahme für cockpit-inbox
- * (die steht in ticket.cjs `bewacht`). Wirft nie: Jeder Fehler führt zur strengen Prüfung des ganzen Textes.
+ * Bewachter Befehl? `{ stichwort, aktion }` (aktion: push | merge | deploy | schutz) oder null. Ohne Ausnahme für cockpit-inbox
+ * (die steht in ticket.cjs `bewacht`). Wirft nie: Jeder Fehler führt zur strengen Prüfung des ganzen Textes (ohne `frei`).
+ * `optionen.frei` (0.4.3, nur die Deploy-Wache): Stichwörter, deren eindeutige Funde nicht zählen ('git push', 'git merge', 'gh pr merge').
  */
-function erkenne(befehl) {
+function erkenne(befehl, optionen) {
   if (typeof befehl !== 'string' || befehl.trim() === '') return null;
   if (befehl.length > MAX_ZEICHEN) return { stichwort: STICHWORT_VERSCHLEIERT, aktion: /\bgit\b/i.test(befehl) ? 'push' : 'deploy' };
+  const frei = optionen !== null && typeof optionen === 'object' && Array.isArray(optionen.frei)
+    ? optionen.frei.filter((x) => typeof x === 'string' && x !== STICHWORT_VERSCHLEIERT) : [];
   const ctx = neuerKontext();
   try {
     pruefeShell(befehl, 0, ctx, false);
@@ -1470,7 +1621,7 @@ function erkenne(befehl) {
     if (ctx.gitPfad && ctx.kopie) ctx.verschleiert('push');
     if (ctx.definiert && bezug([ctx.woerter.join(' ')]).ja) ctx.verschleiert('');
     if (ctx.ersetzt && wertQuelle(befehl)) ctx.verschleiert(bezug(lesartenVon(befehl).texte).aktion || '');
-    return waehle(ctx.funde, befehl);
+    return waehle(ctx.funde, befehl, frei);
   } catch {
     try { return analyse(befehl).treffer; } catch { return { stichwort: STICHWORT_VERSCHLEIERT, aktion: 'deploy' }; }
   }
@@ -1491,6 +1642,6 @@ function einfacheZerlegung(befehl) {
 }
 
 module.exports = {
-  erkenne, einfacheZerlegung, analyseStreng: analyse, STICHWORT_VERSCHLEIERT,
+  erkenne, einfacheZerlegung, analyseStreng: analyse, STICHWORT_VERSCHLEIERT, STICHWORT_FORCE,
   NUR_ASCII, ZUWEISUNG, VORSATZ, INTERPRETER, basis,
 };

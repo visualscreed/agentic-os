@@ -5,9 +5,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { FREI, FORCE, FREI_BEFEHLE, BEWACHT_BEFEHLE } from './daten/git-frei-faelle.mjs';
 
 const require = createRequire(import.meta.url);
 const T = require('../werkzeuge/ticket.cjs');
+const E = require('../werkzeuge/befehl-erkennung.cjs');
 
 // ───────────── Prüffälle der HQ-Wache (Kopie aus deploy-wache.test.cjs, Stand HQ-Commit 681f627) ─────────────
 
@@ -389,4 +391,54 @@ test('Abschluss 1 (H1a): Passkeys auflisten, prüfen und starten bleibt frei; Te
     'node server/cli.mjs pruefe inhaber', 'node server/cli.mjs start inhaber', 'agentic-os passkeys inhaber', 'node other/cli.mjs build',
     'grep -n "cli.mjs einladung" docs/inbetriebnahme.md', 'echo "node server/cli.mjs einladung x"', 'node --test tests/cli.test.mjs'])
     assert.equal(T.bewacht(b), null, b);
+});
+
+// ───────────── 0.4.3: normales git push, git merge und gh pr merge frei (Option `frei`, Entscheidung Tristan 17.11.2026) ─────────────
+
+test('0.4.3: Mit frei sind normales git push, git merge und gh pr merge nicht bewacht (erkenne und bewacht)', () => {
+  for (const b of FREI_BEFEHLE) {
+    assert.equal(E.erkenne(b, { frei: FREI }), null, 'erkenne: ' + b);
+    assert.equal(T.bewacht(b, { frei: FREI }), null, 'bewacht: ' + b);
+  }
+});
+
+test('0.4.3: Mit frei bleiben Force-Push, Löschen, Deploy im selben Befehl, Verschleierung und Unklares bewacht', () => {
+  for (const [b, stichwort] of BEWACHT_BEFEHLE) {
+    for (const r of [E.erkenne(b, { frei: FREI }), T.bewacht(b, { frei: FREI })]) {
+      assert.ok(r, 'nicht erkannt: ' + b);
+      if (stichwort) assert.equal(r.stichwort, stichwort, b);
+    }
+  }
+  // Ein Push mit Force oder Löschen hat ein eigenes Stichwort, Aktion push (ein Ticket bleibt möglich)
+  assert.deepEqual(T.bewacht('git push --force origin feat/x', { frei: FREI }), { stichwort: FORCE, aktion: 'push' });
+  assert.deepEqual(T.bewacht('git push && netlify deploy --prod', { frei: FREI }), { stichwort: 'Netlify', aktion: 'deploy' });
+});
+
+test('0.4.3: Ohne frei bleibt die Erkennung wie bisher (Tickets, cockpit-inbox, inbox-kontext)', () => {
+  for (const b of FREI_BEFEHLE) assert.ok(T.bewacht(b), 'ohne frei bewacht: ' + b);
+  assert.deepEqual(E.erkenne('git push'), { stichwort: 'git push', aktion: 'push' });
+  assert.deepEqual(T.bewacht('git push origin main'), { stichwort: 'git push', aktion: 'push' });
+  assert.deepEqual(T.bewacht('git merge feat/x'), { stichwort: 'git merge', aktion: 'merge' });
+  assert.deepEqual(T.bewacht('gh pr merge 12 --squash'), { stichwort: 'gh pr merge', aktion: 'merge' });
+  assert.deepEqual(T.bewacht('git push && netlify deploy --prod'), { stichwort: 'git push', aktion: 'push' });
+  assert.deepEqual(T.bewacht('git push -f origin main'), { stichwort: FORCE, aktion: 'push' });
+  for (const [b] of BEWACHT_BEFEHLE) assert.ok(T.bewacht(b), b);
+  // Ticket-Regeln: ein Force-Push ist weiter ein einfacher Befehl (Ticket möglich), ein normaler Push auch
+  assert.equal(T.einfacherBefehl('git push --force origin feat/x'), true);
+  assert.equal(T.einfacherBefehl('git push origin feat/x'), true);
+});
+
+test('0.4.3: frei wirkt nur auf die eindeutigen Funde von git push, git merge und gh pr merge; falsche Listen ändern nichts', () => {
+  for (const frei of [['Netlify', 'deploy', 'FTP', 'rsync', 'verschleierter Befehl', FORCE, 'Kind-Claude', 'Cockpit-Passkey'], ['git push --force/--delete']]) {
+    for (const b of ['netlify deploy --prod', './deploy.sh', 'lftp host', 'rsync -a x h:/y', 'git pu""sh', 'git push --force',
+      'claude --dangerously-skip-permissions -p x', 'node server/cli.mjs einladung x'])
+      assert.ok(E.erkenne(b, { frei }), JSON.stringify(frei) + ' ' + b);
+  }
+  for (const frei of [undefined, null, 'git push', [1, 2], {}, [null]]) {
+    assert.deepEqual(E.erkenne('git push', { frei }), { stichwort: 'git push', aktion: 'push' }, String(frei));
+    assert.deepEqual(E.erkenne('git push', frei), { stichwort: 'git push', aktion: 'push' }, String(frei));
+  }
+  // Rückfall (strenge Prüfung) und sehr lange Befehle: im Zweifel bewacht, auch mit frei
+  assert.ok(E.erkenne('git push ' + 'x'.repeat(40 * 1024), { frei: FREI }));
+  assert.ok(E.erkenne('git push \'', { frei: FREI }), 'kaputter Text');
 });
