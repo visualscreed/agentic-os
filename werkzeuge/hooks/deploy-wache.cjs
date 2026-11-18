@@ -10,8 +10,10 @@
  * Ablauf (`entscheide`):
  *   - nicht bewacht (auch ein einfacher Aufruf des installierten cockpit-inbox) → keine Ausgabe;
  *   - seit 0.4.3 (Entscheidung vom 17.11.2026, alle Repos privat) ebenso normales `git push`, `git merge` und `gh pr merge`
- *     (Liste FREI, an `bewacht` als `frei` übergeben). Force-Push, Löschen auf GitHub, nicht eindeutige Formen und jeder Deploy
- *     oder Upload im selben Befehl bleiben bewacht (Regel in befehl-erkennung.cjs, `erkenne`);
+ *     (Liste FREI, an `bewacht` als `frei` übergeben), aber nur an einem Projekt-Ort (Projekt aus dem Register samt Worktree,
+ *     `~/hq` als hq; dieselbe Ortsprüfung wie für Tickets). An gesperrten Orten (Finanz-Sitzung, gesperrter Slug) und an Orten
+ *     ohne Projekt → `ask` mit `kein_projekt`, ohne die Inbox zu lesen. Force-Push, Löschen auf GitHub, nicht eindeutige Formen
+ *     und jeder Deploy oder Upload im selben Befehl bleiben bewacht (Regel in befehl-erkennung.cjs, `erkenne`);
  *   - bewacht und gültiges Einmal-Ticket des Projekts → Marke anlegen, Ticket als verbraucht eintragen, dann `allow`;
  *     scheitert das Eintragen (z. B. inzwischen zurückgezogen oder abgelehnt), `ask` – die Marke bleibt, das Ticket ist verbrannt;
  *   - sonst, bei jedem Fehler und bei nicht lesbarer Eingabe (auch Bash ohne Text in `tool_input.command` oder ohne `tool_name`)
@@ -144,7 +146,10 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
     const T = lade('ticket.cjs');
     const I = lade('cockpit-inbox.cjs');
     const werkzeug = [path.join(orte.hq, 'tools', 'cockpit-inbox'), path.join(orte.hq, 'tools', 'cockpit-inbox.cjs')];
-    const treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug, frei: [...FREI] });
+    // 0.4.3: Ist der Befehl nur dank FREI nicht bewacht, gilt das erst nach der Ortsprüfung unten (nur an einem Projekt-Ort).
+    let treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug, frei: [...FREI] });
+    const frei = treffer === null;
+    if (frei) treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug });
     if (!treffer) return { entscheidung: null, grund: '' };
     stichwort = treffer.stichwort;
     // Aktion ohne Ticket (Abschluss 1 und 2): immer nachfragen, Register und Inbox bleiben ungelesen.
@@ -157,6 +162,8 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
     // Dieselbe Sperre wie für Zustellung und Aufträge: ein gesperrter Slug (feste Liste ohne Groß-/Kleinschreibung,
     // Namensmuster, Repo in sperr_ordner) gilt nie als Projekt.
     if (projekt === null || I.zielSlug({ projekt, von: { cwd: null } }, register, orte.hq, orte.heim) !== projekt) return frage('kein_projekt');
+    // 0.4.3: freies push/merge an einem Projekt-Ort → keine Ausgabe (Schlüssel und Inbox werden nicht gebraucht)
+    if (frei) return { entscheidung: null, grund: '' };
     const schluessel = leseSchluessel(orte.schluesselDatei);
     if (!schluessel) return frage('schluessel_fehlt');
 

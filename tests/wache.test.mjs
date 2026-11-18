@@ -467,3 +467,51 @@ test('0.4.3: Force-Push mit gültigem Ticket → allow genau einmal (Ticket-Weg 
   assert.deepEqual(Object.values(pick(wache('git push --force-with-lease origin feat/f', alpha), 'permissionDecision', 'permissionDecisionReason')), ['allow', `Einmal-Ticket ${id}`]);
   assert.equal(wache('git push --force-with-lease origin feat/f', alpha).permissionDecision, 'ask');
 });
+
+test('0.4.3: freies push/merge nur an einem Projekt-Ort; Finanz-Ort, unbekannter Ort und gesperrter Slug → ask kein_projekt', () => {
+  const zurueck = sichere();
+  try {
+    const kasse = path.join(heim, 'projects/kasse');
+    fs.mkdirSync(path.join(kasse, '.git'), { recursive: true });
+    const reg = JSON.parse(fs.readFileSync(registerPfad, 'utf8'));
+    reg.projekte.push({ slug: 'finanzen', name: 'Kasse', status: 'aktiv', repo: '~/projects/kasse' });
+    fs.writeFileSync(registerPfad, JSON.stringify(reg));
+    let gelesen = 0; const hilfen = { liesEintraege: () => { gelesen++; return []; } };
+    const o = W().orteAus(path.dirname(WACHE()), heim);
+    const fin = path.join(heim, 'finanzen/trading');
+    fs.mkdirSync(path.join(fin, 'unter'), { recursive: true });
+    for (const c of ['git push origin main', 'git merge feat/x', 'gh pr merge 12 --squash']) {
+      for (const cwd of [fin, path.join(fin, 'unter'), path.join(heim, 'sonstwo'), kasse, '/', undefined])
+        assert.deepEqual(pick(W().entscheide(ein(c, cwd), o, Date.now(), hilfen), 'entscheidung', 'grund', 'stichwort'),
+          { entscheidung: 'ask', grund: 'kein_projekt', stichwort: c.startsWith('gh') ? 'gh pr merge' : c.split(' ').slice(0, 2).join(' ') }, `${c} @ ${cwd}`);
+      for (const cwd of [alpha, path.join(heim, 'projects/alpha-x'), hq])
+        assert.deepEqual(W().entscheide(ein(c, cwd), o, Date.now(), hilfen), { entscheidung: null, grund: '' }, `${c} @ ${cwd}`);
+    }
+    assert.equal(gelesen, 0, 'die Inbox wird dafür nie gelesen');
+    // als Prozess
+    assert.equal(wache('git push origin main', fin).permissionDecision, 'ask');
+    assert.equal(wache('git push origin main', path.join(heim, 'sonstwo')).permissionDecision, 'ask');
+    assert.equal(wache('git push origin main', alpha), null);
+    assert.equal(wache('git push origin main', path.join(heim, 'projects/alpha-x')), null);
+  } finally { zurueck(); }
+});
+
+test('0.4.3: freies push ohne SPERRE_FEST oder zielSlug im Werkzeug → ask sperre_fehlt; kaputtes Register → ask fehler', () => {
+  const ordner = path.join(heim, 'wache-frei-ohne-sperre');
+  const zurueck = sichere();
+  try {
+    const o = W().orteAus(path.dirname(WACHE()), heim);
+    for (const fehlt of ['SPERRE_FEST', 'zielSlug']) {
+      fs.rmSync(ordner, { recursive: true, force: true });
+      fs.mkdirSync(path.join(ordner, 'hooks'), { recursive: true });
+      fs.copyFileSync(WACHE(), path.join(ordner, 'hooks', `deploy-wache-${fehlt}.cjs`));
+      fs.writeFileSync(path.join(ordner, 'ticket.cjs'), `module.exports = require(${JSON.stringify(path.join(hq, 'tools/ticket.cjs'))});\n`);
+      fs.writeFileSync(path.join(ordner, 'cockpit-inbox.cjs'), `module.exports = { ...require(${JSON.stringify(path.join(hq, 'tools/cockpit-inbox.cjs'))}), ${fehlt}: undefined };\n`);
+      const kopie = require(path.join(ordner, 'hooks', `deploy-wache-${fehlt}.cjs`));
+      assert.deepEqual(pick(kopie.entscheide(ein('git push origin main', alpha), o, Date.now()), 'entscheidung', 'grund'), { entscheidung: 'ask', grund: 'sperre_fehlt' }, fehlt);
+      assert.deepEqual(kopie.entscheide(ein('git status', alpha), o, Date.now()), { entscheidung: null, grund: '' }, 'nicht bewacht bleibt ohne Ausgabe');
+    }
+    fs.writeFileSync(registerPfad, '{');
+    assert.deepEqual(pick(W().entscheide(ein('git push origin main', alpha), o, Date.now()), 'entscheidung', 'grund'), { entscheidung: 'ask', grund: 'fehler' });
+  } finally { zurueck(); fs.rmSync(ordner, { recursive: true, force: true }); }
+});
