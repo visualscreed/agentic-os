@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { FREI, FORCE, FREI_BEFEHLE, BEWACHT_BEFEHLE } from './daten/git-frei-faelle.mjs';
+import { FREI, FORCE, FREI_BEFEHLE, FREI_MIT_ZIEL, BEWACHT_BEFEHLE, CONFIG_PROGRAMM, CONFIG_HARMLOS } from './daten/git-frei-faelle.mjs';
 
 const require = createRequire(import.meta.url);
 const T = require('../werkzeuge/ticket.cjs');
@@ -441,4 +441,30 @@ test('0.4.3: frei wirkt nur auf die eindeutigen Funde von git push, git merge un
   // Rückfall (strenge Prüfung) und sehr lange Befehle: im Zweifel bewacht, auch mit frei
   assert.ok(E.erkenne('git push ' + 'x'.repeat(40 * 1024), { frei: FREI }));
   assert.ok(E.erkenne('git push \'', { frei: FREI }), 'kaputter Text');
+});
+
+// ───────────── 0.4.3 Fix-Runde 1 (Review): Einstellungen, Ortswechsel und Ziele im selben Befehl ─────────────
+
+test('0.4.3 Fix-Runde 1: freie Funde melden ihr Ziel (art, -C/--git-dir/--work-tree) für die Ortsprüfung der Wache', () => {
+  for (const b of FREI_BEFEHLE) {
+    const ziele = [];
+    assert.equal(E.erkenne(b, { frei: FREI, ziele }), null, b);
+    assert.ok(ziele.length >= 1, 'Ziel gemeldet: ' + b);
+    for (const z of ziele) assert.ok(['push', 'merge', 'gh'].includes(z.art), b);
+  }
+  for (const [b, erwartet] of FREI_MIT_ZIEL) {
+    const ziele = [];
+    assert.equal(T.bewacht(b, { frei: FREI, ziele }), null, b);
+    assert.deepEqual(ziele, erwartet, b);
+  }
+  // bewachter Befehl: keine Ziele nötig, Ergebnis wie ohne ziele
+  const ziele = [];
+  assert.deepEqual(E.erkenne('git push && netlify deploy --prod', { frei: FREI, ziele }), { stichwort: 'Netlify', aktion: 'deploy' });
+});
+
+test('0.4.3 Fix-Runde 1: git config mit Programm-Einstellung ist bewacht wie git -c (auch bei fetch und commit), gewöhnliche Einstellungen frei', () => {
+  for (const b of CONFIG_PROGRAMM) assert.ok(T.bewacht(b), 'bewacht: ' + b);
+  for (const b of ["git config core.sshCommand 'npx netlify deploy --prod;:'", "git config credential.helper '!npx netlify deploy --prod;:'"])
+    assert.equal(T.bewacht(b).stichwort, 'Netlify', 'Deploy im Wert wird gefunden: ' + b);
+  for (const b of CONFIG_HARMLOS) assert.equal(T.bewacht(b), null, 'frei: ' + b);
 });

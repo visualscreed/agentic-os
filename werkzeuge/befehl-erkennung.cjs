@@ -65,7 +65,7 @@ const NUR_ASCII = /^[\x20-\x7e]*$/;
  * Als `-c`/`--config-env` vor dem Unterbefehl gilt der Befehl als verschleiert (`git -c core.fsmonitor=./g stash`).
  */
 const GIT_PROGRAMM_EINSTELLUNG = new RegExp('^[^=]*(fsmonitor|sshcommand|editor|askpass|hookspath|gitproxy|command|external|helper|program'
-  + '|textconv|process|clean|smudge|include|uploadpack|receivepack)[^=]*(=|$)|^[^=]*pager=.*[/\\s]', 'i');
+  + '|textconv|process|clean|smudge|include|uploadpack|receivepack|driver)[^=]*(=|$)|^[^=]*pager=.*[/\\s]', 'i');
 /** git-Schalter vor dem Unterbefehl, die das nächste Wort als Wert nehmen. */
 const GIT_MIT_WERT = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--attr-source']);
 /**
@@ -1008,8 +1008,13 @@ function catDateien(b) {
 function neuerKontext() {
   const ctx = {
     funde: [], woerter: [], budget: MAX_TEXTE, abbruch: false, definiert: false, kopie: false, gitPfad: false, ersetzt: false,
-    /** `freigebbar`: eindeutiger Fund von normalem git push, git merge oder gh pr merge (0.4.3, nur dann wirkt `frei`). */
-    fund(stichwort, aktion, freigebbar) { ctx.funde.push({ stichwort, aktion, freigebbar: freigebbar === true }); },
+    /** 0.4.3 Fix-Runde 1: Der Befehl ändert Einstellungen, Umgebung, Ort oder `.git/` – dann ist kein Fund freigebbar. */
+    gefaehrdet: false,
+    /**
+     * `freigebbar`: eindeutiger Fund von normalem git push, git merge oder gh pr merge (0.4.3, nur dann wirkt `frei`);
+     * `ziel`: { art: 'push' | 'merge' | 'gh', pfade: [{ schalter, wert, tilde }] } für die Ortsprüfung der Wache.
+     */
+    fund(stichwort, aktion, freigebbar, ziel) { ctx.funde.push({ stichwort, aktion, freigebbar: freigebbar === true, ziel: ziel || null }); },
     verschleiert(aktion) { ctx.funde.push({ stichwort: STICHWORT_VERSCHLEIERT, aktion: aktion || '' }); },
     /** Unklarer Text: die strenge Prüfung entscheidet (sie kennt auch harmlose Alltagsformen wie `$CHROME_PATH --headless`). */
     unklar(text) { const r = analyse(text).treffer; if (r) ctx.funde.push(r); },
@@ -1018,7 +1023,7 @@ function neuerKontext() {
   };
   return ctx;
 }
-const fundVon = (ctx, stichwort, freigebbar) => ctx.fund(stichwort, AKTION_VON[stichwort] || 'deploy', freigebbar);
+const fundVon = (ctx, stichwort, freigebbar, ziel) => ctx.fund(stichwort, AKTION_VON[stichwort] || 'deploy', freigebbar, ziel);
 
 function pruefeShell(text, tiefe, ctx, stdinFremd) {
   if (ctx.abbruch) return;
@@ -1131,11 +1136,12 @@ const MERGE_SCHALTER = {
   kurz: 'neqv', kurzWert: 'mFsX',
   wert: { '--strategy': (v) => MERGE_STRATEGIEN.has(v), s: (v) => MERGE_STRATEGIEN.has(v) },
 };
-/** gh pr merge: ohne `--delete-branch`/`-d` (löscht den Zweig auf GitHub) und ohne `--admin` (umgeht den Schutz). */
+/** gh pr merge: ohne `--delete-branch`/`-d` (löscht den Zweig auf GitHub), ohne `--admin` (umgeht den Schutz). */
 const GH_MERGE_SCHALTER = {
   lang: new Set(['--squash', '--merge', '--rebase', '--auto', '--disable-auto']),
-  langWert: new Set(['--body', '--body-file', '--subject', '--match-head-commit', '--author-email', '--repo']), langGleich: new Set(),
-  kurz: 'smr', kurzWert: 'bFtAR', wert: {},
+  // Fix-Runde 1: ohne --repo/-R (anderes Repo) und ohne --body-file/-F (Text aus einer Datei)
+  langWert: new Set(['--body', '--subject', '--match-head-commit', '--author-email']), langGleich: new Set(),
+  kurz: 'smr', kurzWert: 'btA', wert: {},
 };
 
 /**
@@ -1198,19 +1204,73 @@ function pushUeberschreibt(args) {
   return false;
 }
 
-/** Ziel eines eindeutigen Push: kein Ziel oder ein Remote-Name (`origin`), keine Adresse und kein Pfad (`https://…`, `../x.git`). */
-const REMOTE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** Ziel eines eindeutigen Push: kein Ziel oder ein Remote-Name (`origin`) ohne `.`, `/` und `~`; keine Adresse, kein Pfad (`d.git`). */
+const REMOTE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+/** Erwähnung eines `.git`-Ordners im Befehl (`> .git/hooks/x`, `cp x .git/config`, `--git-dir=r/.git`); `d.git`, `.github` zählen nicht. */
+const GIT_ORDNER = /(^|[\s\/'"=<>(;&|`:])\.git(?=[\/\s;&|)'"`<>]|$)/;
+/** Zuweisung an eine Variable von git oder gh (`GIT_DIR=…`, `GH_REPO=…`), auch als Argument von env, export, declare. */
+const GIT_GH_ZUWEISUNG = /^(GIT|GH)_[A-Za-z0-9_]*(\[[^\]]*\])?\+?=/;
+/** Schalter von `git config`, die nur lesen; Schalter, die schreiben. */
+const CONFIG_LESEN = new Set(['--get', '--get-all', '--get-regexp', '--get-urlmatch', '--get-color', '--get-colorbool', '--list', '-l']);
+const CONFIG_SCHREIBEN = new Set(['--add', '--replace-all', '--unset', '--unset-all', '--rename-section', '--remove-section', '--edit', '-e']);
+const CONFIG_MIT_WERT = new Set(['--file', '-f', '--blob', '--type', '--default', '--comment', '--value']);
 
-/** git-Schalter vor dem Unterbefehl, die einen eindeutigen Push oder Merge nicht ändern (Ablageort, Pager, Sperren). */
+/** Liest `git config …` nur (Fix-Runde 1)? Im Zweifel nein. */
+function configLiest(rest) {
+  const w = rest.map((x) => x.wert);
+  if (w.some((x) => CONFIG_SCHREIBEN.has(x))) return false;
+  if (w.some((x) => CONFIG_LESEN.has(x))) return true;
+  const pos = w.filter((x) => !x.startsWith('-'));
+  return pos[0] === 'get' || pos[0] === 'list';
+}
+
+/** Schlüssel und Wert von `git config [schalter] [set|--add] <schlüssel> <wert>` (Wörter), sonst null. */
+function configPaar(rest) {
+  const pos = [];
+  for (let k = 0; k < rest.length; k++) {
+    const w = rest[k].wert;
+    if (CONFIG_MIT_WERT.has(w)) { k++; continue; }
+    if (w.startsWith('-') && w !== '-') continue;
+    pos.push(rest[k]);
+  }
+  if (pos[0] && ['set', 'get', 'unset', 'list', 'edit', 'rename-section', 'remove-section'].includes(pos[0].wert)) {
+    if (pos[0].wert !== 'set') return null;
+    pos.shift();
+  }
+  return pos.length ? { schluessel: pos[0], wert: pos[1] || null } : null;
+}
+
+/** Liest `git remote …` nur (`git remote`, `-v`, `show`, `get-url`)? Im Zweifel nein. */
+function remoteLiest(rest) {
+  const pos = rest.filter((x) => !x.wert.startsWith('-')).map((x) => x.wert);
+  return rest.every((x) => !x.wert.startsWith('-') || /^(-v|--verbose)$/.test(x.wert)) && (pos.length === 0 || ['show', 'get-url'].includes(pos[0]));
+}
+
+/**
+ * git-Schalter vor dem Unterbefehl, die einen eindeutigen Push oder Merge nicht ändern (Ablageort, Pager, Sperren).
+ * Liefert die Pfade von -C, --git-dir und --work-tree ({ schalter, wert, tilde }) für die Ortsprüfung der Wache, oder null.
+ * Fix-Runde 1: Pfade nur fest (ohne Variable, auch nicht in "…"); `~` nur ungequotet vorn und nur bei der Form mit eigenem Wort.
+ */
 function gitVorneSchlicht(vorne) {
+  const pfade = [];
   for (let k = 0; k < vorne.length; k++) {
     const x = vorne[k], w = x.wert;
-    if (!festesWort(x)) return false;
-    if (['-C', '--git-dir', '--work-tree'].includes(w)) { if (!festerWert(vorne[k + 1])) return false; k++; continue; }
-    if (/^--(git-dir|work-tree)=./.test(w) || ['--no-pager', '-P', '--no-optional-locks'].includes(w)) continue;
-    return false;
+    if (!festesWort(x)) return null;
+    if (['-C', '--git-dir', '--work-tree'].includes(w)) {
+      const v = vorne[k + 1];
+      if (!v || !festesWort(v) || v.wert === '') return null;
+      const tilde = (v.roh || '').startsWith('~');
+      if (!tilde && v.wert.startsWith('~')) return null;
+      pfade.push({ schalter: w, wert: v.wert, tilde });
+      k++;
+      continue;
+    }
+    const m = /^(--git-dir|--work-tree)=(.+)$/.exec(w);
+    if (m) { if (m[2].includes('~')) return null; pfade.push({ schalter: m[1], wert: m[2], tilde: false }); continue; }
+    if (['--no-pager', '-P', '--no-optional-locks'].includes(w)) continue;
+    return null;
   }
-  return true;
+  return pfade;
 }
 
 function pruefeGit(args, meta, tiefe, ctx, kontext, umfeld) {
@@ -1234,7 +1294,8 @@ function pruefeGit(args, meta, tiefe, ctx, kontext, umfeld) {
     if (GIT_PROGRAMM_EINSTELLUNG.test(wert)) {
       ctx.verschleiert('push');
       const p = wert.indexOf('=');
-      if (p >= 0) pruefeShell(wert.slice(p + 1), tiefe + 1, ctx, false);
+      // `!befehl` (credential.helper, alias): der Rest ist Shell-Text (Fix-Runde 1)
+      if (p >= 0) pruefeShell(wert.slice(p + 1).replace(/^\s*!/, ''), tiefe + 1, ctx, false);
     }
   };
   let j = 0;
@@ -1255,20 +1316,29 @@ function pruefeGit(args, meta, tiefe, ctx, kontext, umfeld) {
   // 0.4.3: eindeutig = Befehlswort genau `git` ohne Zuweisung oder fremden Vorsatz (umfeld), harmlose Schalter davor, Unterbefehl
   // wörtlich, nur bekannte Schalter mit festen Werten. Force und Löschen haben ein eigenes Stichwort und sind nie freigebbar.
   // Ein Push geht nur an einen Remote-Namen (erstes Positionswort), nie an eine Adresse oder einen Pfad.
+  const pfade = gitVorneSchlicht(args.slice(0, j));
   const eindeutig = (spec, ziel) => {
-    if (umfeld !== true || unter.roh !== u || !gitVorneSchlicht(args.slice(0, j))) return false;
+    if (umfeld !== true || unter.roh !== u || pfade === null) return false;
     const a = schlichteArgumente(args.slice(j + 1), spec);
     return a.schlicht && (!ziel || !a.positionen.length || REMOTE_NAME.test(a.positionen[0].wert));
   };
   if (u === 'push' && pushUeberschreibt(args.slice(j + 1))) return fundVon(ctx, STICHWORT_FORCE);
-  if (GIT_PUSH_UNTERBEFEHLE.has(u)) return fundVon(ctx, 'git push', u === 'push' && eindeutig(PUSH_SCHALTER, true));
-  if (u === 'merge') return fundVon(ctx, 'git merge', eindeutig(MERGE_SCHALTER, false));
+  if (GIT_PUSH_UNTERBEFEHLE.has(u)) return fundVon(ctx, 'git push', u === 'push' && eindeutig(PUSH_SCHALTER, true), { art: 'push', pfade });
+  if (u === 'merge') return fundVon(ctx, 'git merge', eindeutig(MERGE_SCHALTER, false), { art: 'merge', pfade });
   if (unsauber(unter) || /['"]/.test(unter.roh || '') || !/^[a-z][a-z0-9-]*$/.test(u)) {
     // Unterbefehl aus Variable, Glob, Klammer, $'…' oder Quoting: nicht sicher erkennbar
     const t = entschaerft(u);
     return ctx.verschleiert(!koennteEnthalten(t, 'push', false) && koennteEnthalten(u, 'merge', false) ? 'merge' : 'push');
   }
   const rest = args.slice(j + 1);
+  // Fix-Runde 1: Einstellungen, Remotes und neue Repos im selben Befehl → kein Push oder Merge ist freigebbar
+  if (u === 'init' || u === 'clone' || (u === 'remote' && !remoteLiest(rest)) || (u === 'config' && !configLiest(rest))) ctx.gefaehrdet = true;
+  if (u === 'config') {
+    // Wert einer Einstellung, die ein Programm startet, wie bei `git -c` prüfen (schließt die Lücke auch bei fetch und commit)
+    const paar = configPaar(rest);
+    if (paar && paar.schluessel.hatVar) ctx.verschleiert('push');
+    else if (paar) einstellung(`${paar.schluessel.wert}=${paar.wert ? paar.wert.wert : ''}`, paar.wert && GIT_PROGRAMM_EINSTELLUNG.test(paar.schluessel.wert + '=') ? paar.wert : null);
+  }
   const woerterOhneSchalter = rest.filter((x) => !x.wert.startsWith('-')).map((x) => x.wert.toLowerCase());
   // Unterbefehle, die selbst pushen oder mergen (Fix-Runde 1)
   if (u === 'subtree' && woerterOhneSchalter.includes('push')) fundVon(ctx, 'git push');
@@ -1330,8 +1400,10 @@ function pruefeGh(args, ctx, umfeld) {
   if (unter[0] && unter[0].wert === 'pr' && unter[1] && unter[1].wert.toLowerCase() === 'merge') {
     // 0.4.3: eindeutig wie bei git (umfeld, Unterbefehl wörtlich, bekannte Schalter, höchstens ein fester PR-Bezug)
     const a = schlichteArgumente(args.filter((x) => !unter.includes(x)), GH_MERGE_SCHALTER);
-    return fundVon(ctx, 'gh pr merge', umfeld === true && unter.every((x) => x.roh === x.wert) && unter[1].wert === 'merge' && a.schlicht && a.positionen.length <= 1);
+    return fundVon(ctx, 'gh pr merge', umfeld === true && unter.every((x) => x.roh === x.wert) && unter[1].wert === 'merge' && a.schlicht && a.positionen.length <= 1,
+      { art: 'gh', pfade: [] });
   }
+  if (unter[0] && unter[0].wert === 'repo' && unter[1] && unter[1].wert === 'set-default') ctx.gefaehrdet = true; // Fix-Runde 1: anderes Standard-Repo
   if (unter[0] && unter[0].wert === 'workflow' && unter[1] && unter[1].wert === 'run') return fundVon(ctx, 'GitHub-Workflow');
   if (unter[0] && unter[0].wert === 'alias' && args.some((x) => mergeWort(x.wert))) return fundVon(ctx, 'gh pr merge');
 }
@@ -1429,6 +1501,7 @@ function pruefeInterpreter(name, args, meta, kontext, ctx) {
 function pruefeBefehl(woerter, meta, kontext, tiefe, ctx, fremd) {
   for (const w of woerter) ctx.woerter.push(w.wert);
   if (!woerter.length) return;
+  if (woerter.some((w) => GIT_GH_ZUWEISUNG.test(w.wert))) ctx.gefaehrdet = true; // Fix-Runde 1: GIT_*/GH_* gesetzt
   if (woerter[0].wert === 'coproc') { // liest seine Befehle später aus einem Kanal
     fremd = true;
     if (woerter.slice(1).some((w) => SHELLS.has(basis(w.wert)))) return ctx.immer(kontext);
@@ -1446,6 +1519,10 @@ function pruefeBefehl(woerter, meta, kontext, tiefe, ctx, fremd) {
   const name = basis(wo.wert);
   const argObjs = woerter.slice(idx.i + 1);
   const args = argObjs.map((w) => w.wert);
+  // Fix-Runde 1: Ortswechsel und exportierte Variablen im selben Befehl → kein Push oder Merge ist freigebbar
+  if (['cd', 'pushd', 'popd', 'export'].includes(name)) ctx.gefaehrdet = true;
+  if (['declare', 'typeset', 'local', 'readonly'].includes(name) && args.some((a) => /^-[A-Za-z]*x/.test(a))) ctx.gefaehrdet = true;
+  if (name === 'set' && args.some((a) => /^-[A-Za-z]*a/.test(a) || a === 'allexport')) ctx.gefaehrdet = true;
   const ohneMeta = { stdin: [], pipeIn: false, pipeVon: null, eingabe: false, roh: '' };
 
   // Nur nachgeschlagen, nicht ausgeführt (command -v git, which git)
@@ -1586,12 +1663,13 @@ function wertQuelle(text) {
 /**
  * Wahl unter den Funden: feste Stichwörter nach ihrer Rangfolge, danach der erste verschleierte (Aktion wie die strenge Prüfung).
  * 0.4.3: Funde mit einem Stichwort aus `frei` fallen weg, aber nur, wenn sie als eindeutig markiert sind (`freigebbar`).
+ * Ihr Ziel kommt dann in `ziele` (für die Ortsprüfung der Wache).
  */
-function waehle(funde, text, frei) {
+function waehle(funde, text, frei, ziele) {
   let bester = null, rang = Infinity;
   for (const f of funde) {
     if (f.stichwort === STICHWORT_VERSCHLEIERT) continue;
-    if (f.freigebbar && frei.includes(f.stichwort)) continue;
+    if (f.freigebbar && frei.includes(f.stichwort)) { if (ziele && f.ziel) ziele.push(f.ziel); continue; }
     const r = STICHWORT_REIHE.indexOf(f.stichwort);
     const x = r < 0 ? STICHWORT_REIHE.length : r;
     if (x < rang) { bester = f; rang = x; }
@@ -1608,6 +1686,8 @@ function waehle(funde, text, frei) {
  * Bewachter Befehl? `{ stichwort, aktion }` (aktion: push | merge | deploy | schutz) oder null. Ohne Ausnahme für cockpit-inbox
  * (die steht in ticket.cjs `bewacht`). Wirft nie: Jeder Fehler führt zur strengen Prüfung des ganzen Textes (ohne `frei`).
  * `optionen.frei` (0.4.3, nur die Deploy-Wache): Stichwörter, deren eindeutige Funde nicht zählen ('git push', 'git merge', 'gh pr merge').
+ * `optionen.ziele` (Array, wird gefüllt): Ziele der übergangenen Funde ({ art, pfade }); die Wache prüft damit den Ort selbst.
+ * Ändert der Befehl Einstellungen, Umgebung, Ort oder `.git/` (ctx.gefaehrdet, Fix-Runde 1), wirkt `frei` nicht.
  */
 function erkenne(befehl, optionen) {
   if (typeof befehl !== 'string' || befehl.trim() === '') return null;
@@ -1621,7 +1701,9 @@ function erkenne(befehl, optionen) {
     if (ctx.gitPfad && ctx.kopie) ctx.verschleiert('push');
     if (ctx.definiert && bezug([ctx.woerter.join(' ')]).ja) ctx.verschleiert('');
     if (ctx.ersetzt && wertQuelle(befehl)) ctx.verschleiert(bezug(lesartenVon(befehl).texte).aktion || '');
-    return waehle(ctx.funde, befehl, frei);
+    if (frei.length && lesartenVon(befehl).lesarten.some((x) => GIT_ORDNER.test(x))) ctx.gefaehrdet = true;
+    const ziele = optionen !== null && typeof optionen === 'object' && Array.isArray(optionen.ziele) ? optionen.ziele : null;
+    return waehle(ctx.funde, befehl, ctx.gefaehrdet ? [] : frei, ziele);
   } catch {
     try { return analyse(befehl).treffer; } catch { return { stichwort: STICHWORT_VERSCHLEIERT, aktion: 'deploy' }; }
   }
