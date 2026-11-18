@@ -9,6 +9,9 @@
  *
  * Ablauf (`entscheide`):
  *   - nicht bewacht (auch ein einfacher Aufruf des installierten cockpit-inbox) → keine Ausgabe;
+ *   - seit 0.4.3 (Entscheidung vom 17.11.2026, alle Repos privat) ebenso normales `git push`, `git merge` und `gh pr merge`
+ *     (Liste FREI, an `bewacht` als `frei` übergeben). Force-Push, Löschen auf GitHub, nicht eindeutige Formen und jeder Deploy
+ *     oder Upload im selben Befehl bleiben bewacht (Regel in befehl-erkennung.cjs, `erkenne`);
  *   - bewacht und gültiges Einmal-Ticket des Projekts → Marke anlegen, Ticket als verbraucht eintragen, dann `allow`;
  *     scheitert das Eintragen (z. B. inzwischen zurückgezogen oder abgelehnt), `ask` – die Marke bleibt, das Ticket ist verbrannt;
  *   - sonst, bei jedem Fehler und bei nicht lesbarer Eingabe (auch Bash ohne Text in `tool_input.command` oder ohne `tool_name`)
@@ -31,6 +34,9 @@ const os = require('node:os');
 const DIENST_DATEI = 'cockpit-dienst.json';
 const SCHLUESSEL_DATEI = 'ticket-schluessel.json';
 
+/** 0.4.3: Stichwörter, deren eindeutige Funde die Wache nicht bewacht (normales git push, git merge, gh pr merge). */
+const FREI = Object.freeze(['git push', 'git merge', 'gh pr merge']);
+
 const istObjekt = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const lade = (name) => require(path.join(__dirname, '..', name));
 const zustandsOrdner = (heim) => path.join(heim, '.local', 'state', 'agentic-os');
@@ -38,8 +44,8 @@ const zustandsOrdner = (heim) => path.join(heim, '.local', 'state', 'agentic-os'
 const askText = (stichwort, ohneTicket) => (ohneTicket
   ? `Deploy-Wache: Der Befehl enthält „${stichwort}“. Das schaltet Schutz des Cockpits ab oder ändert ihn (Wache, Regeln, Passkeys). `
     + 'Das geht nur nach Rückfrage hier, nie über ein Einmal-Ticket.'
-  : `Deploy-Wache: Der Befehl enthält „${stichwort}“. Deploy, Upload, Push und Merge laufen nur mit ausdrücklicher `
-    + 'Freigabe (Einmal-Ticket im Cockpit oder Rückfrage hier).');
+  : `Deploy-Wache: Der Befehl enthält „${stichwort}“. Deploy, Upload, Force-Push und nicht eindeutige Push- oder Merge-Befehle laufen `
+    + 'nur mit ausdrücklicher Freigabe (Einmal-Ticket im Cockpit oder Rückfrage hier).');
 
 function protokoll(heim, text) {
   try {
@@ -138,7 +144,7 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
     const T = lade('ticket.cjs');
     const I = lade('cockpit-inbox.cjs');
     const werkzeug = [path.join(orte.hq, 'tools', 'cockpit-inbox'), path.join(orte.hq, 'tools', 'cockpit-inbox.cjs')];
-    const treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug });
+    const treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug, frei: [...FREI] });
     if (!treffer) return { entscheidung: null, grund: '' };
     stichwort = treffer.stichwort;
     // Aktion ohne Ticket (Abschluss 1 und 2): immer nachfragen, Register und Inbox bleiben ungelesen.
@@ -209,7 +215,7 @@ function haupt() {
 }
 
 // skriptHash nutzt auch der Hook inbox-kontext (dieselbe Auflösung des Skript-Pfads wie hier).
-module.exports = { pruefe, orteAus, entscheide, skriptHash };
+module.exports = { pruefe, orteAus, entscheide, skriptHash, FREI };
 if (require.main === module) {
   try { haupt(); } catch {
     // z. B. Werkzeug fehlt neben dem Hook: lieber nachfragen als schweigen
