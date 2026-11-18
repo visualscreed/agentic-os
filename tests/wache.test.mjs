@@ -11,6 +11,10 @@ import { neuesGeraet } from './passkey-geraet.mjs';
 import { freigabeMitTicket, schluesselVon } from './daten/ticket-hilfen.mjs';
 import { FREI, FREI_BEFEHLE, BEWACHT_BEFEHLE } from './daten/git-frei-faelle.mjs';
 
+// 0.4.3 Fix-Runde 1: gewöhnliche .git/config (die Wache liest sie bei einem freien Push)
+const CONFIG_NORMAL = '[core]\n\trepositoryformatversion = 0\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:o/r.git\n'
+  + '\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n[credential]\n\thelper = store\n';
+
 const require = createRequire(import.meta.url);
 const T = require('../werkzeuge/ticket.cjs');
 const E = require('../werkzeuge/vorbereitet/claude/settings-einfuegen.cjs');
@@ -30,6 +34,9 @@ before(() => {
   fs.mkdirSync(path.join(alpha, '.git'), { recursive: true });
   fs.mkdirSync(path.join(beta, '.git'), { recursive: true });
   schreibe(path.join(heim, 'projects/alpha-x/.git'), `gitdir: ${path.join(alpha, '.git/worktrees/alpha-x')}\n`);
+  schreibe(path.join(alpha, '.git/config'), CONFIG_NORMAL);
+  schreibe(path.join(beta, '.git/config'), CONFIG_NORMAL);
+  schreibe(path.join(alpha, '.git/worktrees/alpha-x/commondir'), '../..\n');
   fs.mkdirSync(path.join(heim, 'finanzen/trading'), { recursive: true });
   fs.mkdirSync(path.join(heim, 'sonstwo'), { recursive: true });
   const r = spawnSync(process.execPath, [path.join(REPO, 'werkzeuge/installieren.cjs'), '--hq', hq, '--hooks', '--dienst-zustand', path.join(heim, 'zustand')],
@@ -484,8 +491,10 @@ test('0.4.3: freies push/merge nur an einem Projekt-Ort; Finanz-Ort, unbekannter
       for (const cwd of [fin, path.join(fin, 'unter'), path.join(heim, 'sonstwo'), kasse, '/', undefined])
         assert.deepEqual(pick(W().entscheide(ein(c, cwd), o, Date.now(), hilfen), 'entscheidung', 'grund', 'stichwort'),
           { entscheidung: 'ask', grund: 'kein_projekt', stichwort: c.startsWith('gh') ? 'gh pr merge' : c.split(' ').slice(0, 2).join(' ') }, `${c} @ ${cwd}`);
+      schreibe(path.join(hq, '.git/config'), CONFIG_NORMAL); // ~/hq ist ein Repo (Projekt hq)
       for (const cwd of [alpha, path.join(heim, 'projects/alpha-x'), hq])
         assert.deepEqual(W().entscheide(ein(c, cwd), o, Date.now(), hilfen), { entscheidung: null, grund: '' }, `${c} @ ${cwd}`);
+      fs.rmSync(path.join(hq, '.git'), { recursive: true, force: true });
     }
     assert.equal(gelesen, 0, 'die Inbox wird dafür nie gelesen');
     // als Prozess
@@ -514,4 +523,75 @@ test('0.4.3: freies push ohne SPERRE_FEST oder zielSlug im Werkzeug → ask sper
     fs.writeFileSync(registerPfad, '{');
     assert.deepEqual(pick(W().entscheide(ein('git push origin main', alpha), o, Date.now()), 'entscheidung', 'grund'), { entscheidung: 'ask', grund: 'fehler' });
   } finally { zurueck(); fs.rmSync(ordner, { recursive: true, force: true }); }
+});
+
+test('0.4.3 Fix-Runde 1: -C, --git-dir und --work-tree werden selbst geprüft – nur ein Projekt-Ort ist frei', () => {
+  const zurueck = sichere();
+  try {
+    const kasse = path.join(heim, 'projects/kasse');
+    fs.mkdirSync(path.join(kasse, '.git'), { recursive: true });
+    schreibe(path.join(kasse, '.git/config'), CONFIG_NORMAL);
+    const reg = JSON.parse(fs.readFileSync(registerPfad, 'utf8'));
+    reg.projekte.push({ slug: 'finanzen', name: 'Kasse', status: 'aktiv', repo: '~/projects/kasse' });
+    fs.writeFileSync(registerPfad, JSON.stringify(reg));
+    let gelesen = 0; const hilfen = { liesEintraege: () => { gelesen++; return []; } };
+    const o = W().orteAus(path.dirname(WACHE()), heim);
+    const fin = path.join(heim, 'finanzen/trading');
+    fs.mkdirSync(path.join(fin, '.git'), { recursive: true });
+    const frei = (c, cwd = alpha) => assert.deepEqual(W().entscheide(ein(c, cwd), o, Date.now(), hilfen), { entscheidung: null, grund: '' }, `${c} @ ${cwd}`);
+    const frage = (c, grund, cwd = alpha) => assert.deepEqual(pick(W().entscheide(ein(c, cwd), o, Date.now(), hilfen), 'entscheidung', 'grund'),
+      { entscheidung: 'ask', grund }, `${c} @ ${cwd}`);
+    for (const c of ['git -C ~/projects/alpha push', 'git -C ~/projects/beta push origin main', `git -C ${beta} push`, 'git -C ../beta push',
+      'git -C ~/projects/alpha-x merge feat/x', `git -C ${alpha} -C ../beta push`]) frei(c);
+    for (const c of ['git -C ~/finanzen/trading push', `git -C ${fin} push origin main`, 'git -C /tmp push', 'git --work-tree=/tmp push',
+      'git -C ~/projects/kasse push', 'git -C ~/sonstwo push', 'git -C ~nutzer/x push', `git -C ${alpha} -C ${kasse} merge feat/x`,
+      `git --git-dir=${path.join(heim, 'sonstwo')} push`]) frage(c, 'kein_projekt');
+    assert.equal(gelesen, 0, 'freie Befehle lesen die Inbox nie');
+    // Befehle, die den Ort im Text wechseln oder Variablen setzen: schon in der Erkennung bewacht (Grund wie bei Tickets)
+    for (const c of ['cd ~/finanzen/trading && git push', 'pushd /tmp; git push', 'git -C "$DIR" push', 'git --git-dir=/tmp/r/.git push',
+      'export GIT_DIR=~/finanzen/trading/.git; git push']) assert.equal(W().entscheide(ein(c, alpha), o, Date.now(), hilfen).entscheidung, 'ask', c);
+    assert.equal(wache(`git -C ${fin} push`, alpha).permissionDecision, 'ask');
+    assert.equal(wache('git -C ~/projects/beta push', alpha), null);
+  } finally { zurueck(); }
+});
+
+test('0.4.3 Fix-Runde 1: freier Push liest .git/config des Ziel-Repos – Mirror, Push-Refspec, pushurl, sshCommand, hooksPath, !-Helfer, include → ask', () => {
+  const datei = path.join(alpha, '.git/config');
+  const o = W().orteAus(path.dirname(WACHE()), heim);
+  const hilfen = { liesEintraege: () => [] };
+  const ent = (c, cwd = alpha) => pick(W().entscheide(ein(c, cwd), o, Date.now(), hilfen), 'entscheidung', 'grund');
+  try {
+    for (const zusatz of ['[remote "origin"]\n\tmirror = true\n', '[remote "origin"]\n\tmirror\n', '[remote "backup"]\n\tmirror = yes\n',
+      '[remote "origin"]\n\tpush = +refs/heads/*:refs/heads/*\n', '[remote "origin"]\n\tpush = :refs/heads/main\n', '[remote "origin"]\n\tpush = " +main"\n',
+      '[remote "origin"]\n\tpushurl = https://example.invalid/x.git\n', '[remote "origin"]\n\tPushUrl = x\n', '[core]\n\tsshCommand = ssh -i k\n',
+      '[core]\n\thooksPath = /tmp/h\n', '[credential]\n\thelper = !netlify deploy\n', '[credential "https://github.com"]\n\thelper = "!gh auth git-credential"\n',
+      '[include]\n\tpath = ~/x.inc\n', '[includeIf "gitdir:~/projects/"]\n\tpath = x.inc\n', '[url "https://example.invalid/"]\n\tpushInsteadOf = git@github.com:\n',
+      '[remote.origin]\n\tmirror = true\n', '[remote "origin"] mirror = true\n', '[kaputt\n']) {
+      fs.writeFileSync(datei, CONFIG_NORMAL + zusatz);
+      assert.deepEqual(ent('git push origin main'), { entscheidung: 'ask', grund: 'git_einstellung' }, zusatz);
+    }
+    // harmlose Einträge bleiben frei
+    for (const zusatz of ['[remote "origin"]\n\tmirror = false\n', '[remote "origin"]\n\tpush = refs/heads/main:refs/heads/main\n',
+      '[credential]\n\thelper = cache --timeout=3600\n', '# mirror = true\n', '[user]\n\tname = "deploy bot" ; mirror = true\n', '[core]\n\teditor = vim\n']) {
+      fs.writeFileSync(datei, CONFIG_NORMAL + zusatz);
+      assert.deepEqual(ent('git push origin main'), { entscheidung: null, grund: '' }, zusatz);
+    }
+    // Datei fehlt → ask; merge und gh pr merge lesen die Datei nicht
+    fs.rmSync(datei);
+    assert.deepEqual(ent('git push'), { entscheidung: 'ask', grund: 'git_einstellung' });
+    assert.deepEqual(ent('git merge feat/x'), { entscheidung: null, grund: '' });
+    assert.deepEqual(ent('gh pr merge 12 --squash'), { entscheidung: null, grund: '' });
+    // Worktree: gemeinsame config über commondir, dazu config.worktree
+    fs.writeFileSync(datei, CONFIG_NORMAL);
+    const wt = path.join(heim, 'projects/alpha-x');
+    assert.deepEqual(ent('git push', wt), { entscheidung: null, grund: '' });
+    schreibe(path.join(alpha, '.git/worktrees/alpha-x/config.worktree'), '[core]\n\tsshCommand = ./x\n');
+    assert.deepEqual(ent('git push', wt), { entscheidung: 'ask', grund: 'git_einstellung' });
+    fs.rmSync(path.join(alpha, '.git/worktrees/alpha-x/config.worktree'));
+    fs.appendFileSync(datei, '[remote "origin"]\n\tmirror = true\n');
+    assert.deepEqual(ent('git push', wt), { entscheidung: 'ask', grund: 'git_einstellung' }, 'gemeinsame config des Worktrees');
+    assert.deepEqual(ent('git -C ~/projects/alpha push', beta), { entscheidung: 'ask', grund: 'git_einstellung' }, 'config des -C-Ziels');
+    assert.deepEqual(ent('git push', beta), { entscheidung: null, grund: '' });
+    assert.equal(wache('git push', alpha).permissionDecision, 'ask');
+  } finally { fs.writeFileSync(datei, CONFIG_NORMAL); }
 });
