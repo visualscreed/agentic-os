@@ -1211,7 +1211,7 @@ module.exports = {
   SCHEMA, SCHEMA_NAME, ARTEN, STATUS, MASKE, ENDUNGEN, SPERR_ORDNERNAMEN, SPERR_DATEIMUSTER, MAX_BYTES, GEHEIMNIS_MUSTER,
   ausschlussGrund, maskiere, hatGeheimnis, findeSperrwort, pruefeSchema, pruefeEintrag, normalisiere, hauptprogramm, anlegen, aendere, Abbruch,
   orte, projektVonOrt, ticketVerbrauchen, markenOrdner, markeZeit, leseRegister, alleDateien, sperrOrte, imSperrOrt,
-  ID_MUSTER, SPERRE_FEST, festGesperrt, zielSlug, echtHash, frageGleich, kurzTitel,
+  ID_MUSTER, SPERRE_FEST, festGesperrt, zielSlug, echtHash, frageGleich, kurzTitel, ortGesperrt,
 };
 
 if (require.main === module) {

@@ -395,7 +395,9 @@ test('Erkennung nach dem Ansatz der HQ-Wache: harmlose Befehle ohne Ausgabe, ver
     assert.equal(wache(c, alpha)?.permissionDecision, 'ask', c);
   // 0.4.4 (Entscheidung 20.11.2026): nur verschleiert, kein klarer Fund → im Projekt keine Ausgabe, an einem Ort ohne Projekt ask
   assert.equal(wache('cat x | { true; bash; }', alpha), null);
-  assert.equal(wache('cat x | { true; bash; }', path.join(heim, 'sonstwo')).permissionDecision, 'ask');
+  // Nachbesserung 0.4.4: ask nur noch an gesperrten Orten (unbekannte Orte sind frei)
+  assert.equal(wache('cat x | { true; bash; }', path.join(heim, 'sonstwo')), null);
+  assert.equal(wache('cat x | { true; bash; }', path.join(heim, 'finanzen/trading')).permissionDecision, 'ask');
 });
 
 test('Fehlt befehl-erkennung.cjs neben ticket.cjs, fragt die Wache bei jedem Bash-Befehl nach', () => {
@@ -605,7 +607,7 @@ test('0.4.3 Fix-Runde 1: freier Push liest .git/config des Ziel-Repos – Mirror
 
 // ───────────── 0.4.4: Unklar-Prüfung weg (Entscheidung 20.11.2026, Inbox 20261120-002016, Option b) ─────────────
 
-test('0.4.4: verschleierte und unklare Befehle → im Projekt keine Ausgabe, an gesperrten oder unbekannten Orten ask kein_projekt', () => {
+test('0.4.4: verschleierte und unklare Befehle → keine Ausgabe, nur an gesperrten Orten ask kein_projekt', () => {
   const o = W().orteAus(path.dirname(WACHE()), heim);
   let gelesen = 0; const hilfen = { liesEintraege: () => { gelesen++; return []; } };
   const ent = (c, cwd = alpha) => pick(W().entscheide(ein(c, cwd), o, Date.now(), hilfen), 'entscheidung', 'grund');
@@ -617,13 +619,43 @@ test('0.4.4: verschleierte und unklare Befehle → im Projekt keine Ausgabe, an 
   for (const c of egoBeispiele) assert.deepEqual(ent(c), { entscheidung: null, grund: '' }, c);
   for (const c of ['echo bmV0bGlmeQ== | base64 -d | sh', 'eval "$X"', 'cat x | { true; bash; }', '$CMD --version'])
     assert.deepEqual(ent(c), { entscheidung: null, grund: '' }, 'Restrisiko, im Projekt frei: ' + c);
-  for (const cwd of [fin, path.join(heim, 'sonstwo'), null])
-    for (const c of ['S=/tmp/x; php $S/run.php', 'echo bmV0bGlmeQ== | base64 -d | sh'])
-      assert.deepEqual(ent(c, cwd), { entscheidung: 'ask', grund: 'kein_projekt' }, `${c} @ ${cwd}`);
-  // Ortswechsel im Befehl: das Ziel zählt
-  for (const c of ['cd /tmp/x && eval "$X"', `cd ${fin} && S=/tmp/x; php $S/run.php`, 'cd $D && eval "$X"', 'cd && eval "$X"', 'popd; eval "$X"'])
+  // Nachbesserung 0.4.4: nur ein gesperrter Ort (cwd oder festes cd/pushd-Ziel) ergibt ask; unbekannte Orte, unklare Ziele, kein cwd → frei
+  for (const c of ['S=/tmp/x; php $S/run.php', 'echo bmV0bGlmeQ== | base64 -d | sh']) {
+    for (const cwd of [fin, path.join(fin, 'unter/tief')]) assert.deepEqual(ent(c, cwd), { entscheidung: 'ask', grund: 'kein_projekt' }, `${c} @ ${cwd}`);
+    for (const cwd of [path.join(heim, 'sonstwo'), '/tmp', null, hq]) assert.deepEqual(ent(c, cwd), { entscheidung: null, grund: '' }, `${c} @ ${cwd}`);
+  }
+  for (const c of ['cd /tmp/x && eval "$X"', 'cd $D && eval "$X"', 'cd && eval "$X"', 'popd; eval "$X"', 'cd ~nutzer/x && eval "$X"'])
+    assert.deepEqual(ent(c), { entscheidung: null, grund: '' }, c);
+  for (const c of [`cd ${fin} && S=/tmp/x; php $S/run.php`, 'cd ~/finanzen/x && python3 -c "import subprocess; subprocess.run([\'ls\'])"; eval "$X"',
+    'cd ~/finanzen/x && eval "$X"', 'cd /tmp && cd ~/finanzen && eval "$X"', `pushd ${fin}; eval "$X"`])
     assert.deepEqual(ent(c), { entscheidung: 'ask', grund: 'kein_projekt' }, c);
+  // ohne cwd: festes Ziel an einem gesperrten Ort bleibt ask, ein relatives Ziel ist nicht auflösbar (frei)
+  assert.deepEqual(ent('cd ~/finanzen/x && eval "$X"', null), { entscheidung: 'ask', grund: 'kein_projekt' });
+  assert.deepEqual(ent(`cd ${fin} && eval "$X"`, null), { entscheidung: 'ask', grund: 'kein_projekt' });
+  assert.deepEqual(ent('cd finanzen && eval "$X"', null), { entscheidung: null, grund: '' });
+  // gesperrter Slug, versteckte Ordner im Heimatordner, Scratchpad eines gesperrten Orts
+  const zurueck = sichere();
+  try {
+    const kasse = path.join(heim, 'projects/kasse');
+    fs.mkdirSync(path.join(kasse, '.git'), { recursive: true });
+    const reg = JSON.parse(fs.readFileSync(registerPfad, 'utf8'));
+    reg.projekte.push({ slug: 'finanzen', name: 'Kasse', status: 'aktiv', repo: '~/projects/kasse' });
+    fs.writeFileSync(registerPfad, JSON.stringify(reg));
+    const kodiert = (p) => '/tmp/claude-1001/' + p.replace(/[^A-Za-z0-9]/g, '-');
+    for (const [c, cwd] of [['eval "$X"', kasse], ['cd ~/projects/kasse && eval "$X"', alpha], ['cd ~/.ssh && eval "$X"', alpha], ['eval "$X"', path.join(heim, '.config/x')],
+      ['cd ~/.config && eval "$X"', null], [`cd ${kodiert(fin)}/s1/scratchpad && eval "$X"`, alpha], ['eval "$X"', kodiert(path.join(heim, 'finanzen')) + '/s1/scratchpad'],
+      ['cd /tmp/claude-1001/-home-ubuntu-finanzen-trading/s2/scratchpad && eval "$X"', hq], ['S=/x; php $S/r.php', '/tmp/claude-1001/-home-ubuntu-finanzen/s3/scratchpad']])
+      assert.deepEqual(ent(c, cwd), { entscheidung: 'ask', grund: 'kein_projekt' }, `${c} @ ${cwd}`);
+  } finally { zurueck(); }
+  // Scratchpad-Beispiele aus dem echten Betrieb: frei mit cwd ~/hq, im Projekt und in /tmp
+  const scratch = ['cd /tmp/claude-1001/-home-ubuntu-hq/abc/scratchpad; python3 -c "import subprocess; subprocess.run([\'ls\'])"',
+    'S=/tmp/claude-1001/-home-ubuntu-projects-Beispielshop/abc/scratchpad; cd $S/egb && timeout 110 node tools/x.mjs',
+    'S=/tmp/claude-1001/-home-ubuntu-projects-Beispielshop/abc/scratchpad; for i in $(seq 1 23); do node $S/x.mjs $i; done'];
+  for (const c of scratch) for (const cwd of [hq, alpha, '/tmp']) assert.deepEqual(ent(c, cwd), { entscheidung: null, grund: '' }, `${c} @ ${cwd}`);
   assert.equal(gelesen, 0, 'die Inbox wird dafür nie gelesen');
+  // git push neben einem unklaren Teil: die strenge Prüfung des unklaren Teils meldet „git push“ als klaren Fund → nachfragen (wie 0.4.4)
+  for (const [c, cwd] of [['git push && eval "$X"', alpha], ['cd /tmp/x && git push && S=/x; php $S/r.php', alpha], ['git push && S=/x; php $S/r.php', path.join(heim, 'sonstwo')]])
+    assert.equal(ent(c, cwd).entscheidung, 'ask', c);
   // als Prozess
   for (const c of egoBeispiele) assert.equal(wache(c, alpha), null, c);
   assert.equal(wache('S=/tmp/x; php $S/run.php', fin).permissionDecision, 'ask');
