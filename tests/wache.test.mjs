@@ -391,8 +391,11 @@ test('Settings-Fragment (Fix-Welle 8): Bash(<programm> <wörter> *) eines breite
 test('Erkennung nach dem Ansatz der HQ-Wache: harmlose Befehle ohne Ausgabe, vercel und wrangler fragen nach', () => {
   for (const c of ['cat netlify.toml', 'ls deploy/', 'git commit -m "fix: push button"', "cat >> notiz.md <<'EOF'\nDeploy später\nEOF", 'node --test tests/deploy.test.mjs'])
     assert.equal(wache(c, alpha), null, c);
-  for (const c of ['vercel --prod', 'npx wrangler deploy', 'firebase deploy', 'npm run deploy', 'cat x | { true; bash; }'])
+  for (const c of ['vercel --prod', 'npx wrangler deploy', 'firebase deploy', 'npm run deploy'])
     assert.equal(wache(c, alpha)?.permissionDecision, 'ask', c);
+  // 0.4.4 (Entscheidung 20.11.2026): nur verschleiert, kein klarer Fund → im Projekt keine Ausgabe, an einem Ort ohne Projekt ask
+  assert.equal(wache('cat x | { true; bash; }', alpha), null);
+  assert.equal(wache('cat x | { true; bash; }', path.join(heim, 'sonstwo')).permissionDecision, 'ask');
 });
 
 test('Fehlt befehl-erkennung.cjs neben ticket.cjs, fragt die Wache bei jedem Bash-Befehl nach', () => {
@@ -453,11 +456,15 @@ test('0.4.3: normales git push, git merge und gh pr merge → keine Ausgabe; For
   assert.deepEqual([...W().FREI], FREI);
   for (const c of FREI_BEFEHLE) assert.deepEqual(W().entscheide(ein(c, alpha), o, Date.now(), hilfen), { entscheidung: null, grund: '' }, c);
   assert.equal(gelesen, 0, 'freie Befehle lesen die Inbox nicht');
+  // 0.4.4: Fälle, deren einziger Fund „verschleierter Befehl“ ist, sind im Projekt frei (Entscheidung 20.11.2026); alle anderen fragen nach
+  let verschleiert = 0;
   for (const [c, stichwort] of BEWACHT_BEFEHLE) {
     const r = W().entscheide(ein(c, alpha), o, Date.now(), hilfen);
+    if (T.bewacht(c, { frei: FREI })?.stichwort === 'verschleierter Befehl') { verschleiert++; assert.equal(r.entscheidung, null, c); continue; }
     assert.equal(r.entscheidung, 'ask', c);
     if (stichwort) assert.equal(r.stichwort, stichwort, c);
   }
+  assert.ok(verschleiert > 0 && verschleiert < BEWACHT_BEFEHLE.length / 3, 'verschleiert: ' + verschleiert);
   // als Prozess (installierte Kopie, wie Claude Code den Hook startet)
   for (const c of ['git push', 'git push -u origin feat/x', 'git merge feat/x', 'gh pr merge 12 --squash', 'git add -A && git commit -m x && git push'])
     assert.equal(wache(c, alpha), null, c);
@@ -594,4 +601,69 @@ test('0.4.3 Fix-Runde 1: freier Push liest .git/config des Ziel-Repos – Mirror
     assert.deepEqual(ent('git push', beta), { entscheidung: null, grund: '' });
     assert.equal(wache('git push', alpha).permissionDecision, 'ask');
   } finally { fs.writeFileSync(datei, CONFIG_NORMAL); }
+});
+
+// ───────────── 0.4.4: Unklar-Prüfung weg (Entscheidung 20.11.2026, Inbox 20261120-002016, Option b) ─────────────
+
+test('0.4.4: verschleierte und unklare Befehle → im Projekt keine Ausgabe, an gesperrten oder unbekannten Orten ask kein_projekt', () => {
+  const o = W().orteAus(path.dirname(WACHE()), heim);
+  let gelesen = 0; const hilfen = { liesEintraege: () => { gelesen++; return []; } };
+  const ent = (c, cwd = alpha) => pick(W().entscheide(ein(c, cwd), o, Date.now(), hilfen), 'entscheidung', 'grund');
+  const wt = path.join(heim, 'projects/alpha-x');
+  const fin = path.join(heim, 'finanzen/trading');
+  const egoBeispiele = ['S=/tmp/x; php $S/run.php',
+    `cd ${wt} && sed -i "s/ ...\\['site', 'render'/ ...['site', 'i18n', 'render'/" tools/stamp-assets.mjs`,
+    `cd ${wt} && git add x && git commit -m y && git push`];
+  for (const c of egoBeispiele) assert.deepEqual(ent(c), { entscheidung: null, grund: '' }, c);
+  for (const c of ['echo bmV0bGlmeQ== | base64 -d | sh', 'eval "$X"', 'cat x | { true; bash; }', '$CMD --version'])
+    assert.deepEqual(ent(c), { entscheidung: null, grund: '' }, 'Restrisiko, im Projekt frei: ' + c);
+  for (const cwd of [fin, path.join(heim, 'sonstwo'), null])
+    for (const c of ['S=/tmp/x; php $S/run.php', 'echo bmV0bGlmeQ== | base64 -d | sh'])
+      assert.deepEqual(ent(c, cwd), { entscheidung: 'ask', grund: 'kein_projekt' }, `${c} @ ${cwd}`);
+  // Ortswechsel im Befehl: das Ziel zählt
+  for (const c of ['cd /tmp/x && eval "$X"', `cd ${fin} && S=/tmp/x; php $S/run.php`, 'cd $D && eval "$X"', 'cd && eval "$X"', 'popd; eval "$X"'])
+    assert.deepEqual(ent(c), { entscheidung: 'ask', grund: 'kein_projekt' }, c);
+  assert.equal(gelesen, 0, 'die Inbox wird dafür nie gelesen');
+  // als Prozess
+  for (const c of egoBeispiele) assert.equal(wache(c, alpha), null, c);
+  assert.equal(wache('S=/tmp/x; php $S/run.php', fin).permissionDecision, 'ask');
+});
+
+test('0.4.4: cd/pushd mit festem Ziel vor git push, git merge, gh pr merge – Ziel wie -C geprüft, .git/config des Ziels gelesen', () => {
+  const o = W().orteAus(path.dirname(WACHE()), heim);
+  const hilfen = { liesEintraege: () => [] };
+  const ent = (c, cwd = alpha) => pick(W().entscheide(ein(c, cwd), o, Date.now(), hilfen), 'entscheidung', 'grund');
+  for (const c of ['cd ~/projects/alpha && git push', 'cd ~/projects/beta && git merge feat/x', `pushd ${beta} && git push origin main`, 'cd ../beta && gh pr merge 3 --squash',
+    `cd ${path.join(heim, 'projects/alpha-x')} && git add -A && git commit -m x && git push`])
+    assert.deepEqual(ent(c), { entscheidung: null, grund: '' }, c);
+  for (const c of ['cd /tmp/x && git push', 'cd ~/finanzen/trading && git push', 'cd ~/sonstwo && git merge feat/x', 'cd /tmp && gh pr merge 3 --squash', 'cd ~nutzer/x && git push'])
+    assert.deepEqual(ent(c), { entscheidung: 'ask', grund: 'kein_projekt' }, c);
+  // Ziel mit Variable, ohne Ziel, popd: nicht freigebbar (git push bleibt ein klarer Fund → Ticket-Weg)
+  for (const c of ['cd $D && git push', 'cd && git push', 'popd; git push']) assert.equal(ent(c).entscheidung, 'ask', c);
+  // die übrigen Gefährdungen aus Fix-Runde 1 bleiben
+  for (const c of ['cd ~/projects/beta && git config remote.origin.mirror true && git push', 'cd ~/projects/beta && export X=1 && git push', 'cd ~/projects/beta && git init && git push'])
+    assert.equal(ent(c).entscheidung, 'ask', c);
+  // .git/config des cd-Ziels
+  const datei = path.join(beta, '.git/config');
+  try {
+    fs.writeFileSync(datei, CONFIG_NORMAL + '[remote "origin"]\n\tmirror = true\n');
+    assert.deepEqual(ent('cd ~/projects/beta && git push'), { entscheidung: 'ask', grund: 'git_einstellung' });
+    assert.deepEqual(ent('git push'), { entscheidung: null, grund: '' }, 'im cwd alpha ohne Mirror');
+  } finally { fs.writeFileSync(datei, CONFIG_NORMAL); }
+});
+
+test('0.4.4: klare Funde fragen weiter nach, auch neben Verschleiertem; Fehler und zu lange Befehle → ask', () => {
+  const o = W().orteAus(path.dirname(WACHE()), heim);
+  const hilfen = { liesEintraege: () => [] };
+  for (const [c, stichwort] of [['x=netlify; $x deploy --prod', 'Netlify'], ['netlify deploy --prod; eval "$X"', 'Netlify'], ['eval "$X"; lftp host', 'FTP'],
+    ['rsync -a d h:/w && echo bmV0 | base64 -d | sh', 'rsync'], ['scp a h:/b; $CMD', 'scp'], ['vercel --prod; eval "$X"', 'Vercel'], ['./deploy.sh; eval "$X"', 'deploy'],
+    ['git push --force; eval "$X"', 'git push --force/--delete'], ['git pu""sh --force', 'git push --force/--delete'],
+    ['claude -p x --dangerously-skip-permissions; eval "$X"', 'Kind-Claude'], ['node server/cli.mjs einladung x; eval "$X"', 'Cockpit-Passkey'],
+    ["git config credential.helper '!npx netlify deploy --prod;:' && git push origin main", 'git push']]) {
+    const r = W().entscheide(ein(c, alpha), o, Date.now(), hilfen);
+    assert.equal(r.entscheidung, 'ask', c);
+    assert.equal(r.stichwort, stichwort, c);
+  }
+  const lang = W().entscheide(ein('git status ' + 'x'.repeat(40 * 1024), alpha), o, Date.now(), hilfen);
+  assert.deepEqual(pick(lang, 'entscheidung', 'stichwort'), { entscheidung: 'ask', stichwort: 'Befehl zu lang' });
 });

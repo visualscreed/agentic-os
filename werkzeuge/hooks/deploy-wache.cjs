@@ -14,7 +14,9 @@
  *     `~/hq` als hq; dieselbe Ortsprüfung wie für Tickets). An gesperrten Orten (Finanz-Sitzung, gesperrter Slug) und an Orten
  *     ohne Projekt → `ask` mit `kein_projekt`, ohne die Inbox zu lesen. Fix-Runde 1: Pfade von -C, --git-dir und --work-tree
  *     werden ebenso geprüft; bei einem Push liest die Wache die .git/config des Ziel-Repos (Mirror, Push-Refspec mit + oder :,
- *     pushurl, sshCommand, hooksPath, !-Helfer, include → `ask` mit `git_einstellung`). Force-Push, Löschen auf GitHub, nicht eindeutige Formen
+ *     pushurl, sshCommand, hooksPath, !-Helfer, include → `ask` mit `git_einstellung`). 0.4.4: `cd`/`pushd` mit festem Ziel zählt
+ *     wie -C. Ein Befehl, dessen einziger Fund „verschleierter Befehl“ ist (unklar, nicht lesbar), bekommt wie ein freier Push nur
+ *     die Ortsprüfung: Projekt-Ort → keine Ausgabe, sonst `kein_projekt` (Entscheidung vom 20.11.2026). Force-Push, Löschen auf GitHub, nicht eindeutige Formen
  *     und jeder Deploy oder Upload im selben Befehl bleiben bewacht (Regel in befehl-erkennung.cjs, `erkenne`);
  *   - bewacht und gültiges Einmal-Ticket des Projekts → Marke anlegen, Ticket als verbraucht eintragen, dann `allow`;
  *     scheitert das Eintragen (z. B. inzwischen zurückgezogen oder abgelehnt), `ask` – die Marke bleibt, das Ticket ist verbrannt;
@@ -38,6 +40,8 @@ const os = require('node:os');
 const DIENST_DATEI = 'cockpit-dienst.json';
 const SCHLUESSEL_DATEI = 'ticket-schluessel.json';
 
+/** 0.4.4: Stichwort der Erkennung für verschleierte oder unklare Befehle (ohne klaren Fund). */
+const VERSCHLEIERT = 'verschleierter Befehl';
 /** 0.4.3: Stichwörter, deren eindeutige Funde die Wache nicht bewacht (normales git push, git merge, gh pr merge). */
 const FREI = Object.freeze(['git push', 'git merge', 'gh pr merge']);
 
@@ -226,6 +230,7 @@ function pruefeZiele(ziele, cwd, orte, register, I) {
   if (!Array.isArray(ziele) || ziele.length === 0) return 'fehler';
   for (const z of ziele) {
     if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return 'kein_projekt';
+    if (z.unklar) return 'kein_projekt'; // 0.4.4: Ortswechsel mit unklarem Ziel (cd $X, cd ohne Ziel, popd)
     let basis = cwd, gitDir = null;
     for (const p of z.pfade || []) {
       let w = p.wert;
@@ -262,8 +267,11 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
     const werkzeug = [path.join(orte.hq, 'tools', 'cockpit-inbox'), path.join(orte.hq, 'tools', 'cockpit-inbox.cjs')];
     // 0.4.3: Ist der Befehl nur dank FREI nicht bewacht, gilt das erst nach der Ortsprüfung unten (nur an einem Projekt-Ort).
     const ziele = [];
-    let treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug, frei: [...FREI], ziele });
+    let treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug, frei: [...FREI], ziele, ruhig: true });
     const frei = treffer === null;
+    // 0.4.4 (Entscheidung 20.11.2026, Unklar-Prüfung weg): nur „verschleierter Befehl“ ohne klaren Fund → wie ein freier Befehl nur
+    // noch die Ortsprüfung (cwd, cd-Ziele, Ziele freier Funde). Klare Funde gewinnen in `waehle` immer gegen verschleierte.
+    const ruhig = !frei && treffer.stichwort === VERSCHLEIERT;
     if (frei) treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug });
     if (!treffer) return { entscheidung: null, grund: '' };
     stichwort = treffer.stichwort;
@@ -280,7 +288,7 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
     // 0.4.3: freies push/merge an einem Projekt-Ort → keine Ausgabe (Schlüssel und Inbox werden nicht gebraucht).
     // Fix-Runde 1: Ziele (-C, --git-dir, --work-tree) ebenso nur an Projekt-Orten, bei Push die .git/config des Ziel-Repos ohne
     // Mirror, Force-Refspec, pushurl, sshCommand, hooksPath, !-Helfer und include.
-    if (frei) {
+    if (frei || ruhig) {
       const grund = pruefeZiele(ziele, eingabe.cwd, orte, register, I);
       return grund ? frage(grund) : { entscheidung: null, grund: '' };
     }
