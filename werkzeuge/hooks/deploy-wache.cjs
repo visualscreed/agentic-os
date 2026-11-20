@@ -14,7 +14,10 @@
  *     `~/hq` als hq; dieselbe Ortsprüfung wie für Tickets). An gesperrten Orten (Finanz-Sitzung, gesperrter Slug) und an Orten
  *     ohne Projekt → `ask` mit `kein_projekt`, ohne die Inbox zu lesen. Fix-Runde 1: Pfade von -C, --git-dir und --work-tree
  *     werden ebenso geprüft; bei einem Push liest die Wache die .git/config des Ziel-Repos (Mirror, Push-Refspec mit + oder :,
- *     pushurl, sshCommand, hooksPath, !-Helfer, include → `ask` mit `git_einstellung`). Force-Push, Löschen auf GitHub, nicht eindeutige Formen
+ *     pushurl, sshCommand, hooksPath, !-Helfer, include → `ask` mit `git_einstellung`). 0.4.4: `cd`/`pushd` mit festem Ziel zählt
+ *     wie -C. Ein Befehl, dessen einziger Fund „verschleierter Befehl“ ist (unklar, nicht lesbar), bekommt wie ein freier Push nur
+ *     eine Ortsprüfung: nur an einem gesperrten Ort (cwd oder festes cd/pushd/-C-Ziel) `kein_projekt`, sonst keine Ausgabe
+ *     (Entscheidung vom 20.11.2026, Nachbesserung: unbekannte Orte wie /tmp oder das Scratchpad sind frei). Force-Push, Löschen auf GitHub, nicht eindeutige Formen
  *     und jeder Deploy oder Upload im selben Befehl bleiben bewacht (Regel in befehl-erkennung.cjs, `erkenne`);
  *   - bewacht und gültiges Einmal-Ticket des Projekts → Marke anlegen, Ticket als verbraucht eintragen, dann `allow`;
  *     scheitert das Eintragen (z. B. inzwischen zurückgezogen oder abgelehnt), `ask` – die Marke bleibt, das Ticket ist verbrannt;
@@ -38,6 +41,8 @@ const os = require('node:os');
 const DIENST_DATEI = 'cockpit-dienst.json';
 const SCHLUESSEL_DATEI = 'ticket-schluessel.json';
 
+/** 0.4.4: Stichwort der Erkennung für verschleierte oder unklare Befehle (ohne klaren Fund). */
+const VERSCHLEIERT = 'verschleierter Befehl';
 /** 0.4.3: Stichwörter, deren eindeutige Funde die Wache nicht bewacht (normales git push, git merge, gh pr merge). */
 const FREI = Object.freeze(['git push', 'git merge', 'gh pr merge']);
 
@@ -226,6 +231,7 @@ function pruefeZiele(ziele, cwd, orte, register, I) {
   if (!Array.isArray(ziele) || ziele.length === 0) return 'fehler';
   for (const z of ziele) {
     if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return 'kein_projekt';
+    if (z.unklar) return 'kein_projekt'; // 0.4.4: Ortswechsel mit unklarem Ziel (cd $X, cd ohne Ziel, popd)
     let basis = cwd, gitDir = null;
     for (const p of z.pfade || []) {
       let w = p.wert;
@@ -238,6 +244,45 @@ function pruefeZiele(ziele, cwd, orte, register, I) {
       if (p.schalter === '-C') basis = ort; else if (p.schalter === '--git-dir') gitDir = ort;
     }
     if (z.art === 'push' && !gitConfigSicher(basis, gitDir)) return 'git_einstellung';
+  }
+  return null;
+}
+
+/**
+ * Nachbesserung 0.4.4: Liegt ein (absoluter) Ort an einem gesperrten Ort? Gesperrt: `ortGesperrt` (sperr_ordner des Registers, auch über
+ * Links und Worktrees), ein Projekt mit gesperrtem Slug (zielSlug/SPERRE_FEST), ein versteckter Ordner im Heimatordner (`~/.ssh`,
+ * `~/.config` …) oder ein Ordner, dessen Name einen gesperrten Ort kodiert wie das Scratchpad von Claude Code
+ * (`/tmp/claude-1001/-home-ubuntu-finanzen…`: Ordnername beginnt mit `-` und enthält einen gesperrten Ort oder ein festes Sperrwort).
+ */
+function gesperrterOrt(ort, register, orte, I) {
+  if (I.ortGesperrt(ort, register, orte.heim)) return true;
+  const projekt = I.projektVonOrt(ort, register, orte.hq, orte.heim);
+  if (projekt !== null && I.zielSlug({ projekt, von: { cwd: null } }, register, orte.hq, orte.heim) !== projekt) return true;
+  const rel = path.relative(orte.heim, ort);
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel) && rel.split(path.sep).some((s) => s.startsWith('.'))) return true;
+  const kodiert = I.sperrOrte(register, orte.heim).map((s) => s.replace(/[^A-Za-z0-9]/g, '-'));
+  return ort.split(path.sep).some((seg) => seg.startsWith('-')
+    && (kodiert.some((k) => seg === k || seg.startsWith(k + '-')) || I.SPERRE_FEST.namen.some((re) => re.test(seg))));
+}
+
+/**
+ * Nachbesserung 0.4.4: Orte eines nur verschleierten Befehls: cwd und die festen Ziele von cd/pushd/-C (der Reihe nach aufgelöst).
+ * Relative Ziele ohne cwd und unklare Ziele lassen sich nicht auflösen und zählen nicht. Liefert 'kein_projekt', wenn einer davon
+ * gesperrt ist, sonst null.
+ */
+function pruefeGesperrt(ziele, cwd, register, orte, I) {
+  const start = typeof cwd === 'string' && path.isAbsolute(cwd) ? cwd : null;
+  if (start && gesperrterOrt(start, register, orte, I)) return 'kein_projekt';
+  for (const z of ziele) {
+    let basis = start;
+    for (const p of z.pfade || []) {
+      let w = p.wert;
+      if (p.tilde) { if (w !== '~' && !w.startsWith('~/')) { basis = null; continue; } w = path.join(orte.heim, w.slice(1)); }
+      if (!path.isAbsolute(w) && basis === null) continue;
+      const ort = path.resolve(basis || '/', w);
+      if (gesperrterOrt(ort, register, orte, I)) return 'kein_projekt';
+      if (p.schalter === '-C') basis = ort;
+    }
   }
   return null;
 }
@@ -262,8 +307,11 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
     const werkzeug = [path.join(orte.hq, 'tools', 'cockpit-inbox'), path.join(orte.hq, 'tools', 'cockpit-inbox.cjs')];
     // 0.4.3: Ist der Befehl nur dank FREI nicht bewacht, gilt das erst nach der Ortsprüfung unten (nur an einem Projekt-Ort).
     const ziele = [];
-    let treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug, frei: [...FREI], ziele });
+    let treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug, frei: [...FREI], ziele, ruhig: true });
     const frei = treffer === null;
+    // 0.4.4 (Entscheidung 20.11.2026, Unklar-Prüfung weg): nur „verschleierter Befehl“ ohne klaren Fund → wie ein freier Befehl nur
+    // noch die Ortsprüfung (cwd, cd-Ziele, Ziele freier Funde). Klare Funde gewinnen in `waehle` immer gegen verschleierte.
+    const ruhig = !frei && treffer.stichwort === VERSCHLEIERT;
     if (frei) treffer = T.bewacht(befehl, { heim: orte.heim, werkzeug });
     if (!treffer) return { entscheidung: null, grund: '' };
     stichwort = treffer.stichwort;
@@ -273,6 +321,16 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
     // Ohne die feste Sperre (SPERRE_FEST) oder die Ziel-Regel (zielSlug) aus cockpit-inbox.cjs gibt es kein Ticket: nachfragen.
     if (!I.SPERRE_FEST || !Array.isArray(I.SPERRE_FEST.slugs) || typeof I.zielSlug !== 'function') return frage('sperre_fehlt');
     const register = I.leseRegister(orte.register);
+    if (ruhig) {
+      // Nachbesserung 0.4.4 (20.11.2026): Nur verschleiert → ask nur an einem gesperrten Ort (cwd oder festes cd/pushd/-C-Ziel).
+      // Unbekannte Orte (/tmp, Scratchpad), unklare Ziele und ein fehlendes cwd sind kein Grund. Freie push/merge/gh-Funde im selben
+      // Befehl behalten die Projekt-Regel (unten über pruefeZiele).
+      if (typeof I.ortGesperrt !== 'function') return frage('sperre_fehlt');
+      const gesperrt = pruefeGesperrt(ziele, eingabe.cwd, register, orte, I);
+      if (gesperrt) return frage(gesperrt);
+      const gitZiele = ziele.filter((z) => z.art !== 'ort');
+      if (gitZiele.length === 0) return { entscheidung: null, grund: '' };
+    }
     const projekt = I.projektVonOrt(eingabe.cwd, register, orte.hq, orte.heim);
     // Dieselbe Sperre wie für Zustellung und Aufträge: ein gesperrter Slug (feste Liste ohne Groß-/Kleinschreibung,
     // Namensmuster, Repo in sperr_ordner) gilt nie als Projekt.
@@ -280,8 +338,8 @@ function entscheide(eingabe, orte, jetzt, hilfen) {
     // 0.4.3: freies push/merge an einem Projekt-Ort → keine Ausgabe (Schlüssel und Inbox werden nicht gebraucht).
     // Fix-Runde 1: Ziele (-C, --git-dir, --work-tree) ebenso nur an Projekt-Orten, bei Push die .git/config des Ziel-Repos ohne
     // Mirror, Force-Refspec, pushurl, sshCommand, hooksPath, !-Helfer und include.
-    if (frei) {
-      const grund = pruefeZiele(ziele, eingabe.cwd, orte, register, I);
+    if (frei || ruhig) {
+      const grund = pruefeZiele(ruhig ? ziele.filter((z) => z.art !== 'ort') : ziele, eingabe.cwd, orte, register, I);
       return grund ? frage(grund) : { entscheidung: null, grund: '' };
     }
     const schluessel = leseSchluessel(orte.schluesselDatei);

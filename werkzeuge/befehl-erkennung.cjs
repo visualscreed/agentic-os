@@ -57,6 +57,9 @@ const MUSTER = [
 const STICHWORT_VERSCHLEIERT = 'verschleierter Befehl';
 /** 0.4.3: Stichwort für einen Push, der auf GitHub etwas überschreibt oder löscht (nie frei, Aktion push wie bisher). */
 const STICHWORT_FORCE = 'git push --force/--delete';
+/** 0.4.4: Stichwörter nur mit Option `ruhig` (Deploy-Wache): Befehl über MAX_ZEICHEN bzw. Fehler in der Erkennung. */
+const STICHWORT_ZU_LANG = 'Befehl zu lang';
+const STICHWORT_FEHLER = 'Fehler der Erkennung';
 
 /** Ein einfacher Befehl besteht nur aus druckbarem ASCII (0x20–0x7E). */
 const NUR_ASCII = /^[\x20-\x7e]*$/;
@@ -1010,6 +1013,8 @@ function neuerKontext() {
     funde: [], woerter: [], budget: MAX_TEXTE, abbruch: false, definiert: false, kopie: false, gitPfad: false, ersetzt: false,
     /** 0.4.3 Fix-Runde 1: Der Befehl ändert Einstellungen, Umgebung, Ort oder `.git/` – dann ist kein Fund freigebbar. */
     gefaehrdet: false,
+    /** 0.4.4: Ortswechsel per cd/pushd mit festem Ziel (wie -C vor den folgenden git/gh), und ob ein Ortswechsel unklar ist. */
+    cdPfade: [], cdUnklar: false,
     /**
      * `freigebbar`: eindeutiger Fund von normalem git push, git merge oder gh pr merge (0.4.3, nur dann wirkt `frei`);
      * `ziel`: { art: 'push' | 'merge' | 'gh', pfade: [{ schalter, wert, tilde }] } für die Ortsprüfung der Wache.
@@ -1240,6 +1245,22 @@ function configPaar(rest) {
   return pos.length ? { schluessel: pos[0], wert: pos[1] || null } : null;
 }
 
+/**
+ * 0.4.4: Ziel von `cd`/`pushd` als Pfad wie bei -C ({ schalter: '-C', wert, tilde }) oder null, wenn es nicht fest ist:
+ * genau ein Wort nach `-P`/`-L`/`--`, ohne Variable, Ersetzung oder Glob, nicht `-`; `~` nur ungequotet vorn.
+ */
+function cdZiel(argObjs) {
+  let k = 0;
+  while (k < argObjs.length && ['-P', '-L', '-e', '--'].includes(argObjs[k].wert)) k += 1;
+  const rest = argObjs.slice(k);
+  if (rest.length !== 1) return null;
+  const x = rest[0];
+  if (!festesWort(x) || x.wert === '' || x.wert === '-' || /^[-+]/.test(x.wert)) return null;
+  const tilde = (x.roh || '').startsWith('~');
+  if (!tilde && x.wert.startsWith('~')) return null;
+  return { schalter: '-C', wert: x.wert, tilde };
+}
+
 /** Liest `git remote …` nur (`git remote`, `-v`, `show`, `get-url`)? Im Zweifel nein. */
 function remoteLiest(rest) {
   const pos = rest.filter((x) => !x.wert.startsWith('-')).map((x) => x.wert);
@@ -1323,8 +1344,9 @@ function pruefeGit(args, meta, tiefe, ctx, kontext, umfeld) {
     return a.schlicht && (!ziel || !a.positionen.length || REMOTE_NAME.test(a.positionen[0].wert));
   };
   if (u === 'push' && pushUeberschreibt(args.slice(j + 1))) return fundVon(ctx, STICHWORT_FORCE);
-  if (GIT_PUSH_UNTERBEFEHLE.has(u)) return fundVon(ctx, 'git push', u === 'push' && eindeutig(PUSH_SCHALTER, true), { art: 'push', pfade });
-  if (u === 'merge') return fundVon(ctx, 'git merge', eindeutig(MERGE_SCHALTER, false), { art: 'merge', pfade });
+  const zielPfade = pfade && [...ctx.cdPfade, ...pfade]; // 0.4.4: cd/pushd davor zählt wie -C
+  if (GIT_PUSH_UNTERBEFEHLE.has(u)) return fundVon(ctx, 'git push', u === 'push' && eindeutig(PUSH_SCHALTER, true), { art: 'push', pfade: zielPfade });
+  if (u === 'merge') return fundVon(ctx, 'git merge', eindeutig(MERGE_SCHALTER, false), { art: 'merge', pfade: zielPfade });
   if (unsauber(unter) || /['"]/.test(unter.roh || '') || !/^[a-z][a-z0-9-]*$/.test(u)) {
     // Unterbefehl aus Variable, Glob, Klammer, $'…' oder Quoting: nicht sicher erkennbar
     const t = entschaerft(u);
@@ -1401,7 +1423,7 @@ function pruefeGh(args, ctx, umfeld) {
     // 0.4.3: eindeutig wie bei git (umfeld, Unterbefehl wörtlich, bekannte Schalter, höchstens ein fester PR-Bezug)
     const a = schlichteArgumente(args.filter((x) => !unter.includes(x)), GH_MERGE_SCHALTER);
     return fundVon(ctx, 'gh pr merge', umfeld === true && unter.every((x) => x.roh === x.wert) && unter[1].wert === 'merge' && a.schlicht && a.positionen.length <= 1,
-      { art: 'gh', pfade: [] });
+      { art: 'gh', pfade: [...ctx.cdPfade] });
   }
   if (unter[0] && unter[0].wert === 'repo' && unter[1] && unter[1].wert === 'set-default') ctx.gefaehrdet = true; // Fix-Runde 1: anderes Standard-Repo
   if (unter[0] && unter[0].wert === 'workflow' && unter[1] && unter[1].wert === 'run') return fundVon(ctx, 'GitHub-Workflow');
@@ -1520,7 +1542,13 @@ function pruefeBefehl(woerter, meta, kontext, tiefe, ctx, fremd) {
   const argObjs = woerter.slice(idx.i + 1);
   const args = argObjs.map((w) => w.wert);
   // Fix-Runde 1: Ortswechsel und exportierte Variablen im selben Befehl → kein Push oder Merge ist freigebbar
-  if (['cd', 'pushd', 'popd', 'export'].includes(name)) ctx.gefaehrdet = true;
+  // 0.4.4: cd/pushd mit genau einem festen Ziel gilt wie -C vor den folgenden git- und gh-Befehlen (die Wache prüft das Ziel).
+  if (name === 'cd' || name === 'pushd') {
+    const ziel = cdZiel(argObjs);
+    if (ziel) ctx.cdPfade.push(ziel); else { ctx.gefaehrdet = true; ctx.cdUnklar = true; }
+  }
+  if (name === 'popd') { ctx.gefaehrdet = true; ctx.cdUnklar = true; }
+  if (name === 'export') ctx.gefaehrdet = true;
   if (['declare', 'typeset', 'local', 'readonly'].includes(name) && args.some((a) => /^-[A-Za-z]*x/.test(a))) ctx.gefaehrdet = true;
   if (name === 'set' && args.some((a) => /^-[A-Za-z]*a/.test(a) || a === 'allexport')) ctx.gefaehrdet = true;
   const ohneMeta = { stdin: [], pipeIn: false, pipeVon: null, eingabe: false, roh: '' };
@@ -1688,10 +1716,15 @@ function waehle(funde, text, frei, ziele) {
  * `optionen.frei` (0.4.3, nur die Deploy-Wache): Stichwörter, deren eindeutige Funde nicht zählen ('git push', 'git merge', 'gh pr merge').
  * `optionen.ziele` (Array, wird gefüllt): Ziele der übergangenen Funde ({ art, pfade }); die Wache prüft damit den Ort selbst.
  * Ändert der Befehl Einstellungen, Umgebung, Ort oder `.git/` (ctx.gefaehrdet, Fix-Runde 1), wirkt `frei` nicht.
+ * `optionen.ruhig` (0.4.4, nur die Deploy-Wache): `ziele` bekommt vorn den Ort des Befehls ({ art: 'ort', pfade, unklar }: cd/pushd mit
+ * festem Ziel, unklar bei cd mit Variable, ohne Ziel oder popd). Zu lange Befehle und Fehler der Erkennung liefern dann eigene
+ * Stichwörter („Befehl zu lang“, „Fehler der Erkennung“) statt „verschleierter Befehl“, damit die Wache sie nie als nur unklar behandelt.
  */
 function erkenne(befehl, optionen) {
   if (typeof befehl !== 'string' || befehl.trim() === '') return null;
-  if (befehl.length > MAX_ZEICHEN) return { stichwort: STICHWORT_VERSCHLEIERT, aktion: /\bgit\b/i.test(befehl) ? 'push' : 'deploy' };
+  const ruhig = optionen !== null && typeof optionen === 'object' && optionen.ruhig === true;
+  if (befehl.length > MAX_ZEICHEN) return ruhig ? { stichwort: STICHWORT_ZU_LANG, aktion: 'deploy' }
+    : { stichwort: STICHWORT_VERSCHLEIERT, aktion: /\bgit\b/i.test(befehl) ? 'push' : 'deploy' };
   const frei = optionen !== null && typeof optionen === 'object' && Array.isArray(optionen.frei)
     ? optionen.frei.filter((x) => typeof x === 'string' && x !== STICHWORT_VERSCHLEIERT) : [];
   const ctx = neuerKontext();
@@ -1703,8 +1736,10 @@ function erkenne(befehl, optionen) {
     if (ctx.ersetzt && wertQuelle(befehl)) ctx.verschleiert(bezug(lesartenVon(befehl).texte).aktion || '');
     if (frei.length && lesartenVon(befehl).lesarten.some((x) => GIT_ORDNER.test(x))) ctx.gefaehrdet = true;
     const ziele = optionen !== null && typeof optionen === 'object' && Array.isArray(optionen.ziele) ? optionen.ziele : null;
+    if (ruhig && ziele) ziele.push({ art: 'ort', pfade: [...ctx.cdPfade], unklar: ctx.cdUnklar });
     return waehle(ctx.funde, befehl, ctx.gefaehrdet ? [] : frei, ziele);
   } catch {
+    if (ruhig) return { stichwort: STICHWORT_FEHLER, aktion: 'deploy' };
     try { return analyse(befehl).treffer; } catch { return { stichwort: STICHWORT_VERSCHLEIERT, aktion: 'deploy' }; }
   }
 }
@@ -1724,6 +1759,6 @@ function einfacheZerlegung(befehl) {
 }
 
 module.exports = {
-  erkenne, einfacheZerlegung, analyseStreng: analyse, STICHWORT_VERSCHLEIERT, STICHWORT_FORCE,
+  erkenne, einfacheZerlegung, analyseStreng: analyse, STICHWORT_VERSCHLEIERT, STICHWORT_FORCE, STICHWORT_ZU_LANG, STICHWORT_FEHLER,
   NUR_ASCII, ZUWEISUNG, VORSATZ, INTERPRETER, basis,
 };

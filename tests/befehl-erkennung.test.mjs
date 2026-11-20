@@ -468,3 +468,36 @@ test('0.4.3 Fix-Runde 1: git config mit Programm-Einstellung ist bewacht wie git
     assert.equal(T.bewacht(b).stichwort, 'Netlify', 'Deploy im Wert wird gefunden: ' + b);
   for (const b of CONFIG_HARMLOS) assert.equal(T.bewacht(b), null, 'frei: ' + b);
 });
+
+// ───────────── 0.4.4: Option ruhig (Entscheidung 20.11.2026: Unklar-Prüfung in der Wache weg) ─────────────
+
+test('0.4.4: ruhig meldet zusätzlich den Ort (cd/pushd) als Ziel art ort; unklarer Ortswechsel → unklar', () => {
+  const lauf = (b) => { const ziele = []; const r = E.erkenne(b, { frei: FREI, ziele, ruhig: true }); return { r, ziele }; };
+  assert.deepEqual(lauf('S=/tmp/x; php $S/run.php').ziele, [{ art: 'ort', pfade: [], unklar: false }]);
+  assert.deepEqual(lauf('cd ~/projects/x && git push'), { r: null, ziele: [{ art: 'ort', pfade: [{ schalter: '-C', wert: '~/projects/x', tilde: true }], unklar: false },
+    { art: 'push', pfade: [{ schalter: '-C', wert: '~/projects/x', tilde: true }] }] });
+  for (const b of ['cd $D && php $S/x', 'cd && php $S/x', 'popd; php $S/x', 'pushd; php $S/x', 'cd a b; php $S/x'])
+    assert.equal(lauf(b).ziele.find((z) => z.art === 'ort').unklar, true, b);
+  // ohne ruhig: kein Ziel art ort (Ergebnis wie 0.4.3)
+  const ziele = []; E.erkenne('cd ~/projects/x && git push', { frei: FREI, ziele });
+  assert.deepEqual(ziele.map((z) => z.art), ['push']);
+});
+
+test('0.4.4: klare Funde gewinnen immer gegen verschleierte (waehle), auch mit frei und ruhig', () => {
+  for (const [b, stichwort] of [['x=netlify; $x deploy --prod', 'Netlify'], ['netlify deploy --prod; eval "$X"', 'Netlify'], ['eval "$X"; lftp host', 'FTP'],
+    ['rsync -a d h:/w && echo bmV0 | base64 -d | sh', 'rsync'], ['scp a h:/b; $CMD', 'scp'], ['vercel --prod; eval "$X"', 'Vercel'], ['./deploy.sh; eval "$X"', 'deploy'],
+    ['curl -X POST https://api.cloudflare.com/client/v4/accounts/a/pages/projects/p/deployments; eval "$X"', 'Deploy-API'], ['git push --force; eval "$X"', FORCE],
+    ['claude -p x --dangerously-skip-permissions; eval "$X"', 'Kind-Claude'], ['node server/cli.mjs einladung x; eval "$X"', 'Cockpit-Passkey'],
+    ['git pu""sh --force', FORCE], ["git config credential.helper '!npx netlify deploy --prod;:' && eval \"$X\"", 'Netlify']]) {
+    for (const o of [undefined, { frei: FREI }, { frei: FREI, ziele: [], ruhig: true }]) assert.equal(E.erkenne(b, o)?.stichwort, stichwort, b + ' ' + JSON.stringify(o));
+  }
+  // nur Verschleiertes: verschleierter Befehl
+  for (const b of ['S=/tmp/x; php $S/run.php', 'echo bmV0bGlmeQ== | base64 -d | sh', 'eval "$X"'])
+    assert.equal(E.erkenne(b, { frei: FREI, ziele: [], ruhig: true })?.stichwort, 'verschleierter Befehl', b);
+});
+
+test('0.4.4: mit ruhig ergeben zu lange Befehle ein eigenes Stichwort (Fehler, nie frei); ohne ruhig wie bisher', () => {
+  const lang = 'git status ' + 'x'.repeat(40 * 1024);
+  assert.deepEqual(E.erkenne(lang, { frei: FREI, ziele: [], ruhig: true }), { stichwort: 'Befehl zu lang', aktion: 'deploy' });
+  assert.equal(E.erkenne(lang).stichwort, 'verschleierter Befehl');
+});

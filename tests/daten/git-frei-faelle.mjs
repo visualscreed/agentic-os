@@ -36,6 +36,13 @@ export const FREI_MIT_ZIEL = [
   ['git --work-tree=/tmp push', [{ art: 'push', pfade: [{ schalter: '--work-tree', wert: '/tmp', tilde: false }] }]],
   ['git -C a -C b merge feat/x', [{ art: 'merge', pfade: [{ schalter: '-C', wert: 'a', tilde: false }, { schalter: '-C', wert: 'b', tilde: false }] }]],
   ['git push && gh pr merge 3 --squash', [{ art: 'push', pfade: [] }, { art: 'gh', pfade: [] }]],
+  // 0.4.4: cd/pushd mit festem Ziel gilt wie ein -C-Pfad vor allen folgenden git- und gh-Befehlen
+  ['cd ~/gesperrt/repo && git push', [{ art: 'push', pfade: [{ schalter: '-C', wert: '~/gesperrt/repo', tilde: true }] }]],
+  ['pushd /tmp/r; git push', [{ art: 'push', pfade: [{ schalter: '-C', wert: '/tmp/r', tilde: false }] }]],
+  ['cd web && cd ../x && git -C y merge feat/x', [{ art: 'merge', pfade: [{ schalter: '-C', wert: 'web', tilde: false },
+    { schalter: '-C', wert: '../x', tilde: false }, { schalter: '-C', wert: 'y', tilde: false }] }]],
+  ['git push; cd /tmp/x', [{ art: 'push', pfade: [] }]],
+  ['cd -P /tmp/x && gh pr merge 3 --squash', [{ art: 'gh', pfade: [{ schalter: '-C', wert: '/tmp/x', tilde: false }] }]],
 ];
 
 /** Mit `frei` weiter bewacht: [Befehl, erwartetes Stichwort oder null (= irgendein Stichwort)]. */
@@ -89,7 +96,9 @@ export const BEWACHT_BEFEHLE = [
   ["git config merge.x.driver 'netlify deploy' && git merge feat/x", null],
   ["export GIT_EDITOR='scp a h:/b;:'; git merge -e feat/x", null],
   // Fix-Runde 1, Punkt 3: Ort im Befehl gewechselt
-  ['cd ~/gesperrt/repo && git push', null], ['pushd /tmp/r; git push', null], ['popd; git push', null], ['git -C "$DIR" push', null],
+  // 0.4.4: `cd`/`pushd` mit festem Ziel stehen jetzt in FREI_MIT_ZIEL (die Wache prüft das Ziel); offen bleibt der Ort hier:
+  ['cd $D && git push', null], ['cd && git push', null], ['cd - && git push', null], ['popd; git push', null], ['pushd; git push', null],
+  ['git -C "$DIR" push', null],
   ['git --git-dir=/tmp/r/.git push', null], ['export GIT_DIR=~/gesperrt/repo/.git; git push', null], ['git -C ~$NUTZER/x push', null],
   // Fix-Runde 1, Punkt 4: Ziel ist kein Remote-Name
   ['git push d.git main', null], ['git push ./repo main', null], ['git push ~/repo main', null], ['git push origin.x main', null],

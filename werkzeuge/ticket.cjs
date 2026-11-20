@@ -120,14 +120,14 @@ function werkzeugAufruf(befehl, ausnahme) {
  * Verschleierte Befehle gelten im Zweifel als bewacht (Stichwort „verschleierter Befehl“, Aktion vermutet).
  * Mit `ausnahme` ist ein einfacher Aufruf des installierten cockpit-inbox ausgenommen (F3).
  * `ausnahme.frei` (0.4.3, nur die Deploy-Wache): Stichwörter wie 'git push', deren eindeutige Funde nicht zählen (E.erkenne);
- * `ausnahme.ziele` (Array) bekommt deren Ziele ({ art, pfade }) für die Ortsprüfung der Wache.
+ * `ausnahme.ziele` (Array) bekommt deren Ziele ({ art, pfade }) für die Ortsprüfung der Wache; `ausnahme.ruhig` (0.4.4) siehe E.erkenne.
  * Ohne `frei` (Tickets, cockpit-inbox, inbox-kontext, Server) bleibt die Erkennung wie vor 0.4.3.
  */
 function bewacht(befehl, ausnahme) {
   if (typeof befehl !== 'string' || befehl.trim() === '') return null;
   if (ausnahme !== undefined && werkzeugAufruf(befehl, ausnahme)) return null;
   return E.erkenne(befehl, istObjekt(ausnahme) && Array.isArray(ausnahme.frei)
-    ? { frei: ausnahme.frei, ziele: Array.isArray(ausnahme.ziele) ? ausnahme.ziele : undefined } : undefined);
+    ? { frei: ausnahme.frei, ziele: Array.isArray(ausnahme.ziele) ? ausnahme.ziele : undefined, ruhig: ausnahme.ruhig === true } : undefined);
 }
 
 /**
