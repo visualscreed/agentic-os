@@ -112,7 +112,9 @@ async function aufnahme(name, z, v) {
   if (z.projekt) {
     if (!drei) { await page.click(`.orb[data-id="${z.projekt}"]`); await page.waitForSelector('.sheet.is-open .sheet__body', { timeout: 8000 }); await schlaf(600); }
     else {
-      await page.click(`.o3tag[data-id="${z.projekt}"]`); await schlaf(300); await fest(page, 3000);
+      const da = await page.evaluate((sl) => [...document.querySelectorAll('.o3tag')].map((x) => x.dataset.id + ':' + x.getClientRects().length).join(' ') + ' | ' + sl, z.projekt);
+      console.log('    Etiketten: ' + da);
+      await page.locator(`.o3tag[data-id="${z.projekt}"]`).first().click({ force: true, timeout: 60000 }); await schlaf(300); await fest(page, 3000);
       if (!v.breit) { await page.click(`.o3tag[data-id="${z.projekt}"]`); await page.waitForSelector('.sheet.is-open .sheet__body', { timeout: 8000 }); }
       await schlaf(800);
     }
