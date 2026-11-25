@@ -48,18 +48,20 @@
    das Ziehen noch das Einrasten je Bild neu aus. Versatz in halb = Höhe − 47 % der Bühne, mit Höhe = 100 % − 8 px − Safe Area oben:
    53 % der eigenen Höhe − 0,47 × (8 px + Safe Area). Der unten abgeschnittene Teil liegt in halb außerhalb (Inhalt scrollt dort nicht).
    is-zu: Wisch nach unten schließt (S2), das Blatt fährt vor dem Schließen ganz nach unten weg.
-   touch-action: none am Blatt, pan-y nur im Inhalt: Ein Wisch auf Griff, Kopf oder Aktionen kann die Seite dahinter nicht scrollen.
+   touch-action am Blatt nur pinch-zoom (kein Schieben), pan-y nur im Inhalt: Ein Wisch auf Griff, Kopf oder Aktionen kann die Seite
+   dahinter nicht scrollen. Pinch-Zoom muss das Blatt selbst auch zulassen, weil der Browser touch-action fürs Zoomen bis zum Dokument schneidet (K4).
    Projekt-Blatt (Ablage, 2D und zweites Tippen): dieselbe Sperre; nur der Inhalt scrollt. */
 @media (max-width: 899.98px) {
   .fokus {
     --blatt-y: calc(53% - .47 * (8px + env(safe-area-inset-top, 0px)));
     height: calc(100% - 8px - env(safe-area-inset-top, 0px)); transform: translateY(var(--blatt-y));
-    touch-action: none; overscroll-behavior: contain; transition: transform .36s var(--ease); animation-name: fokusInBlatt;
+    touch-action: pinch-zoom; overscroll-behavior: contain; transition: transform .36s var(--ease); animation-name: fokusInBlatt;
   }
   .fokus.is-voll { --blatt-y: 0px; }
   .fokus.is-zu { --blatt-y: 100%; transition-duration: .26s; }
   .fokus.is-drag { transition: none; }
-  .fokus .fokus__liste { touch-action: pan-y; overscroll-behavior: contain; }
+  /* K4 (Review): Pinch-Zoom im Inhalt erlaubt; zwei Finger gehören nie der Geste (FokusKarte), die Seite scrollt weiter nicht */
+  .fokus .fokus__liste { touch-action: pan-y pinch-zoom; overscroll-behavior: contain; }
   .fokus.is-voll .fokus__x { display: grid; }
   /* S1: Griff als Knopf mit 44 px hoher Tippfläche; er liegt über dem oberen Rand des Kopfs, der Platz im Ablauf bleibt wie vorher (13 px) */
   .fokus__grip { position: relative; z-index: 1; display: flex; justify-content: center; align-items: flex-start; flex: none; width: 120px; height: 44px; margin: 0 auto -31px; padding: 8px 0 0; border-radius: 14px; background: none; opacity: 1; touch-action: none; -webkit-tap-highlight-color: transparent; }
