@@ -4,13 +4,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Lauf } from '../api/typen';
 import { useDaten, useKern } from '../data/Daten';
-import { IN_ARBEIT, kurzName, laufTexte } from '../data/projekte';
+import { IN_ARBEIT, kurzName, laufTexte, weitere } from '../data/projekte';
 import { href } from '../lib/router';
 import { Icon } from './Icon';
 import { ZielMarke } from './arbeiten/basis';
 
-/** Dauer der Ein- und Ausblendung beim Start bzw. Ende eines Laufs (gleich in CSS: --lauf-uebergang) */
-const UEBERGANG_MS = 600;
+/** Rückfall für das Ende eines Laufs, falls animationend nicht kommt (CSS-Übergang 600 ms, ein Bild Verzug) */
+const RUECKFALL_MS = 700;
 
 /**
  * Lauf-Ring: liegt um Scheibe bzw. Kern. Steht beim ersten Erscheinen sofort da (kein „Start“ beim Laden); wechselt `an` später,
@@ -23,13 +23,17 @@ export function LaufRing({ an, phase = 0, className = '' }: { an: boolean; phase
   useEffect(() => {
     if (erst.current) { erst.current = false; return; }
     if (an) { setStufe('ein'); return; }
+    // Ruhefassung: sofort weg (kein Übergang, SPEC §7)
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { setStufe('aus'); return; }
     setStufe((s) => (s === 'aus' ? 'aus' : 'weg'));
-    const t = window.setTimeout(() => setStufe('aus'), UEBERGANG_MS);
+    // Entfernt wird erst am Ende der Ausblendung (onAnimationEnd); der Rückfall greift, falls das Ereignis ausbleibt
+    const t = window.setTimeout(() => setStufe((s) => (s === 'weg' ? 'aus' : s)), RUECKFALL_MS);
     return () => window.clearTimeout(t);
   }, [an]);
   if (stufe === 'aus') return null;
   return (
-    <span className={`lauf-ring${stufe === 'ein' ? ' is-ein' : ''}${stufe === 'weg' ? ' is-weg' : ''}${className ? ' ' + className : ''}`} style={{ ['--lauf-phase' as string]: String(phase) }} aria-hidden="true">
+    <span className={`lauf-ring${stufe === 'ein' ? ' is-ein' : ''}${stufe === 'weg' ? ' is-weg' : ''}${className ? ' ' + className : ''}`} style={{ ['--lauf-phase' as string]: String(phase) }} aria-hidden="true"
+      onAnimationEnd={(e) => { if (e.target === e.currentTarget && stufe === 'weg') setStufe('aus'); }}>
       <span className="lauf-ring__k" />
     </span>
   );
@@ -58,7 +62,7 @@ function LaufZeilen({ laeufe }: { laeufe: readonly Lauf[] }) {
       {laeufe.slice(0, 3).map((x, i) => { const t = laufTexte(x, jetzt); return (
         <li key={i} className="laufl__z"><span className="laufl__ic" aria-hidden="true"><LaufZeichen size={16} /></span><span className="laufl__b"><span className="laufl__t">{t.t}</span><span className="laufl__m">{t.m}</span></span></li>
       ); })}
-      {laeufe.length > 3 && <li className="laufl__z laufl__z--mehr"><span className="laufl__m">und {laeufe.length - 3} weitere</span></li>}
+      {laeufe.length > 3 && <li className="laufl__z laufl__z--mehr"><span className="laufl__m">und {weitere(laeufe.length - 3)}</span></li>}
     </ul>
   );
 }
@@ -98,7 +102,9 @@ export function InArbeitListe() {
       <div className="unterw__l">
         {orte.map((o) => {
           const erster = o.laeufe?.[0]; const t = erster ? laufTexte(erster, jetzt) : null;
-          const meta = t ? `${t.t} · ${t.m}${o.laeufe && o.laeufe.length > 1 ? ` · +${o.laeufe.length - 1} ${o.laeufe.length > 2 ? 'weitere' : 'weiterer'}` : ''}` : IN_ARBEIT;
+          const mehr = o.laeufe && o.laeufe.length > 1 ? o.laeufe.length - 1 : 0;
+          // „+1 weiterer“ bricht nie allein um (Design-Review 5)
+          const meta = t ? <>{`${t.t} · ${t.m}`}{mehr > 0 && <>{' · '}<span className="inarb__mehr">+{weitere(mehr)}</span></>}</> : IN_ARBEIT;
           const innen = <><ZielMarke ziel={o.slug} size={28} /><span className="unterw__b"><span className="unterw__t">{o.name}</span><span className="unterw__m">{meta}</span></span></>;
           return o.slug === 'hq'
             ? <div key={o.slug} className="unterw__z inarb__z">{innen}</div>
