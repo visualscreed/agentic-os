@@ -125,6 +125,16 @@ pre { margin: 0 0 12px; padding: 14px; border-radius: var(--r-m); background: va
 .answer { display: grid; gap: 4px; padding: 16px; border-radius: var(--r-l); background: var(--s-bereit-soft); border: 1px solid color-mix(in srgb, var(--s-bereit) 40%, transparent); } .answer small { font-size: 13px; color: var(--ink-2); }
 .attach { display: grid; gap: 8px; } .attach__item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--r-m); background: var(--panel); border: 1px solid var(--line); min-height: 64px; } .attach__item--off { border-style: dashed; color: var(--ink-3); }
 .attach__name { font-family: var(--mono); font-size: 13px; word-break: break-all; } .attach__sub { font-size: 13px; color: var(--ink-3); }
+/* Teilen/Herunterladen (Anhänge, Datei-Ansicht): Link und Knopf nebeneinander, Knopf mit 44 px Tippfläche */
+.attach__item--teilen { padding: 0 10px 0 0; gap: 4px; }
+.attach__link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 4px 10px 12px; min-height: 62px; border-radius: var(--r-m); }
+.teilen-wrap { display: contents; }
+.btn.teilen--symbol { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 14px; }
+.btn.teilen--fehler { color: var(--s-fehler-ink); border-color: color-mix(in srgb, var(--s-fehler-ink) 45%, transparent); }
+.spinner.teilen__spinner { width: 16px; height: 16px; border-color: color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; }
+.actionbar__main { gap: 8px; }
+.actionbar__main > .teilen:not(:first-child), .actionbar__main > .teilen-wrap:not(:first-child) > .teilen { flex: 0 0 auto; } .actionbar__main:has(.teilen) .btn { white-space: nowrap; }
+@media (max-width: 519.98px) { .nur-breit { display: none; } }
 .tl { position: relative; display: grid; gap: 14px; padding-left: 22px; } .tl::before { content: ''; position: absolute; left: 5px; top: 8px; bottom: 8px; width: 1px; background: var(--line-strong); opacity: .6; }
 .tl li { position: relative; font-size: 15px; } .tl li::before { content: ''; position: absolute; left: -22px; top: 7px; width: 11px; height: 11px; border-radius: 50%; background: var(--bg); border: 2px solid var(--line-strong); } .tl li:last-child::before { background: var(--s-wartet); border-color: var(--s-wartet); box-shadow: 0 0 10px var(--s-wartet); }
 .tl small { display: block; color: var(--ink-3); font-size: 13px; }
