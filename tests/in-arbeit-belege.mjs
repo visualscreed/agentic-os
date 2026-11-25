@@ -10,7 +10,8 @@
 //
 // Aufruf:  npm run build && ORBIT_PRUEF=1 npm --prefix web run build
 //          PW_DIR=$PWD/.tmp/pw CHROME_PATH=<chromium> node tests/in-arbeit-belege.mjs docs/belege/2026-11-25-in-arbeit [--nur a,b]
-//               [--breiten 390,1440] [--stimmung dunkel|hell]
+//               [--breiten 390,1440] [--stimmung dunkel|hell] [--weiter]
+//   --weiter: vorhandene Bilder überspringen (nach einem Abbruch), Prüfwerte werden ergänzt
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -95,10 +96,13 @@ const pw = createRequire(path.join(path.resolve(process.env.PW_DIR || '.tmp/pw')
 const CHROME = process.env.CHROME_PATH || path.join(process.env.HOME, '.hermes/tools/chromium-1208/chrome-linux/chrome');
 const browser = await pw.chromium.launch({ executablePath: CHROME, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-gpu-compositing', '--force-color-profile=srgb', '--hide-scrollbars', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] });
 
-const pruef = {};
+const WEITER = process.argv.includes('--weiter');
+const PRUEF_DATEI = path.join(ORDNER, 'pruefung.json');
+const pruef = WEITER && fs.existsSync(PRUEF_DATEI) ? JSON.parse(fs.readFileSync(PRUEF_DATEI, 'utf8')) : {};
 const kern = async (inst) => (await fetch(inst.origin.replace('localhost', '127.0.0.1') + '/api/kern', { headers: inst.kopf })).json();
 
 async function aufnahme(name, z, v) {
+  if (WEITER && fs.existsSync(path.join(ORDNER, `${v.w}_${name}${v.hell ? '-hell' : ''}.png`))) return;
   const inst = z.inst || s;
   const drei = !z.zwei;
   const q = await oeffne(browser, inst, { width: v.w, height: v.h, dpr: v.breit ? 1 : 2, hell: v.hell, ruhig: Boolean(z.ruhig), pfad: drei ? '/?tier=mittel&adapt=0' : '/', ...(v.breit ? {} : { ua: IPHONE }) });
@@ -122,7 +126,7 @@ async function aufnahme(name, z, v) {
     await schlaf(400);
   }
   const datei = path.join(ORDNER, `${v.w}_${name}${v.hell ? '-hell' : ''}.png`);
-  await page.screenshot({ path: datei });
+  await page.screenshot({ path: datei, timeout: 180000 });
   // Prüfwerte aus dem DOM (nur sichtbare Elemente)
   const dom = await page.evaluate(() => {
     const sicht = (sel) => [...document.querySelectorAll(sel)].filter((x) => x.getClientRects().length && getComputedStyle(x).display !== 'none' && getComputedStyle(x).visibility !== 'hidden');
@@ -157,7 +161,7 @@ try {
     for (const hell of STIMMUNGEN) for (const [w, h] of BREITEN) await aufnahme(name, z, { w, h, hell, breit: w >= 900 });
   }
 } finally {
-  fs.writeFileSync(path.join(ORDNER, 'pruefung.json'), JSON.stringify(pruef, null, 1));
+  fs.writeFileSync(PRUEF_DATEI, JSON.stringify(pruef, null, 1));
   await browser.close();
   for (const i of [...instanzen].reverse()) await i.stopp();
 }
