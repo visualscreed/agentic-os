@@ -14,6 +14,8 @@
 // voll + langer schneller Wisch schließt direkt), S1 Griff antippbar und per Tastatur, S3 Stufen über transform (Höhe bleibt gleich,
 // beim Ziehen kein Layout je Bild), K2 Stillhalten vor dem Loslassen zählt nicht als Wurf, K3 Tippen mit Zittern startet keinen Zug.
 // Messgröße „sicht“: sichtbarer Teil des Blatts in der Bühne (das Blatt hat immer volle Höhe und wird verschoben).
+// Code-Review 25.11.2026 (Teil review): F1 zweiter Finger während eines Zugs, R1 Projektwechsel während des Schließens, K1 Stufe beim
+// Projektwechsel vor dem ersten Bild zurück, K4 Pinch-Zoom im Inhalt; Teil review-desktop: R2 Touch-Hörer nur unter 900 px.
 // Teile: handy (390 × 844 und 375 × 667, Dunkel und Hell), heute (Blatt „Lage und Inbox“ ohne offenes Projekt), desktop (1440 × 900
 // unverändert), ruhig (prefers-reduced-motion: Stufenwechsel ohne Übergang), blatt2d (Projekt-Blatt im 2D-Rückfall gibt nichts an die Seite).
 import fs from 'node:fs';
@@ -315,6 +317,81 @@ async function blatt2d(browser, s) {
   } finally { await ctx.close(); }
 }
 
+// ---------- Code-Review: F1, R1, K1, K4 (390 × 844) und R2 (1440 ↔ 390) ----------
+const dokHoerer = async (cdp, art) => {
+  const { result } = await cdp.send('Runtime.evaluate', { expression: 'document' });
+  const { listeners } = await cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId });
+  return listeners.filter((l) => l.type === art && !l.passive).length;
+};
+const blattZustand = (page) => page.evaluate(() => { const f = document.querySelector('.fokus'); return f && { drag: f.classList.contains('is-drag'), zu: f.classList.contains('is-zu'), voll: f.classList.contains('is-voll'), inline: f.style.transform || '' }; });
+async function review(browser, s) {
+  console.log('\nCode-Review: zweiter Finger, Projektwechsel, Pinch (390 × 844)');
+  const { page, ctx, konsole } = await oeffne(browser, s, { width: 390, height: 844 });
+  try {
+    await dreiD(page); await fokusOeffnen(page);
+    const cdp = await ctx.newCDPSession(page);
+    const a = await lage(page); const x = 117; const y = a.kopf.oben + 20;
+    // F1: Finger A zieht nach oben, Finger B kommt dazu, A zieht weiter, beide los
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 0 }] });
+    for (let i = 1; i <= 8; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - 20 * i, id: 0 }] }); await schlaf(16); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y - 160, id: 0 }, { x: 300, y: y + 120, id: 1 }] });
+    const mitte = await blattZustand(page);
+    for (let i = 1; i <= 4; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - 160 - 20 * i, id: 0 }, { x: 300, y: y + 120 + 10 * i, id: 1 }] }); await schlaf(16); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await schlaf(900);
+    const f1 = await blattZustand(page); const f1l = await lage(page);
+    pruefe(mitte?.drag && f1 && !f1.drag && !f1.inline && f1.voll && f1l.scrollY === a.scrollY, `review: F1: zweiter Finger während des Zugs wird übergangen, der erste zieht zu Ende (beim 2. Finger is-drag: ${mitte?.drag}; danach is-drag: ${f1?.drag}, Inline-transform: „${f1?.inline}“, voll: ${f1?.voll})`);
+    // F1: Abbruch (touchcancel) mitten im Zug: aufräumen und in die Stufe einrasten
+    await page.focus('.fokus__grip'); await page.keyboard.press('Enter'); await schlaf(900); // zurück auf halb
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 0 }] });
+    for (let i = 1; i <= 6; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - 25 * i, id: 0 }] }); await schlaf(16); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); await schlaf(900);
+    const f1c = await blattZustand(page); const f1cl = await lage(page);
+    pruefe(f1c && !f1c.drag && !f1c.inline && !f1c.voll && Math.abs(f1cl.sicht - a.sicht) <= 2, `review: F1: abgebrochener Zug räumt auf und rastet in die Stufe ein (is-drag: ${f1c?.drag}, Inline: „${f1c?.inline}“, sichtbar ${f1cl.sicht})`);
+    // K1: Projektwechsel aus voll: schon im ersten Bild halb
+    const ids = await page.evaluate(() => [...document.querySelectorAll('.o3tag[data-id]')].map((e) => e.dataset.id));
+    const anderes = ids.find((i) => i !== 'alpha');
+    await page.focus('.fokus__grip'); await page.keyboard.press('Enter'); await schlaf(900); // voll
+    const k1 = await page.evaluate((id) => new Promise((ok) => { document.querySelector(`.o3tag[data-id="${id}"]`).click(); requestAnimationFrame(() => ok(document.querySelector('.fokus')?.classList.contains('is-voll'))); }), anderes);
+    await schlaf(900);
+    pruefe(!!anderes && k1 === false, `review: K1: Wechsel auf ein anderes Projekt („${anderes}“) aus voll ist schon im ersten Bild halb (is-voll im ersten Bild: ${k1})`);
+    // R1: Wisch nach unten schließt, in den 260 ms wird ein anderes Projekt angetippt: das neue Blatt steht und nimmt Gesten an
+    const b = await lage(page);
+    await wisch(cdp, x, b.kopf.oben + 20, b.kopf.oben + 300);
+    await page.evaluate(() => document.querySelector('.o3tag[data-id="alpha"]').click()); await schlaf(900);
+    const r1 = await blattZustand(page); const r1l = await lage(page);
+    pruefe(r1 && !r1.zu && Math.abs(r1l.sicht - a.sicht) <= 2, `review: R1: Projektwechsel während des Schließens: neues Blatt steht halb (is-zu: ${r1?.zu}, sichtbar ${r1l.sicht})`);
+    await wisch(cdp, x, r1l.kopf.oben + 20, r1l.kopf.oben - 260); await schlaf(900);
+    const r1b = await lage(page);
+    pruefe(r1b.voll, `review: R1: danach zieht ein Wisch nach oben das Blatt auf (voll: ${r1b.voll})`);
+    // K4: Pinch-Zoom im Inhalt erlaubt, die Seite scrollt nicht, das Blatt bleibt sauber
+    await page.focus('.fokus__grip'); await page.keyboard.press('Enter'); await schlaf(900); // halb
+    const ta = await page.evaluate(() => getComputedStyle(document.querySelector('.fokus__liste')).touchAction);
+    const py = 844 - 150;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 170, y: py, id: 0 }, { x: 220, y: py, id: 1 }] });
+    for (let i = 1; i <= 8; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 170 - 12 * i, y: py - 2 * i, id: 0 }, { x: 220 + 12 * i, y: py + 2 * i, id: 1 }] }); await schlaf(16); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await schlaf(900);
+    const k4 = await blattZustand(page); const k4l = await lage(page); const zoom = await page.evaluate(() => visualViewport.scale);
+    pruefe(/pinch-zoom/.test(ta) && /pan-y/.test(ta) && zoom > 1.05 && k4 && !k4.drag && !k4.inline && !k4.voll && k4l.scrollY === a.scrollY, `review: K4: Inhalt erlaubt Pinch-Zoom (touch-action: ${ta}), Seite bleibt (scrollY ${k4l.scrollY}), Blatt halb ohne Zug (Zoom danach ${zoom.toFixed(2)})`);
+    pruefe(!konsole.length, `review: keine Fehler in der Konsole ${konsole.join(' | ')}`);
+    bericht.review = { f1, f1c, k1, r1, r1b: r1b.voll, ta, zoom, k4 };
+  } finally { await ctx.close(); }
+}
+async function reviewDesktop(browser, s) {
+  console.log('\nCode-Review: Touch-Hörer nur am Handy (1440 ↔ 390)');
+  const { page, ctx } = await oeffne(browser, s, { width: 1440, height: 900, dpr: 1 });
+  try {
+    await dreiD(page); await fokusOeffnen(page);
+    const cdp = await ctx.newCDPSession(page);
+    const d1 = await dokHoerer(cdp, 'touchmove');
+    await page.setViewportSize({ width: 390, height: 844 }); await schlaf(800);
+    const d2 = await dokHoerer(cdp, 'touchmove');
+    await page.setViewportSize({ width: 1440, height: 900 }); await schlaf(800);
+    const d3 = await dokHoerer(cdp, 'touchmove');
+    pruefe(d1 === 0 && d2 === 1 && d3 === 0, `review: R2: nicht passiver touchmove-Hörer am Dokument nur unter 900 px (1440: ${d1}, 390: ${d2}, wieder 1440: ${d3})`);
+    bericht.reviewDesktop = { d1, d2, d3 };
+  } finally { await ctx.close(); }
+}
+
 const browser = await browserStarten();
 const s = await starteInstanz(WEB3D, 'blatt-wisch');
 try {
@@ -323,6 +400,8 @@ try {
   if (will('desktop')) await desktop(browser, s);
   if (will('ruhig')) await ruhig(browser, s);
   if (will('blatt2d')) await blatt2d(browser, s);
+  if (will('review')) await review(browser, s);
+  if (will('review-desktop')) await reviewDesktop(browser, s);
 } finally { await browser.close(); await s.stopp(); }
 if (BILDER) fs.writeFileSync(path.join(BILDER, `bericht_${NAME}.json`), JSON.stringify(bericht, null, 2));
 console.log(`\n${fehler.length ? `${fehler.length} Abweichung(en)` : 'Alles wie erwartet'}${VORHER ? ' (Gegenprobe, endet mit 0)' : ''}`);

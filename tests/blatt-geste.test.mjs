@@ -68,11 +68,12 @@ test('S2: voll + Wisch nach unten geht auf halb; nur wer das Blatt über halb hi
 });
 
 test('Ziehen: Versatz folgt dem Finger zwischen voll (0) und halb, über voll hinaus gedämpft, nach unten frei (Schließen)', () => {
-  assert.equal(G.versatzBeimZiehen(400, -100, 400), 300);
-  assert.equal(G.versatzBeimZiehen(0, 100, 400), 100);
-  assert.equal(G.versatzBeimZiehen(400, -500, 400), -100 * G.GUMMI, 'über voll hinaus: Gummiband');
-  assert.equal(G.versatzBeimZiehen(400, 100, 400), 500, 'unter halb: folgt dem Finger (Schließen wie iOS)');
-  assert.equal(G.versatzBeimZiehen(0, 600, 400), 600, 'aus voll über halb hinaus: folgt dem Finger');
+  assert.equal(G.versatzBeimZiehen.length, 2, 'K7 (Review): kein unbenutzter Parameter');
+  assert.equal(G.versatzBeimZiehen(400, -100), 300);
+  assert.equal(G.versatzBeimZiehen(0, 100), 100);
+  assert.equal(G.versatzBeimZiehen(400, -500), -100 * G.GUMMI, 'über voll hinaus: Gummiband');
+  assert.equal(G.versatzBeimZiehen(400, 100), 500, 'unter halb: folgt dem Finger (Schließen wie iOS)');
+  assert.equal(G.versatzBeimZiehen(0, 600), 600, 'aus voll über halb hinaus: folgt dem Finger');
 });
 
 test('K2: Geschwindigkeit aus den letzten ~80 ms, null wenn der Finger vor dem Loslassen stillhält', () => {
@@ -124,4 +125,18 @@ test('K7: Projekt-Blatt (ProjektSheet) schließt mit denselben Schwellen wie das
   const ps = lies('components/ProjektSheet.tsx');
   assert.match(ps, /SCHWELLE_PX/); assert.match(ps, /SCHWELLE_V/);
   assert.doesNotMatch(ps, /d\.dy > 90/);
+});
+
+test('Code-Review: erster Finger über identifier, Hörer nur am Handy, is-zu als Zustand, Stufe vor dem Zeichnen zurück', () => {
+  const fk = lies('components/FokusKarte.tsx');
+  assert.match(fk, /identifier/, 'F1: der Zug folgt dem ersten Finger');
+  assert.match(fk, /changedTouches/, 'F1: Ende und Bewegung über changedTouches');
+  assert.match(fk, /addEventListener\('change'/, 'R2: Hörer folgen der Media Query');
+  assert.match(fk, /is-zu' : ''/, 'R1: is-zu kommt aus dem React-Zustand');
+  assert.doesNotMatch(fk, /classList\.add\('is-zu'\)/, 'R1: is-zu nicht von Hand gesetzt');
+  assert.doesNotMatch(fk, /useEffect\(\(\) => \{ setStufe\('halb'\); \}/, 'K1: Stufe nicht erst nach dem Zeichnen zurücksetzen');
+  assert.match(fk, /aria-controls=/, 'K5: Griff steuert die Liste');
+  const css = lies('styles/fundament.css');
+  assert.match(css, /\.fokus \.fokus__liste \{ touch-action: pan-y pinch-zoom;/, 'K4: Pinch-Zoom im Inhalt');
+  assert.match(css, /touch-action: pinch-zoom;/, 'K4: auch das Blatt selbst lässt Pinch-Zoom zu (Zoom-Verhalten liegt am Dokument, touch-action wird bis dorthin geschnitten)');
 });
