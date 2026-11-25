@@ -111,3 +111,22 @@ test('Herunterladen nur mit Passkey-Sitzung, gleicher Herkunft und Kennung aus d
     assert.equal(r.status, 404); assert.ok(!r.text.includes('finanzen'));
   } finally { fs.unlinkSync(ziel); fs.writeFileSync(ziel, alt); }
 });
+
+test('C6 Dateiname für den Download: ersetzt der Filter den Namen samt Endung, wird die Endung wieder angehängt', async () => {
+  const { ladeName } = await import('../server/http/kopfzeilen.mjs');
+  const { erstelleTextFilter } = await import('../server/sicherheit/text.mjs');
+  const filter = erstelleTextFilter({ sperrworte: ['ledger'] });
+  const geheim = 'pass' + 'word=' + 'SuperGeheim123.pdf';
+  assert.equal(ladeName(geheim, filter.rein), '[ausgeblendet].pdf', 'Geheimnis samt Endung maskiert → Endung zurück');
+  assert.equal(ladeName('mein-ledger.xlsx', filter.rein), '[ausgeblendet].xlsx', 'Wortsperre samt Endung');
+  assert.equal(ladeName(['sk', 'ant', 'api03', 'TESTTESTTESTTESTTEST1234'].join('-') + '.pdf', filter.rein), '[ausgeblendet].pdf', 'Endung blieb stehen: nicht doppelt');
+  assert.equal(ladeName('Angebot.PDF', filter.rein), 'Angebot.PDF', 'unverändert, Groß-/Kleinschreibung egal');
+  assert.equal(ladeName('ohne', () => '[ausgeblendet]'), '[ausgeblendet]', 'ohne Endung nichts anhängen');
+});
+
+test('Inbox-Anhänge tragen die Dateigröße (für die Grenze beim Vorab-Laden)', async () => {
+  const kern = (await a.hole('/api/kern', { als })).json;
+  const mitAnhang = kern.inbox.flatMap((e) => e.anhaenge).filter((x) => x.datei);
+  assert.ok(mitAnhang.length > 0, 'Fixture hat Anhänge');
+  for (const x of mitAnhang) assert.ok(Number.isInteger(x.bytes) && x.bytes > 0, JSON.stringify(x));
+});

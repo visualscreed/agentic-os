@@ -26,7 +26,7 @@ import { verteile, mitNeu, BUDGET_MAX } from '../orbit.mjs';
 import { nurLaeuft } from '../laeufe.mjs';
 import { urheberNamen } from '../urheber.mjs';
 import { ladeStatisch } from './statisch.mjs';
-import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, cspEntwurf, MIME, anhangKopf } from './kopfzeilen.mjs';
+import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, cspEntwurf, MIME, anhangKopf, ladeName } from './kopfzeilen.mjs';
 import { ausschlussGrund, ENDUNGEN, MAX_BYTES, leseRegister, markeZeit } from '../gemeinsam.mjs';
 import { schreibenErlaubt } from '../schreiben/tor.mjs';
 import { erstelleSchreibRouten } from '../schreiben/routen.mjs';
@@ -300,7 +300,7 @@ export function erstelleApp(config, opts = {}) {
     const p = pruefeIndexDatei(d);
     if (!p) return nichtGefunden(req, res);
     const kopf = { 'Content-Type': MIME[endung] || 'application/octet-stream', 'Content-Security-Policy': endung === '.pdf' ? CSP_PDF : CSP_DATEI, 'X-Frame-Options': endung === '.pdf' ? 'SAMEORIGIN' : 'DENY' };
-    if (laden || d.art === 'dokument') kopf['Content-Disposition'] = anhangKopf(text.rein(d.name));
+    if (laden || d.art === 'dokument') kopf['Content-Disposition'] = anhangKopf(ladeName(d.name, text.rein));
     if (endung !== '.svg') return sendeDatei(req, res, p.real, p.st, kopf);
     // SVG ist Text: wie alles Angezeigte durch den Text-Filter (Befund G4). PDF und Rasterbilder sind binär und bleiben, wie sie sind.
     if (p.st.size > ENTWURF_TEXT_MAX) return nichtGefunden(req, res);
