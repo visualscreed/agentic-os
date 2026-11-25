@@ -28,10 +28,12 @@ const PDF = '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type
 schreibe(p('projects/alpha/design/angebot/Angebot Nordlicht Studio – Kontaktseite.pdf'), PDF);
 schreibe(p('projects/alpha/design/angebot/kalender-vorschau.png'), PNG);
 schreibe(p('projects/alpha/design/angebot/leistungen.docx'), 'PK docx');
+// über 5 MB: in der Inbox nicht vorab geladen („Vorbereiten“, Befund C1)
+schreibe(p('projects/alpha/design/angebot/Bauplan gross.pdf'), Buffer.concat([Buffer.from(PDF), Buffer.alloc(6 * 1024 * 1024, 32)]));
 schreibe(p('projects/alpha/design/angebot/logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
 const r = inboxKommando(s.heim, ['info', '--agent', 'coder', '--projekt', 'alpha', '--titel', 'Angebot für die Kontaktseite ist fertig',
   '--text', 'Das Angebot liegt als PDF bei, dazu die Leistungsübersicht und eine Vorschau des Kalenders.',
-  ...['Angebot Nordlicht Studio – Kontaktseite.pdf', 'leistungen.docx', 'kalender-vorschau.png', 'logo.svg'].flatMap((n) => ['--anhang', p('projects/alpha/design/angebot', n)])],
+  ...['Angebot Nordlicht Studio – Kontaktseite.pdf', 'leistungen.docx', 'kalender-vorschau.png', 'Bauplan gross.pdf', 'logo.svg'].flatMap((n) => ['--anhang', p('projects/alpha/design/angebot', n)])],
 { cwd: p('projects/alpha') });
 if (r.code !== 0) throw new Error('Eintrag: ' + r.fehler);
 const ID = r.aus;
@@ -39,6 +41,7 @@ await s.scanne();
 
 const ATTRAPPE = () => {
   window.__geteilt = [];
+  if (window.__sparen) Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } });
   Object.defineProperty(navigator, 'canShare', { configurable: true, value: (d) => Boolean(d && Array.isArray(d.files) && d.files.every((f) => f instanceof File)) });
   Object.defineProperty(navigator, 'share', { configurable: true, value: async (d) => {
     const f = d.files[0];
@@ -48,9 +51,10 @@ const ATTRAPPE = () => {
 const pruefung = {};
 const zeigeAnhaenge = async (page) => { await page.locator('#h-anh').scrollIntoViewIfNeeded(); await page.evaluate(() => window.scrollBy(0, 160)); await schlaf(250); };
 
-async function aufnahme(name, { width, height, hell = false, teilen = false, route = null, pfad = '/inbox/' + ID, vor = null }) {
+async function aufnahme(name, { width, height, hell = false, teilen = false, route = null, pfad = '/inbox/' + ID, vor = null, init = null }) {
   const mobil = width < 900;
   const { page, ctx, konsole } = await oeffne(browser, s, { width, height, hell, mobile: mobil, ua: mobil ? IPHONE : undefined, pfad: '/' });
+  if (init) await ctx.addInitScript(init);
   if (teilen) await ctx.addInitScript(ATTRAPPE);
   if (route) await ctx.route('**/f/**', route);
   await page.goto(s.origin + pfad, { waitUntil: 'load' });
@@ -70,7 +74,7 @@ for (const hell of [false, true]) {
     // Inbox: am iPhone „Teilen“ (Attrappe), am Desktop ohne Share-API „Herunterladen“
     const a = await aufnahme('inbox-anhaenge', { width: w, height: FEST[w], hell, teilen: w === 390, vor: zeigeAnhaenge });
     // Datei-Ansicht des PDF (über den Anhang geöffnet)
-    await a.page.locator('.attach__link', { hasText: '.pdf' }).click();
+    await a.page.locator('.attach__link', { hasText: 'Kontaktseite' }).click();
     await a.page.waitForSelector('.viewer__pdfframe'); await schlaf(800);
     const datei = `${w}_pdf-ansicht${hell ? '-hell' : ''}.png`;
     await a.page.screenshot({ path: path.join(ORDNER, datei) });
@@ -102,7 +106,41 @@ await t.page.locator('button.teilen--symbol').first().click(); await schlaf(300)
 pruefung.tippen_inbox = await t.page.evaluate(() => window.__geteilt);
 await t.ctx.close();
 
+// Vorbereiten: große Datei (6 MB) in der Inbox, erstes Tippen lädt, zweites teilt
+const v = await aufnahme('zustand-vorbereiten', { width: 390, height: 844, teilen: true, vor: zeigeAnhaenge });
+const gross = v.page.locator('.attach__item--teilen', { hasText: 'Bauplan' }).locator('button.teilen');
+pruefung.vorbereiten = { vor: await gross.getAttribute('aria-label') };
+await gross.click(); await v.page.waitForFunction(() => [...document.querySelectorAll('button.teilen')].some((b) => /^Jetzt teilen/.test(b.getAttribute('aria-label') || '')), null, { timeout: 20000 });
+await v.page.screenshot({ path: path.join(ORDNER, '390_zustand-vorbereitet.png') });
+pruefung.vorbereiten.nach_erstem_tippen = await gross.getAttribute('aria-label');
+pruefung.vorbereiten.geteilt_nach_erstem = await v.page.evaluate(() => window.__geteilt.length);
+await gross.click(); await schlaf(300);
+pruefung.vorbereiten.geteilt_nach_zweitem = await v.page.evaluate(() => window.__geteilt.map((x) => ({ name: x.name, bytes: x.bytes, geste_aktiv: x.geste_aktiv })));
+await v.ctx.close();
+// Daten sparen: nichts vorab, alle teilbaren Anhänge „Vorbereiten“
+const sp = await aufnahme('zustand-daten-sparen', { width: 390, height: 844, teilen: true, vor: zeigeAnhaenge, init: () => { window.__sparen = true; } });
+await sp.ctx.close();
+
+// Messung Aktionsleiste (Design-Review-Blocker): Bild- und PDF-Ansicht bei 375 und 390, mit und ohne Share-API
+const messung = [];
+for (const w of [375, 390]) {
+  for (const teilen of [true, false]) {
+    for (const datei of ['kalender-vorschau.png', 'Angebot Nordlicht Studio – Kontaktseite.pdf']) {
+      const m = await aufnahme(`aktionsleiste-${datei.endsWith('.png') ? 'bild' : 'pdf'}-${teilen ? 'teilen' : 'herunterladen'}`, { width: w, height: 844, teilen,
+        vor: async (page) => { await page.locator('.attach__link', { hasText: datei }).click(); await page.waitForSelector('.actionbar .teilen'); await schlaf(600); } });
+      messung.push({ breite: w, datei, teilen, ...(await m.page.evaluate(() => {
+        const bar = document.querySelector('.actionbar').getBoundingClientRect();
+        const innen = bar.right - parseFloat(getComputedStyle(document.querySelector('.actionbar')).paddingRight);
+        const knoepfe = [...document.querySelectorAll('.actionbar a, .actionbar button')].map((e) => { const r = e.getBoundingClientRect(); return { text: e.textContent.trim(), label: e.getAttribute('aria-label'), links: Math.round(r.left), rechts: Math.round(r.right), w: Math.round(r.width), h: Math.round(r.height) }; });
+        return { leiste_rechts: Math.round(bar.right), innen_rechts: Math.round(innen), seite_breit: document.documentElement.scrollWidth, fenster: innerWidth, knoepfe, ueberstand: Math.max(0, ...knoepfe.map((k) => k.rechts - innen)) };
+      })) });
+      await m.ctx.close();
+    }
+  }
+}
+pruefung.messung_aktionsleiste = messung;
 fs.writeFileSync(path.join(ORDNER, 'pruefung.json'), JSON.stringify(pruefung, null, 2) + '\n');
-console.log(JSON.stringify({ tippen_inbox: pruefung.tippen_inbox, tippen_pdf_ansicht: pruefung.tippen_pdf_ansicht, download_kopf: pruefung.download_kopf }, null, 1));
+console.log(JSON.stringify({ tippen_inbox: pruefung.tippen_inbox, tippen_pdf_ansicht: pruefung.tippen_pdf_ansicht, download_kopf: pruefung.download_kopf, vorbereiten: pruefung.vorbereiten }, null, 1));
+for (const m of pruefung.messung_aktionsleiste) console.log(`${m.breite} ${m.teilen ? 'teilen       ' : 'herunterladen'} ${m.datei.slice(0, 18).padEnd(18)} innen_rechts=${m.innen_rechts} knöpfe=${m.knoepfe.map((k) => `[${k.links}–${k.rechts} ${k.w}x${k.h}]`).join(' ')} überstand=${m.ueberstand} seitenbreite=${m.seite_breit}/${m.fenster}`);
 await browser.close();
 await s.stopp();
