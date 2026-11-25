@@ -13,7 +13,7 @@ import * as hindsightQuelle from '../server/quellen/hindsight.mjs';
 import { bildMass } from '../server/quellen/dateien.mjs';
 import { suche } from '../server/suche.mjs';
 import { MASKE } from '../server/gemeinsam.mjs';
-import { aufraeumen, schreibe, MUSTER, PNG, inboxKommando, git, commit } from './hilfen.mjs';
+import { aufraeumen, schreibe, MUSTER, PNG, inboxKommando, git, commit, GEHEIM } from './hilfen.mjs';
 import { baueHeim, testConfig, starteHindsight } from './fixture.mjs';
 
 let f, hs, config, index, s, text, log;
@@ -192,6 +192,57 @@ test('Hindsight: Obergrenze für sehr große Stände schneidet an einer Zeilengr
   assert.equal(parseStand(r.text).live, '', 'Felder hinter der Obergrenze fehlen bewusst');
   const g = parseStand('Stand: ' + 'y'.repeat(STAND_FELD_MAX + 500));
   assert.equal(g.stand.length, STAND_FELD_MAX); assert.ok(g.stand.endsWith('…'));
+});
+
+test('C2 Stand-Kopf: lange Leerzeichenfolge ohne Treffer braucht unter 50 ms; Kopf nur aus der ersten Zeile', () => {
+  const boese = '[IST-STAND] ' + ' '.repeat(50000) + 'x';
+  const t0 = performance.now();
+  const f = parseStand(boese + '\nStand: A.');
+  const ms = performance.now() - t0;
+  assert.ok(ms < 50, `parseStand dauerte ${ms.toFixed(1)} ms`);
+  assert.equal(f.projekt, ''); assert.equal(f.stand, 'A.');
+  // über Zeilen hinweg kein Kopf mehr
+  assert.equal(parseStand('[IST-STAND] X\n– Stand 01.02.2026').datum, '');
+  assert.deepEqual([parseStand('[IST-STAND] X – Stand 01.02.2026\nStand: A.').projekt, parseStand('[IST-STAND]\tX - Stand 01.02.2026').datum], ['X', '01.02.2026']);
+});
+
+test('C8 Stand-Kopf: Projekt und Datum werden wie die Felder gekürzt', () => {
+  const { STAND_KOPF_MAX } = hindsightQuelle;
+  const f = parseStand('[IST-STAND] ' + 'p'.repeat(STAND_KOPF_MAX + 50) + ' – Stand ' + 'd'.repeat(STAND_KOPF_MAX + 50));
+  assert.equal(f.projekt.length, STAND_KOPF_MAX); assert.ok(f.projekt.endsWith('…'));
+  assert.equal(f.datum.length, STAND_KOPF_MAX); assert.ok(f.datum.endsWith('…'));
+});
+
+test('C3 Zeilen über 4000 Zeichen gehen nicht in den Filter: verworfen (Felder mit Hinweis), Laufzeit klein, kein Geheimnis-Rest', () => {
+  const { entschaerfe, STAND_ZEILE_MAX } = hindsightQuelle;
+  assert.equal(STAND_ZEILE_MAX, 4000);
+  const geheim = GEHEIM.anthropic;
+  const lang = 'Stand: ' + 'a'.repeat(4100) + geheim + 'b'.repeat(100);
+  const notiz = '- ' + ('x ' + geheim + ' ').repeat(300);
+  const roh = '[IST-STAND] P – Stand 25.11.2026\n' + lang + '\nNächster Schritt: Weiter\n' + notiz + '\n';
+  const t0 = performance.now();
+  const f = parseStand(text.rein(entschaerfe(roh)));
+  const ms = performance.now() - t0;
+  assert.ok(ms < 100, `dauerte ${ms.toFixed(1)} ms`);
+  assert.equal(f.stand, '[Zeile zu lang, nicht angezeigt]');
+  assert.equal(f.naechster, 'Weiter');
+  const aus = entschaerfe(roh);
+  assert.ok(!aus.includes(geheim.slice(0, 12)), 'nichts aus der langen Zeile bleibt übrig, auch kein halbes Geheimnis');
+  assert.ok(!aus.includes('x '), 'lange Notiz-Zeile ganz verworfen');
+  // Laufzeit im Filter: 60 000 Zeichen in einer Zeile ohne Umbruch
+  const t1 = performance.now();
+  text.rein(entschaerfe('Stand: ' + 'sk-ant-'.repeat(9000)));
+  assert.ok(performance.now() - t1 < 50);
+});
+
+test('C9 Stand ohne Zeilenumbruch in den ersten 64 000 Zeichen gilt als „fehlt“ (mit Grund), nicht still leer', async () => {
+  const { STAND_MAX_ZEICHEN } = hindsightQuelle;
+  const zeilen = [];
+  const r = await holeStand(config, 'stand:ohne-umbruch', { info() {}, warn: (e, x) => zeilen.push({ e, ...x }) }, standAntwort('Stand: ' + 'z'.repeat(STAND_MAX_ZEICHEN + 10)));
+  assert.equal(r.status, 'fehlt'); assert.equal(r.grund, 'zu_lang');
+  assert.ok(zeilen.some((z) => z.e === 'hindsight_stand_zu_lang'));
+  const kurz = await holeStand(config, 'stand:kurz', { info() {} }, standAntwort('Stand: ohne Umbruch, aber kurz'));
+  assert.equal(kurz.status, 'ok'); assert.equal(parseStand(kurz.text).stand, 'ohne Umbruch, aber kurz');
 });
 
 test('E9 Ausfall einer Quelle: Hindsight aus und Repo weg – der Rest lädt, die Quelle trägt einen Hinweis', async () => {
