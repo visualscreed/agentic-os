@@ -263,3 +263,21 @@ test('/api/kern: Tailscale (schreibend) liefert laeufe; lesende Instanz nur laeu
     assert.equal(k.orbit.projekte.filter((p) => p.laeuft).length + (k.orbit.hq.laeuft ? 1 : 0), 2);
   } finally { await schreibend.stopp(); await lesend.stopp(); }
 });
+
+test('installieren.cjs (nur in ein Test-HQ): Startdatei lauf, lauf.cjs daneben, Hook lauf-ende.cjs mit --hooks; installiertes Werkzeug läuft', () => {
+  const heim = heimNeu();
+  const ziel = path.join(heim, 'hq-neu');
+  const r = spawnSync(process.execPath, [path.join(REPO, 'werkzeuge/installieren.cjs'), '--hq', ziel, '--hooks'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: heim } });
+  assert.equal(r.status, 0, r.stderr);
+  for (const [d, modus] of [['tools/lauf', 0o700], ['tools/lauf.cjs', 0o600], ['tools/hooks/lauf-ende.cjs', 0o700]]) assert.equal(fs.statSync(path.join(ziel, d)).mode & 0o777, modus, d);
+  assert.equal(fs.existsSync(path.join(ziel, 'laeufe')), false, 'Ordner entsteht erst beim ersten Lauf');
+  fs.mkdirSync(path.join(ziel, 'cockpit'), { recursive: true });
+  fs.copyFileSync(path.join(heim, 'hq', 'cockpit', 'projekte.json'), path.join(ziel, 'cockpit', 'projekte.json'));
+  ichImRegister(heim);
+  const x = spawnSync(path.join(ziel, 'tools', 'lauf'), ['start', '--projekt', 'gamma', '--rolle', 'researcher'], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: heim } });
+  assert.equal(x.status, 0, x.stderr);
+  assert.ok(fs.existsSync(path.join(ziel, 'laeufe', `${x.stdout.trim()}.json`)), 'Marke liegt im HQ des installierten Werkzeugs');
+  const h = spawnSync(process.execPath, [path.join(ziel, 'tools', 'hooks', 'lauf-ende.cjs')], { input: JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: 'researcher' }), encoding: 'utf8', env: { PATH: process.env.PATH, HOME: heim, XDG_STATE_HOME: path.join(heim, '.state') } });
+  assert.deepEqual([h.status, h.stdout], [0, '']);
+  assert.notEqual(JSON.parse(fs.readFileSync(path.join(ziel, 'laeufe', `${x.stdout.trim()}.json`), 'utf8')).ende, null);
+});
