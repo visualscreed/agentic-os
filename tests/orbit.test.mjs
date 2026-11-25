@@ -373,7 +373,7 @@ test('Farbkonfiguration D1i: Körperton (Index 2) je Rolle und je Mandant, Rück
   // Die Flächen, die den Körperton tragen, bekommen die Variablen am Element: Urheber-Marke (Agent); D1j: 2D-Scheibe, Kopf von Blatt
   // und Fokus-Ebene sowie die Fokus-Ebene selbst in der Farbe des Projekts
   assert.match(lies(path.join(WEB, 'src/orbit/Stage.tsx')), /className=\{`orb orb--projekt[\s\S]*?style=\{projVariablen\(l\) as CSSProperties\}/);
-  assert.match(lies(path.join(WEB, 'src/components/ProjektSheet.tsx')), /className=\{`orb-mini orb-mini--\$\{l\.zustand\}`\} style=\{projVariablen\(l\) as CSSProperties\}/);
+  assert.match(lies(path.join(WEB, 'src/components/ProjektSheet.tsx')), /className=\{`orb-mini orb-mini--\$\{l\.zustand\}\$\{l\.laeuft \? ' orb-mini--laeuft' : ''\}`\} style=\{projVariablen\(l\) as CSSProperties\}/);
   assert.match(lies(path.join(WEB, 'src/components/FokusKarte.tsx')), /className=\{`fokus fokus--projekt idc\$\{stufe === 'voll' \? ' is-voll' : ''\}\$\{zu \? ' is-zu' : ''\}`\} style=\{projVariablen\(l\) as CSSProperties\}/);
   assert.match(lies(path.join(WEB, 'src/components/AgentGlyph.tsx')), /idStyle = \(i: Identitaet\) => idVariablen\(i\) as CSSProperties/);
   // Die 3D-Körper lesen den Körperton aus der Identität (nicht aus einer eigenen Tabelle)

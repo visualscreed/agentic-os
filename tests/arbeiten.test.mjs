@@ -229,10 +229,10 @@ test('Passkey für das Ticket: Abbruch am Gerät wird zu ApiFehler 400 passkey_a
   }
 });
 
-test('Stile: arbeiten.css lädt zuletzt; Ticket-Tokens hell in beiden Blöcken der Token-Schicht, dunkel in arbeiten.css', () => {
+test('Stile: arbeiten.css lädt zuletzt (0.5.0: danach nur laeuft.css, D1l SPEC 12.1); Ticket-Tokens hell in beiden Blöcken der Token-Schicht, dunkel in arbeiten.css', () => {
   const index = fs.readFileSync(path.join(WEB, 'src/styles/index.css'), 'utf8');
   const importe = [...index.matchAll(/@import '([^']+)'/g)].map((m) => m[1]);
-  assert.equal(importe.at(-1), './arbeiten.css');
+  assert.deepEqual(importe.slice(-2), ['./arbeiten.css', './laeuft.css']);
   const css = fs.readFileSync(path.join(WEB, 'src/styles/arbeiten.css'), 'utf8');
   assert.ok(!/data-theme|prefers-color-scheme/.test(css), 'arbeiten.css kennt keine Stimmung, nur Tokens');
   for (const t of ['--tk-flaeche', '--tk-rand', '--tk-schatten']) assert.match(css, new RegExp(`:root \\{[^}]*${t}:`));
