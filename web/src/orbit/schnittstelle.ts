@@ -1,6 +1,6 @@
 // Schnittstelle der Orbit-Bühne. Beschreibung und Regeln: docs/orbit-schnittstelle.md.
 // Jede Bühne (2D- und 3D-Orbit, Platzhalter) ist eine React-Komponente mit genau diesen Props. D1j: HQ in der Mitte, Projekte im Orbit.
-import type { OrbitArt, OrbitObjekt, ProjektLage } from '../api/typen';
+import type { HqLauf, OrbitArt, OrbitObjekt, ProjektLage } from '../api/typen';
 
 export type OrbitLage = 'ruhig' | 'wartet' | 'dringend';
 
@@ -16,6 +16,10 @@ export interface OrbitDaten {
   lage: OrbitLage;
   /** false: Zustände stammen nur aus den fünf Quellen (kein Live-Status) */
   live: boolean;
+  /** D1l: Das HQ arbeitet selbst (Lauf-Ring am Kern) und Laufzeilen des HQ (nur schreibende Instanz) */
+  hq: HqLauf;
+  /** D1l: Orte mit Lauf-Ring (Projekte im Orbit, die laufen, plus HQ) – Zahl hinter „alles ruhig ·“ */
+  inArbeit: number;
 }
 
 export interface OrbitZustand {

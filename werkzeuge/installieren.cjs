@@ -4,12 +4,14 @@
  * Spielt Werkzeug, Schema und vorbereitete Dateien in einen HQ-Ordner ein (wiederholbar, überschreibt nur eigene Dateien).
  *   node werkzeuge/installieren.cjs --hq <ordner> [--hooks] [--dienst-zustand <ordner>] [--trocken]
  * Angelegt wird: <hq>/inbox (700) mit SCHEMA.json und README.md, <hq>/tools/cockpit-inbox (mit cockpit-inbox.cjs, ticket.cjs und
- * befehl-erkennung.cjs),
+ * befehl-erkennung.cjs), <hq>/tools/lauf (mit lauf.cjs; Laufmarken für „in Arbeit“, Release 0.5.0; den Ordner <hq>/laeufe legt erst
+ * das Werkzeug beim ersten Lauf an),
  * <hq>/tools/daily-check-cockpit.sh,
  * <hq>/vorbereitet/claude/… und <hq>/vorbereitet/regeln/… (nur Vorlagen, nichts davon wird aktiviert; die Regel-Vorlagen
  * übernimmt der Release-Schritt in die Regeln von HQ und Projekt-Sitzungen). Das Projekt-Register wird nicht angefasst.
  * --hooks: zusätzlich alle werkzeuge/hooks/*.cjs nach <hq>/tools/hooks/ (700), u. a. die Deploy-Wache. Das ist ein
- *   Release-Schritt (docs/inbetriebnahme.md): Die Hooks wirken erst, wenn die settings.json auf sie zeigt.
+ *   Release-Schritt (docs/inbetriebnahme.md): Die Hooks wirken erst, wenn die settings.json auf sie zeigt (0.5.0: lauf-ende.cjs
+ *   für SubagentStop).
  * --dienst-zustand <ordner>: schreibt <hq>/tools/hooks/cockpit-dienst.json (600) mit { "zustand": "<ordner>" };
  *   dort liest die Wache die Schlüsseldatei ticket-schluessel.json des Cockpit-Dienstes.
  */
@@ -22,6 +24,10 @@ const hier = __dirname;
 const STARTDATEI = `#!/bin/sh
 # cockpit-inbox – Startdatei. Der Code liegt daneben in cockpit-inbox.cjs (Quelle: Projekt agentic-os, werkzeuge/).
 exec node "$(dirname -- "$(readlink -f -- "$0")")/cockpit-inbox.cjs" "$@"
+`;
+const LAUF_START = `#!/bin/sh
+# lauf – Startdatei. Der Code liegt daneben in lauf.cjs (Quelle: Projekt agentic-os, werkzeuge/).
+exec node "$(dirname -- "$(readlink -f -- "$0")")/lauf.cjs" "$@"
 `;
 const heim = process.env.HOME || os.homedir();
 
@@ -38,6 +44,9 @@ function plan(hq, optionen = {}) {
     // Ticket-Regeln liegen immer daneben: cockpit-inbox.cjs lädt sie (F1); ticket.cjs lädt die Befehlserkennung daneben (Aufgabe 13b).
     { quelle: path.join(hier, 'ticket.cjs'), ziel: path.join(hq, 'tools', 'ticket.cjs'), modus: 0o600 },
     { quelle: path.join(hier, 'befehl-erkennung.cjs'), ziel: path.join(hq, 'tools', 'befehl-erkennung.cjs'), modus: 0o600 },
+    // 0.5.0 „in Arbeit“: Laufmarken; lauf.cjs lädt cockpit-inbox.cjs daneben (Sperren, Register).
+    { inhalt: LAUF_START, ziel: path.join(hq, 'tools', 'lauf'), modus: 0o700 },
+    { quelle: path.join(hier, 'lauf.cjs'), ziel: path.join(hq, 'tools', 'lauf.cjs'), modus: 0o600 },
     { quelle: path.join(hier, 'daily-check-cockpit.sh'), ziel: path.join(hq, 'tools', 'daily-check-cockpit.sh'), modus: 0o700 },
     { inhalt: JSON.stringify(werkzeug.SCHEMA, null, 2) + '\n', ziel: path.join(hq, 'inbox', 'SCHEMA.json'), modus: 0o644 },
     { quelle: path.join(hier, 'inbox-README.md'), ziel: path.join(hq, 'inbox', 'README.md'), modus: 0o644 },

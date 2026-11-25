@@ -23,6 +23,7 @@ import { bildMass, dateiRegel } from '../quellen/dateien.mjs';
 import { diffFuer } from '../quellen/skills.mjs';
 import { renderMarkdown } from '../markdown.mjs';
 import { verteile, mitNeu, BUDGET_MAX } from '../orbit.mjs';
+import { nurLaeuft } from '../laeufe.mjs';
 import { urheberNamen } from '../urheber.mjs';
 import { ladeStatisch } from './statisch.mjs';
 import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, cspEntwurf, MIME } from './kopfzeilen.mjs';
@@ -412,7 +413,9 @@ export function erstelleApp(config, opts = {}) {
       const letzte = {};
       for (const p of s.register.projekte) letzte[p.slug] = s.artefakte.filter((x) => x.projekt === p.slug).slice(0, 4).map(kurz);
       // D1j: Verteilung für die höchste Stufe (die Bühne kürzt nach `rang`), `neu` je Projekt seit dem letzten Besuch
-      const orbit = { tage: s.orbit.tage, projekte: mitNeu(s.orbit.projekte, s.orbit.objekte, t), objekte: verteile(s.orbit.objekte, BUDGET_MAX, t) };
+      const orbit = { tage: s.orbit.tage, projekte: mitNeu(s.orbit.projekte, s.orbit.objekte, t), objekte: verteile(s.orbit.objekte, BUDGET_MAX, t), hq: s.orbit.hq || { laeuft: false, laeufe: [] } };
+      // D1l (L11): Die lesende Instanz (Cloudflare) bekommt nur `laeuft` – ohne Rolle, Herkunft und Zeiten (Filter im Server).
+      if (!schreibenErlaubt(config)) { orbit.projekte = orbit.projekte.map(nurLaeuft); orbit.hq = nurLaeuft(orbit.hq); }
       // Urheber-Namen für jede Kennung, die in dieser Antwort vorkommt (B12: die Oberfläche zeigt Namen nur aus dieser Liste)
       const ids = new Set(s.agenten.map((l) => l.agent.id));
       for (const c of Object.values(s.commits)) for (const x of [...(c.main || []), ...(c.branches || [])]) ids.add(x.agent);
