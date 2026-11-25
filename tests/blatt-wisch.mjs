@@ -129,7 +129,8 @@ async function handy(browser, s, { width, height, hell }) {
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x[0], y: x[1] }] }); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await schlaf(900);
         pruefe(!(await page.evaluate(() => !!document.querySelector('.fokus'))), `${tag}: voll: X am Kopf ist sichtbar und schließt die Fokus-Ebene`);
       } else pruefe(false, `${tag}: voll: X am Kopf sichtbar`);
-      await neueFaelle(page, cdp, tag, width, height, a, r);
+      try { await neueFaelle(page, cdp, tag, width, height, a, r); } // eine Ausnahme (z. B. Ebene ließ sich nicht wieder öffnen) zählt als Abweichung
+      catch (err) { pruefe(false, `${tag}: neue Fälle abgebrochen: ${String(err.message).split('\n')[0]}`); }
     }
     pruefe(!konsole.length, `${tag}: keine Fehler in der Konsole ${konsole.join(' | ')}`);
     bericht[`handy-${tag}`] = r;
@@ -152,18 +153,20 @@ async function neueFaelle(page, cdp, tag, width, height, a, r) {
   });
   await tipp(cdp, kx, z0.kopf.oben + 14, ZITTERN); await schlaf(500);
   const k3 = await page.evaluate(() => { window.__k3mo.disconnect(); document.removeEventListener('touchmove', window.__k3mv); return window.__k3; });
-  const z1 = await lage(page);
   let k3s = null;
   if (!k3.moves) { // Chromium schluckt kleine Bewegungen beim Tippen (Touch-Slop); dann dieselbe Folge als Touch-Ereignisse im Dokument
     k3s = await page.evaluate(([x, y, z]) => {
       const f = document.querySelector('.fokus'); const ziel = document.elementFromPoint(x, y); const seen = [];
-      const mo = new MutationObserver((ms) => { for (const m of ms) seen.push(m.attributeName + ': ' + f.getAttribute(m.attributeName)); }); mo.observe(f, { attributes: true });
+      const mo = new MutationObserver(() => {}); mo.observe(f, { attributes: true });
       const pt = (yy) => new Touch({ identifier: 7, target: ziel, clientX: x, clientY: yy });
       const send = (art, yy) => ziel.dispatchEvent(new TouchEvent(art, { bubbles: true, cancelable: true, touches: yy == null ? [] : [pt(yy)], targetTouches: yy == null ? [] : [pt(yy)], changedTouches: [pt(yy ?? y)] }));
-      send('touchstart', y); send('touchmove', y + z); send('touchmove', y + z - 1); send('touchend', null);
+      const zustand = () => { const t = [f.classList.contains('is-drag') ? 'is-drag' : '', f.style.height ? 'height ' + f.style.height : '', f.style.transform ? 'transform ' + f.style.transform : ''].filter(Boolean).join(', '); if (t) seen.push('nach Bewegung: ' + t); };
+      send('touchstart', y); send('touchmove', y + z); zustand(); send('touchmove', y + z - 1); zustand(); send('touchend', null);
       return new Promise((ok) => setTimeout(() => { mo.disconnect(); ok({ seen, ziel: ziel.className }); }, 50));
     }, [kx, z0.kopf.oben + 14, ZITTERN]);
   }
+  await schlaf(500);
+  const z1 = await lage(page);
   const seen = k3s ? k3s.seen : k3.seen;
   pruefe(!seen.some((x) => /is-drag|height|translateY/.test(x)) && halbWie(z1), `${tag}: K3: Tippen mit ${ZITTERN} px Zittern startet keinen Zug (${k3.moves ? `${k3.moves} Bewegung(en) über CDP` : 'CDP-Bewegung von Chromium geschluckt (Touch-Slop), als Touch-Ereignisse im Dokument'}; Änderungen am Blatt: ${seen.length ? seen.join(' ; ') : 'keine'})`);
   // S2: kurzer Wisch nach unten in halb federt zurück
@@ -207,7 +210,7 @@ async function neueFaelle(page, cdp, tag, width, height, a, r) {
   await wisch(cdp, kx, z0.kopf.oben + 20, z0.kopf.oben + 300); await schlaf(900);
   const z8 = await lage(page);
   await bild(page, `${tag}_7-halb-runter-zu_${NAME}.png`);
-  pruefe(!z8.offen && z8.scrollY === a.scrollY && z8.blatt.oben === a.blatt.oben, `${tag}: S2: halb + Wisch nach unten schließt die Fokus-Ebene (offen: ${z8.offen}), Seite und Blatt „Lage und Inbox“ bleiben`);
+  pruefe(!z8.offen && z8.scrollY === a.scrollY && z8.blatt?.oben === a.blatt.oben, `${tag}: S2: halb + Wisch nach unten schließt die Fokus-Ebene (offen: ${z8.offen}), Seite und Blatt „Lage und Inbox“ bleiben`);
   // S2 voll: langer, schneller Wisch vom Kopf über halb hinaus schließt direkt
   await fokusOeffnen(page);
   const y0 = await lage(page);
@@ -303,7 +306,12 @@ async function blatt2d(browser, s) {
     const b = await lage(page);
     await bild(page, `390_2d-projektblatt-wisch_${NAME}.png`);
     pruefe(b.scrollY === a.scrollY && b.sheet, `2D: Wisch am Kopf des Projekt-Blatts bewegt die Seite dahinter nicht (scrollY ${a.scrollY} → ${b.scrollY})`);
-    bericht.blatt2d = { a, b };
+    // K7: Zug am Griff schließt ab derselben Schwelle wie das Fokus-Blatt (48 px statt 90 px), hier 60 px langsam
+    const gr = await page.evaluate(() => { const q = document.querySelector('.sheet__grab').getBoundingClientRect(); return [Math.round(q.left + q.width / 2), Math.round(q.top + q.height / 2)]; });
+    await wisch(cdp, gr[0], gr[1], gr[1] + 60, 8, { takt: 40 }); await schlaf(900);
+    const c = await lage(page);
+    pruefe(!c.sheet && c.scrollY === a.scrollY, `2D: K7: Zug am Griff um 60 px (langsam) schließt das Projekt-Blatt (offen: ${c.sheet})`);
+    bericht.blatt2d = { a, b, c };
   } finally { await ctx.close(); }
 }
 
