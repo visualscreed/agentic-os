@@ -2,7 +2,7 @@
 export type Art = 'frage' | 'freigabe' | 'info' | 'auftrag';   // D1k: 'auftrag' (vom Inhaber aus dem Cockpit, Ziel = Projekt oder hq)
 export type InboxStatus = 'offen' | 'beantwortet' | 'erledigt' | 'zurueckgezogen';
 
-export interface Anhang { name: string; datei: string | null; artefakt: string | null; art: string | null }
+export interface Anhang { name: string; datei: string | null; artefakt: string | null; art: string | null; bytes?: number | null }
 /** Ein Schritt im Verlauf; `notiz` z. B. „Ticket benutzt“ (Wache) oder „Ticket zurückgezogen“. */
 export interface VerlaufSchritt { zeit: string; status: InboxStatus; von: string; notiz?: string }
 export interface InboxEintrag {

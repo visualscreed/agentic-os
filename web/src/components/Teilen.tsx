@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef } from 'react';
 import { dateiBlob, ladeUrl } from '../api/client';
+import { TeilenSteuerung, VORAB_ANSICHT, type Meldung } from '../lib/teilen';
 import { Icon } from './Icon';
 
 /** Arten, die geteilt bzw. heruntergeladen werden dürfen (wie HERUNTERLADBAR im Server). SVG, Video, HTML, Markdown nicht. */
 const ARTEN = new Set(['pdf', 'bild', 'dokument']);
 export const teilbar = (art: string | null | undefined, name: string) => Boolean(art && ARTEN.has(art)) && !/\.svg$/i.test(name);
 
-/** Vorab-Laden nur bis zu dieser Größe; größere Dateien gehen über den Download (Speicher am Handy). */
-const MAX_VORAB = 25 * 1024 * 1024;
 const TYP: Record<string, string> = {
   pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -20,79 +19,69 @@ const typVon = (name: string) => TYP[(name.split('.').pop() || '').toLowerCase()
 function kannTeilen(f: File): boolean {
   try { return typeof navigator.share === 'function' && typeof navigator.canShare === 'function' && navigator.canShare({ files: [f] }); } catch { return false; }
 }
-
-type Zustand = 'pruefen' | 'laedt' | 'bereit' | 'fehler' | 'download';
+const datenSparen = () => Boolean((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData);
 
 /**
- * Knopf „Teilen“ für einen Anhang. Mit Web Share API (iPhone): die Datei wird beim Anzeigen vorab geholt (gleiche Herkunft, Cookie der
- * Passkey-Sitzung), damit navigator.share() beim Tippen ohne await davor läuft. Safari verlangt eine frische Nutzergeste; ein Netzabruf
- * zwischen Tippen und share() kann sie aufbrauchen (NotAllowedError). Ohne Share-API (Desktop) oder bei zu großen Dateien: Download-Link.
- * `variante`: „knopf“ mit Text (Aktionsleiste), „symbol“ als 44-px-Symbolknopf (Anhang-Zeile).
+ * Knopf „Teilen“ für einen Anhang (Ablauf: lib/teilen.ts). Ohne Share-API (Desktop) oder über 25 MB: Download-Link.
+ * `variante`: „knopf“ mit Text (Aktionsleiste; unter 520 px dort nur Symbol, siehe CSS), „symbol“ als 44-px-Symbolknopf (Anhang-Zeile).
+ * `vorab`: bis zu dieser Größe beim Anzeigen vorab laden (Liste 5 MB, Ansicht 25 MB). `onMeldung`: sichtbare Meldung beim Aufrufer
+ * (z. B. unter dem Dateinamen); ohne sie steht die Meldung nur für Screenreader da.
  */
-export function DateiTeilen({ id, name, art, variante = 'knopf', bytes, primaer = false }: { id: string; name: string; art: string | null | undefined; variante?: 'knopf' | 'symbol'; bytes?: number; primaer?: boolean }) {
-  const [zustand, setZustand] = useState<Zustand>('pruefen');
-  const [meldung, setMeldung] = useState('');
-  const datei = useRef<File | null>(null);
-  const [runde, setRunde] = useState(0);
+export function DateiTeilen({ id, name, art, variante = 'knopf', bytes, primaer = false, vorab = VORAB_ANSICHT, onMeldung }: {
+  id: string; name: string; art: string | null | undefined; variante?: 'knopf' | 'symbol'; bytes?: number | null; primaer?: boolean; vorab?: number;
+  onMeldung?: (m: Meldung) => void;
+}) {
+  const [, neuZeichnen] = useReducer((n: number) => n + 1, 0);
+  const meldungRef = useRef(onMeldung);
+  meldungRef.current = onMeldung;
+  const st = useRef<TeilenSteuerung | null>(null);
   const erlaubt = teilbar(art, name);
 
   useEffect(() => {
     if (!erlaubt) return;
-    datei.current = null;
-    // Vorprüfung mit leerer Datei desselben Typs: ohne Share-API gar nicht erst laden
-    if (!kannTeilen(new File([''], name, { type: typVon(name) })) || (bytes !== undefined && bytes > MAX_VORAB)) { setZustand('download'); return; }
-    const ac = new AbortController();
-    setZustand('laedt'); setMeldung('');
-    (async () => {
-      try {
-        const blob = await dateiBlob(id, MAX_VORAB, ac.signal);
-        if (!blob) { setZustand('download'); return; }
-        const f = new File([blob], name, { type: blob.type || typVon(name) });
-        if (!kannTeilen(f)) { setZustand('download'); return; }
-        datei.current = f; setZustand('bereit');
-      } catch (e) {
-        if (ac.signal.aborted) return;
-        void e; setZustand('fehler'); setMeldung('Datei konnte nicht geladen werden');
-      }
-    })();
-    return () => ac.abort();
-  }, [id, name, bytes, erlaubt, runde]);
-
-  const teile = useCallback(() => {
-    const f = datei.current;
-    if (!f) { setRunde((n) => n + 1); return; } // Fehler beim Laden: neu laden, danach noch einmal tippen
-    setMeldung('');
-    // share() direkt in der Nutzergeste, ohne await davor
-    const scheitert = (e: unknown) => {
-      const n = e instanceof DOMException ? e.name : '';
-      if (n === 'AbortError') { setZustand('bereit'); return; } // Teilen-Menü geschlossen
-      setZustand('fehler'); setMeldung(n === 'NotAllowedError' ? 'Teilen wurde blockiert, bitte noch einmal tippen' : 'Teilen hat nicht geklappt');
-    };
-    try { navigator.share({ files: [f], title: name }).then(() => setZustand('bereit'), scheitert); } catch (e) { scheitert(e); }
-  }, [name]);
+    const s: TeilenSteuerung = new TeilenSteuerung({
+      hole: (max, signal) => dateiBlob(id, max, signal), kannTeilen, datenSparen: datenSparen(),
+      teile: (f) => navigator.share({ files: [f], title: name }),
+    }, name, typVon(name), () => { if (st.current === s) { meldungRef.current?.(s.meldung); neuZeichnen(); } });
+    st.current = s;
+    s.start(bytes, vorab);
+    return () => { s.ende(); if (st.current === s) st.current = null; meldungRef.current?.(null); };
+  }, [id, name, bytes, vorab, erlaubt]);
 
   if (!erlaubt) return null;
+  const s = st.current;
+  const zustand = s ? s.zustand : 'pruefen';
   const symbol = variante === 'symbol';
-  const status = <span className="sr-only" role="status">{zustand === 'laedt' ? 'Teilen wird vorbereitet' : meldung}</span>;
+  const knopf = `btn ${primaer ? 'btn-primary' : 'btn-secondary'} teilen${symbol ? ' teilen--symbol' : ''}`;
+  const groesse = symbol ? 20 : 18;
 
   if (zustand === 'download' || zustand === 'pruefen') {
     return (
-      <a className={`btn ${primaer ? 'btn-primary' : 'btn-secondary'} teilen${symbol ? ' teilen--symbol' : ''}`} href={ladeUrl(id)} download={name} aria-label={symbol ? `${name} herunterladen` : undefined}>
-        <Icon name="download" size={symbol ? 20 : 18} />{!symbol && 'Herunterladen'}
+      <a className={knopf} href={ladeUrl(id)} download={name} aria-label={`Herunterladen: ${name}`}>
+        <Icon name="download" size={groesse} /><span className="teilen__text">Herunterladen</span>
       </a>
     );
   }
   const laedt = zustand === 'laedt';
+  const teilt = zustand === 'teilt';
   const fehler = zustand === 'fehler';
-  const label = laedt ? `${name} teilen – wird vorbereitet` : fehler ? `${name} teilen – ${meldung || 'Fehler'}, noch einmal versuchen` : `${name} teilen`;
+  const vorbereiten = zustand === 'vorbereiten';
+  const text = laedt || teilt ? 'Teilen' : vorbereiten ? 'Vorbereiten'
+    : fehler ? (s?.hatDatei ? 'Erneut teilen' : 'Erneut laden') : s?.aufTippen ? 'Jetzt teilen' : 'Teilen';
+  const zusatz = laedt ? ', wird vorbereitet' : vorbereiten ? ', danach noch einmal tippen zum Teilen' : s?.meldung ? ', ' + s.meldung.text : '';
   return (
     <span className="teilen-wrap">
-      <button type="button" className={`btn ${primaer ? 'btn-primary' : 'btn-secondary'} teilen${symbol ? ' teilen--symbol' : ''}${fehler ? ' teilen--fehler' : ''}`}
-        onClick={laedt ? undefined : teile} aria-disabled={laedt ? 'true' : undefined} aria-busy={laedt ? 'true' : undefined} aria-label={symbol || fehler ? label : undefined}>
-        {laedt ? <span className="spinner teilen__spinner" aria-hidden="true" /> : <Icon name={fehler ? 'retry' : 'share'} size={symbol ? 20 : 18} />}
-        {!symbol && (fehler ? 'Erneut teilen' : 'Teilen')}
+      <button type="button" className={`${knopf}${fehler ? ' teilen--fehler' : ''}`} onClick={() => st.current?.tippe()}
+        aria-disabled={laedt || teilt ? 'true' : undefined} aria-busy={laedt ? 'true' : undefined} aria-label={`${text}: ${name}${zusatz}`}>
+        {laedt ? <span className="spinner teilen__spinner" aria-hidden="true" /> : <Icon name={fehler ? 'retry' : vorbereiten ? 'download' : 'share'} size={groesse} />}
+        <span className="teilen__text">{text}</span>
       </button>
-      {status}
+      {!onMeldung && <span className="sr-only" role="status">{laedt ? 'Teilen wird vorbereitet' : s?.meldung?.text ?? ''}</span>}
     </span>
   );
+}
+
+/** Sichtbare Meldung zum Knopf (unter dem Dateinamen bzw. unter den Angaben der Datei-Ansicht); Statusmeldung für Screenreader */
+export function TeilenMeldung({ m }: { m: Meldung }) {
+  return <span className={`teilen__meldung${m?.ton === 'fehler' ? ' teilen__meldung--fehler' : ''}`} role="status">{m?.text ?? ''}</span>;
 }
