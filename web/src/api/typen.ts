@@ -106,7 +106,19 @@ export interface ProjektLage {
   farbe: [string, string, string]; zeichen: string; gedaempft: boolean;
   /** offene Fragen und Freigaben (Infos zählen nicht), davon überfällig; neu = Objekte seit dem letzten Besuch */
   offen: number; ueberfaellig: number; neu: number; zustand: 'wartet' | 'bereit';
+  /** D1l: An dem Projekt wird gerade gearbeitet (Reiter beschäftigt oder offene Laufmarke). Beide Instanzen. */
+  laeuft?: boolean;
+  /** D1l: Was läuft, höchstens 5, älteste zuerst. NUR die schreibende Instanz (Tailscale); die Cloudflare-Instanz liefert das Feld nicht. */
+  laeufe?: Lauf[];
 }
+
+/** D1l: Rolle einer Laufmarke (Q2). Unbekannte Werte zeigt die Oberfläche als „sonstiges“. */
+export type LaufRolle = 'designer' | 'researcher' | 'coder' | 'librarian' | 'sonstiges';
+/** D1l: Ein Lauf. quelle 'reiter' = der Chat des Reiters arbeitet (Q1, ohne Rolle); 'lauf' = Laufmarke eines Subagents (Q2).
+ *  von = wer die Marke schrieb (HQ oder der Reiter des Projekts); seit = Start (Q2: start, Q1: statusUpdatedAt). Kein Text, keine Kennungen. */
+export interface Lauf { quelle: 'reiter' | 'lauf'; rolle: LaufRolle | null; von: 'hq' | 'reiter' | null; seit: string }
+/** D1l: Arbeitet das HQ selbst (rc-hq beschäftigt oder Laufmarke mit projekt 'hq')? laeufe nur auf der schreibenden Instanz. */
+export interface HqLauf { laeuft: boolean; laeufe?: Lauf[] }
 
 export interface Kern {
   system: { anzeige_name: string; version: string; index_zeit: string; generation: number; scan_sekunden: number; letzter_besuch: string; quellen: Quelle[]; gedaechtnis: boolean; agenten_live: boolean };
@@ -115,7 +127,7 @@ export interface Kern {
   inbox: InboxEintrag[]; fehler: InboxFehler[];
   stand: Record<string, Stand>; commits: Record<string, CommitInfo>; skills: Skill[];
   erkannt: { name: string; art: string; zeit: string }[];
-  agenten: AgentLage[]; orbit: { tage: number; objekte: OrbitObjekt[]; projekte: ProjektLage[] };
+  agenten: AgentLage[]; orbit: { tage: number; objekte: OrbitObjekt[]; projekte: ProjektLage[]; /** D1l */ hq?: HqLauf };
   neu: { seit: string; artefakte: number; commits: number; skills: number };
   artefakte_anzahl: number; artefakte_letzte: Record<string, Artefakt[]>;
   /** D1j: Anzeigename je Urheber-Kennung (server/urheber.mjs) */

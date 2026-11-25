@@ -19,6 +19,7 @@ import { MoodToggle, SysButton, SysLine } from '../components/Chrome';
 import { AntwortFeld, AntwortKachel } from '../components/arbeiten/Antwort';
 import { TicketKarte } from '../components/arbeiten/Ticket';
 import { AuftragFeld, ErsatzFeld, ERSATZ_ID, PlusKnopf, UnterwegsListe, imAuftrag } from '../components/arbeiten/Auftrag';
+import { InArbeitListe } from '../components/Lauf';
 import { useSchreiben } from '../components/arbeiten/basis';
 import { auftragRufNeu, auftragRufStart, auftragZiel, kannAntworten, naechsteKarte, vonText, weitereAnzahl } from '../data/arbeiten';
 import { frist, longDate, plural, rel, time } from '../lib/time';
@@ -221,6 +222,7 @@ export default function Heute() {
                   {auftrag?.ziel === 'hq' && <AuftragFeld ziel="hq" ruf={auftrag.n} onZu={schliesseAuftrag} autoFocus />}
                   <Empty title="Nichts wartet auf dich" text="Alle Fragen und Freigaben sind beantwortet." icon="check" level={2} />
                   <UnterwegsListe />
+                  <InArbeitListe />
                   {zurKenntnis.length > 0 && <div className="list list--quiet">{zurKenntnis.slice(0, 3).map((e) => <KenntnisZeile key={e.id} id={e.id} titel={e.titel} meta={`Zur Kenntnis · ${projektName(k, e.projekt)} · ${rel(e.erstellt)}`} />)}</div>}
                 </section>
               ) : (
@@ -250,6 +252,7 @@ export default function Heute() {
                   {rest.length > 0 && <div className="list list--glass">{rest.map((e) => <InboxRow key={e.id} k={k} e={e} />)}</div>}
                   {w.length > 4 && <a className="more" href={href('inbox')}>Alle {w.length} Einträge in der Inbox<Icon name="chev" size={18} /></a>}
                   <UnterwegsListe />
+                  <InArbeitListe />
                   {zurKenntnis.length > 0 && <div className="list list--quiet">{zurKenntnis.slice(0, 3).map((e) => <KenntnisZeile key={e.id} id={e.id} titel={e.titel} meta={`Zur Kenntnis · ${projektName(k, e.projekt)} · ${rel(e.erstellt)}`} />)}</div>}
                 </section>
               )}

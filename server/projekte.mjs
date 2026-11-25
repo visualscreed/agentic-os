@@ -41,21 +41,26 @@ const offenFuer = (inbox, slug) => inbox.filter((e) => e.projekt === slug && e.s
 /**
  * Teilnehmer in Register-Reihenfolge, daraus der Platz-Index. Bewegung = offene Frage oder ein Orbit-Objekt des Projekts
  * (die Objekte sind schon auf 7 Tage begrenzt). aktiv: kreist immer. pausiert: hält den Platz, sichtbar nur mit Bewegung.
- * abgeschlossen: nur mit Bewegung (gedämpft), sonst gibt es den Platz frei.
+ * abgeschlossen: nur mit Bewegung (gedämpft), sonst gibt es den Platz frei. Seit 0.5.0 (D1l) ist auch „in Arbeit“ Bewegung
+ * (`arbeit`: Map<slug, { laeuft, laeufe }> aus server/laeufe.mjs).
  */
-export function teilnehmer({ projekte, inbox, objekte }) {
+export function teilnehmer({ projekte, inbox, objekte, arbeit = null }) {
   const out = [];
   for (const p of projekte) {
-    const regt = offenFuer(inbox, p.slug).length > 0 || objekte.some((o) => (o.gruppe ?? o.projekt) === p.slug);
+    const regt = offenFuer(inbox, p.slug).length > 0 || objekte.some((o) => (o.gruppe ?? o.projekt) === p.slug)
+      || Boolean(arbeit && arbeit.get(p.slug)?.laeuft); // D1l (L8): laufende Arbeit zählt wie Bewegung
     if (p.status === 'abgeschlossen' && !regt) continue;
     out.push({ p, index: out.length, sichtbar: p.status === 'aktiv' || regt, gedaempft: p.status !== 'aktiv' });
   }
   return out;
 }
 
-/** Lage der sichtbaren Projekte im Orbit (Register-Reihenfolge). `neu` setzt der Kern-Handler (Aufgabe 2). */
-export function projektLage({ projekte, inbox, objekte, jetzt }) {
-  const t = teilnehmer({ projekte, inbox, objekte });
+/**
+ * Lage der sichtbaren Projekte im Orbit (Register-Reihenfolge). `neu` setzt der Kern-Handler (Aufgabe 2).
+ * D1l: `laeuft` und `laeufe` (volle Fassung; die lesende Instanz entfernt `laeufe` im Kern-Handler, server/laeufe.mjs nurLaeuft).
+ */
+export function projektLage({ projekte, inbox, objekte, jetzt, arbeit = null }) {
+  const t = teilnehmer({ projekte, inbox, objekte, arbeit });
   const n = t.length;
   return t.filter((x) => x.sichtbar).map(({ p, index, gedaempft }) => {
     const eigen = farbSatz(p.farbe);
@@ -67,6 +72,7 @@ export function projektLage({ projekte, inbox, objekte, jetzt }) {
       farbe: eigen ? [eigen[0], eigen[1], eigen[2] ?? eigen[1]] : [...SATZ[index % SATZ.length].farbe],
       zeichen: pruefeZeichen(p.zeichen) ?? zeichenAus(p.name),
       gedaempft, offen: off.length, ueberfaellig, zustand: off.length ? 'wartet' : 'bereit',
+      laeuft: Boolean(arbeit && arbeit.get(p.slug)?.laeuft), laeufe: (arbeit && arbeit.get(p.slug)?.laeufe) || [],
     };
   });
 }

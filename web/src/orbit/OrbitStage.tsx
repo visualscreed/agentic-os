@@ -93,7 +93,7 @@ export function OrbitStage({ daten, zustand, aktionen }: OrbitProps) {
   const zeige3d = dec?.ok && laden;
   return (
     <>
-      {!bereit && <Stage projekte={daten.projekte} wartet={daten.wartet} ueber={daten.ueberfaellig} treffer={leuchtet} aktiv={projektSheet} onProjekt={oeffneProjekt} onKern={aktionen.oeffneInbox} />}
+      {!bereit && <Stage projekte={daten.projekte} wartet={daten.wartet} ueber={daten.ueberfaellig} hq={daten.hq} inArbeit={daten.inArbeit} treffer={leuchtet} aktiv={projektSheet} onProjekt={oeffneProjekt} onKern={aktionen.oeffneInbox} />}
       {zeige3d && (
         <Fang3D onError={rueckfall}><Suspense fallback={null}>
           <div className={`o3slot${bereit ? ' is-ready' : ''}`}>

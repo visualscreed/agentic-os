@@ -51,7 +51,7 @@ export function refKandidaten({ sock, sessionId } = {}) {
 }
 
 /** Höchstens `max` Bytes einer Datei lesen (ohne Verweise); Buffer oder null (unlesbar, keine echte Datei, zu groß). */
-function liesBegrenzt(datei, max) {
+export function liesBegrenzt(datei, max) {
   let fd = null;
   try {
     fd = fs.openSync(datei, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);

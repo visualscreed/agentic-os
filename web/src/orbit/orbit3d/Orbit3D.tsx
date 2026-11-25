@@ -7,11 +7,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { useApp } from '../../app/AppContext';
 import type { ProjektLage } from '../../api/typen';
 import { FAECHER_MAX_PROJEKT, fokusObjekteProjekt, punkteFuerStufe, uebersichtMax, uebersichtProjekt, type ProjektObj } from '../../data/orbit-projekte';
-import { abzeichenSichtbar, dichte, imUhrzeigersinn, kurzName, nurMarke, projektTippen, projVariablen, zeile } from '../../data/projekte';
+import { abzeichenSichtbar, dichte, imUhrzeigersinn, IN_ARBEIT, segmentText, kurzName, laufSatz, laufSr, nurMarke, projektTippen, projVariablen, zeile } from '../../data/projekte';
+import { LaufZeichen } from '../../components/Lauf';
 import { useKern } from '../../data/Daten';
 import { urheberVon } from '../../config/identitaeten';
 import { ProjektMark } from '../../components/ProjektMark';
 import { PlusKnopf } from '../../components/arbeiten/Auftrag';
+import { abzeichenAusweichen } from './abzeichen';
 import { useSchreiben } from '../../components/arbeiten/basis';
 import { Zaehler } from '../Stage';
 import type { OrbitProps } from '../schnittstelle';
@@ -75,7 +77,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
   const { darf } = useSchreiben();
   const hqIdt = urheberVon(useKern().agenten, 'hq'); // HQ-Kreisel in der Mitte und Farbe des HQ-Rings (Mandanten-Farbe, sonst Standard-Satz)
   const hqRef = useRef(hqIdt); hqRef.current = hqIdt;
-  const lage = daten.projekte; const wartet = daten.wartet; const ueber = daten.ueberfaellig;
+  const lage = daten.projekte; const wartet = daten.wartet; const ueber = daten.ueberfaellig; const hqLauf = !!daten.hq.laeuft; const inArbeit = daten.inArbeit;
   const { fokusProjekt, auswahl: fokusSel, artFilter, treffer, hover, stimmung } = zustand;
   const { setzeFokusProjekt, setzeAuswahl, oeffneProjekt } = aktionen;
   const host = useRef<HTMLDivElement>(null);
@@ -85,6 +87,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
   const mass = useRef(new Map<string, Mass>());   // Größe der Etikett-Kapseln (gemessen, nicht je Bild)
   const frei = useRef<Rechteck | null>(null);     // freier Bereich der Bühne am Handy
   const kollT = useRef(0);
+  const abzT = useRef(0); // Takt für abzeichenAusweichen
   const lageD = useRef(new Map<string, Lage>()); // Seite und seitlicher Versatz je Etikett nach der Auflösung der Überdeckungen (ordneEtiketten)
   const [tierNow, setTierNow] = useState<Tier>(tier);
   const [hint, setHint] = useState(false);
@@ -99,7 +102,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
   const sichtRef = useRef<() => void>(() => {});
   const cb = useRef({ onReady, onFallback, onZuLangsam }); cb.current = { onReady, onFallback, onZuLangsam };
 
-  const sceneProjekte = useMemo<SceneProjekt[]>(() => lage.map((l) => ({ id: l.slug, zeichen: l.zeichen, zustand: l.zustand, offen: l.offen, ueber: l.ueberfaellig > 0, gedaempft: l.gedaempft, farbe: l.farbe, platz: { bahn: l.platz.bahn, winkel: l.platz.winkel } })), [lage]);
+  const sceneProjekte = useMemo<SceneProjekt[]>(() => lage.map((l) => ({ id: l.slug, zeichen: l.zeichen, zustand: l.zustand, offen: l.offen, ueber: l.ueberfaellig > 0, gedaempft: l.gedaempft, laeuft: !!l.laeuft, farbe: l.farbe, platz: { bahn: l.platz.bahn, winkel: l.platz.winkel } })), [lage]);
   const reihe = useMemo(() => imUhrzeigersinn(lage), [lage]); // Pfeiltasten: im Uhrzeigersinn wie im Bild
 
   // Punkte des Projekts im Fokus, neueste zuerst: Reihenfolge des Fächers (entspricht den Zeilen in der Fokus-Ebene)
@@ -182,6 +185,12 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
       // Überdeckungen auflösen (in der Übersicht, am Desktop auch im Fokus). Hindernisse: die HQ-Zeile (nur in der Übersicht sichtbar) und die
       // sichtbaren Zahl-Abzeichen. Am Handy im Fokus bleibt es bei der festen Regel oben (keine Kästen).
       const jetzt = performance.now();
+      // 0.5.0 (Design-Review 1): Ein Zahl-Abzeichen, das auf der HQ-Kapsel läge, wechselt auf die linke Seite des Körpers (nur wenn es dort
+      // frei ist). Eigener Takt, weil es auch ohne Etiketten-Kästen gilt (Dichte „nur Marke“); vor der Etiketten-Regel, die Abzeichen als Hindernis liest.
+      if (jetzt - abzT.current > UEBERDECKUNG_MS) {
+        abzT.current = jetzt; const hqK = tags.current.get('core')?.querySelector('.o3hq');
+        abzeichenAusweichen(h, hqK && !fok ? hqK.getBoundingClientRect() : null);
+      }
       if (!core || !basis.length) { if (lageD.current.size) lageD.current = new Map(); }
       else if (jetzt - kollT.current > UEBERDECKUNG_MS) {
         kollT.current = jetzt; const hb = h.getBoundingClientRect(); const fest: Hindernis[] = [];
@@ -216,7 +225,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
       sc.current = scene;
       h.dataset.stufe = String(scene.qualitaet().stufe);
       if (pruef.tier) setTierNow(pruef.tier);
-      scene.setData(sceneProjekte, objsRef.current, { wartet, ueber });
+      scene.setData(sceneProjekte, objsRef.current, { wartet, ueber, hqLauf });
       applyInsets();
       if (fokusRef.current) scene.setFocus(fokusRef.current, fanRef.current);
       vis();
@@ -242,7 +251,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
   }, [agentIds]);
 
   // ---- Daten, Stimmung, Filter, Treffer, Fokus ----
-  useEffect(() => { sc.current?.setData(sceneProjekte, punkte, { wartet, ueber }); }, [sceneProjekte, punkte, wartet, ueber]);
+  useEffect(() => { sc.current?.setData(sceneProjekte, punkte, { wartet, ueber, hqLauf }); }, [sceneProjekte, punkte, wartet, ueber, hqLauf]);
   useEffect(() => { const id = requestAnimationFrame(() => sc.current?.applyTokens(readTokens(stimmung))); return () => cancelAnimationFrame(id); }, [stimmung]);
   useEffect(() => { sc.current?.setKinds(artFilter ? new Set(artFilter) : null); }, [artFilter]);
   useEffect(() => { sc.current?.setHighlight(treffer ? new Set(treffer) : null); }, [treffer]);
@@ -297,7 +306,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
     const status = l.gedaempft ? (l.status === 'pausiert' ? 'Pausiert. ' : 'Abgeschlossen. ') : '';
     const offen = l.offen ? `${l.offen} offen${l.ueberfaellig ? `, ${l.ueberfaellig} überfällig` : ''}` : 'nichts offen';
     const tun = fokusProjekt !== l.slug ? 'Fliegt zu diesem Projekt' : handy ? 'Projekt öffnen' : 'Im Fokus, Inhalt in der Ebene';
-    return `${l.name}. ${status}${offen}${l.neu ? `, ${l.neu} neu seit deinem letzten Besuch` : ''}${gesamt ? `, ${gesamt} Objekte im Orbit` : ''}. ${tun}`;
+    return `${l.name}. ${status}${offen}.${laufSr(l, false)}${l.neu ? ` ${l.neu} neu seit deinem letzten Besuch.` : ''}${gesamt ? ` ${gesamt} Objekte im Orbit.` : ''} ${tun}`;
   };
   const nMax = uebersichtMax(lage.length);
   return (
@@ -310,15 +319,17 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
         <div ref={setTag('core')} className="o3core-w">
           <button type="button" className={`o3core o3core--hq${ruhig ? ' o3core--ruhig' : ''}`} onClick={aktionen.oeffneInbox} tabIndex={fokusProjekt ? -1 : 0}>
             <span className="o3core__num">{ruhig ? <svg viewBox="0 0 24 24" width="40" height="40" className="ic" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg> : <Zaehler ziel={wartet} />}</span>
-            <span className="sr-only"> HQ {ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}{ueber ? `, ${ueber} überfällig` : ''}. HQ: Inbox zeigen</span>
+            <span className="sr-only"> HQ {ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}{ueber ? `, ${ueber} überfällig` : ''}{hqLauf ? `. HQ arbeitet gerade${daten.hq.laeufe?.length ? ': ' + laufSatz(true, daten.hq.laeufe).replace(/^In Arbeit:\s*/, '').replace(/\.$/, '') : ''}` : ''}{inArbeit ? `. ${inArbeit} ${IN_ARBEIT}` : ''}. HQ: Inbox zeigen</span>
           </button>
+          {/* D1l: hinter der Zeile „· N in Arbeit“ (Cyan-Zeichen, Text --ink-2). Bei Offenem bleibt die Zahl Hauptsignal: am Handy entfällt das Segment
+              dann (CSS .o3hq__lauf--neben), am Desktop steht es leiser. Das HQ selbst trägt den Lauf-Ring in der Szene (scene.ts). */}
           <span className={`o3hq${darf ? ' o3hq--plus' : ''}`}>
-            <span className="o3core__label o3hq__l" aria-hidden="true" onClick={aktionen.oeffneInbox}><b className="o3core__hq">HQ</b>{ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}{ueber > 0 && <span className="o3core__over">{ueber === 1 ? '1 überfällig' : `${ueber} überfällig`}</span>}</span>
+            <span className="o3core__label o3hq__l" aria-hidden="true" onClick={aktionen.oeffneInbox}><b className="o3core__hq">HQ</b>{ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}{ueber > 0 && <span className="o3core__over">{ueber === 1 ? '1 überfällig' : `${ueber} überfällig`}</span>}{inArbeit > 0 && <span className={`o3hq__lauf${ruhig ? '' : ' o3hq__lauf--neben'}`}><LaufZeichen />{segmentText(inArbeit, lage.length)}</span>}</span>
             <PlusKnopf art="hq" className="o3hq__plus" tabIndex={fokusProjekt ? -1 : 0} />
           </span>
         </div>
         {lage.map((l) => { const u = uebersichtProjekt(punkte, l.slug, nMax); const nm = nurMarke(l, lage.length, d, fokusProjekt); return (
-          <button key={l.slug} ref={setTag(l.slug)} type="button" style={projVariablen(l) as CSSProperties} className={`o3tag o3tag--projekt orb--${l.zustand}${l.ueberfaellig ? ' orb--ueber' : ''}${l.gedaempft ? ' o3tag--ged' : ''}${nm ? ' o3tag--z' : ''}${fokusProjekt === l.slug ? ' is-on' : ''}${fokusProjekt && fokusProjekt !== l.slug ? ' is-dim' : ''}`} data-id={l.slug} data-bahn={l.platz.bahn} onClick={(e) => projektClick(e, l.slug)} aria-pressed={fokusProjekt === l.slug}>
+          <button key={l.slug} ref={setTag(l.slug)} type="button" style={projVariablen(l) as CSSProperties} className={`o3tag o3tag--projekt orb--${l.zustand}${l.ueberfaellig ? ' orb--ueber' : ''}${l.gedaempft ? ' o3tag--ged' : ''}${l.laeuft ? ' o3tag--laeuft' : ''}${nm ? ' o3tag--z' : ''}${fokusProjekt === l.slug ? ' is-on' : ''}${fokusProjekt && fokusProjekt !== l.slug ? ' is-dim' : ''}`} data-id={l.slug} data-bahn={l.platz.bahn} onClick={(e) => projektClick(e, l.slug)} aria-pressed={fokusProjekt === l.slug}>
             <span className="o3tag__hit" aria-hidden="true">{abzeichenSichtbar(l, d, nm) && <span className="o3tag__badge">{l.offen}</span>}</span>
             <span className="o3tag__pill" aria-hidden="true"><ProjektMark l={l} size={l.platz.bahn > 0 ? 22 : 26} className="o3tag__mark" /><span className="o3tag__txt"><span className="o3tag__name">{kurzName(l.name)}</span><span className="o3tag__state">{zeile(l)}</span></span>{l.neu > 0 && <span className="o3tag__neu">{Array.from({ length: Math.min(3, l.neu) }, (_, i) => <i key={i} />)}{l.neu > 3 && <b>+{l.neu - 3}</b>}</span>}</span>
             <span className="sr-only">{sprich(l, u.gesamt)}</span>

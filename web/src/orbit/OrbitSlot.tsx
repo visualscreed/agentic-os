@@ -3,6 +3,7 @@ import { Component, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useApp } from '../app/AppContext';
 import { useKern } from '../data/Daten';
 import { lageVon, ueberfaellig, wartet } from '../data/ableitungen';
+import { inArbeitZahl } from '../data/projekte';
 import { OrbitBuehne } from './buehne';
 import { OrbitPlatzhalter } from './OrbitPlatzhalter';
 import type { OrbitProps } from './schnittstelle';
@@ -25,7 +26,7 @@ export function OrbitSlot() {
   const { orbitKinds, orbitHits, orbitZeige, orbitHover, fokusProjekt, setFokusProjekt, fokusSel, setFokusSel, openObj, rufeInbox, setProjektSheet } = useApp();
   const stimmung = useStimmung();
   const props = useMemo<OrbitProps>(() => ({
-    daten: { projekte: k.orbit.projekte, objekte: k.orbit.objekte, tage: k.orbit.tage, wartet: wartet(k).length, ueberfaellig: ueberfaellig(k).length, lage: lageVon(k), live: k.system.agenten_live },
+    daten: { projekte: k.orbit.projekte, objekte: k.orbit.objekte, tage: k.orbit.tage, wartet: wartet(k).length, ueberfaellig: ueberfaellig(k).length, lage: lageVon(k), live: k.system.agenten_live, hq: k.orbit.hq ?? { laeuft: false }, inArbeit: inArbeitZahl(k) },
     zustand: { artFilter: orbitKinds, treffer: orbitHits, fokusProjekt, auswahl: fokusSel, hover: orbitHover, zeige: orbitZeige, stimmung },
     aktionen: { setzeFokusProjekt: setFokusProjekt, setzeAuswahl: setFokusSel, oeffne: (o) => openObj(o.ziel), oeffneInbox: rufeInbox, oeffneProjekt: setProjektSheet },
   }), [k, orbitKinds, orbitHits, fokusProjekt, fokusSel, orbitHover, orbitZeige, stimmung, setFokusProjekt, setFokusSel, openObj, rufeInbox, setProjektSheet]);

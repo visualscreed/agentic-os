@@ -14,6 +14,7 @@ import { Icon } from '../Icon';
 import { AntwortFeld, AntwortKachel } from './Antwort';
 import { AuftragFeld, UnterwegsListe } from './Auftrag';
 import { TicketKarte } from './Ticket';
+import { LaufListe } from '../Lauf';
 
 export function ProjektArbeit({ slug, mitAuftrag }: { slug: string; mitAuftrag: boolean }) {
   const k = useKern();
@@ -49,6 +50,8 @@ export function ProjektArbeit({ slug, mitAuftrag }: { slug: string; mitAuftrag: 
           {!fertig && weitere > 0 && <a className="parb__mehr" href={hrefQ(['inbox'], { projekt: slug })}>{weitere} weitere in der Inbox<Icon name="chev" size={16} /></a>}
         </section>
       )}
+      {/* D1l: was gerade läuft (nur schreibende Instanz; Cloudflare zeigt nur den Kopf-Chip) – vor „Unterwegs“, beides ist Arbeit anderer */}
+      <LaufListe slug={slug} />
       <UnterwegsListe ziel={slug} />
     </div>
   );

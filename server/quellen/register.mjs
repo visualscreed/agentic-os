@@ -21,10 +21,10 @@ export function ladeRegister({ config, pfade, text }) {
     if (p.slug === 'hq') { hinweise.push('Slug „hq“ ist reserviert'); continue; }
     if (text.hatSperrwort(p.slug) || text.hatSperrwort(p.name || '')) { hinweise.push('Eintrag mit gesperrtem Thema übersprungen'); continue; }
     gesehen.add(p.slug);
-    let repoAbs = null; let repoFehlt = false;
+    let repoAbs = null; let repoFehlt = false; let repoGesperrt = false;
     if (typeof p.repo === 'string' && p.repo) {
       const abs = config.expandiere(p.repo);
-      if (pfade.istGesperrt(abs)) { hinweise.push(`Projekt ${p.slug}: Repo liegt in einem gesperrten Ordner und wird nicht gelesen`); }
+      if (pfade.istGesperrt(abs)) { repoGesperrt = true; hinweise.push(`Projekt ${p.slug}: Repo liegt in einem gesperrten Ordner und wird nicht gelesen`); }
       else { repoAbs = pfade.pruefeWurzel(abs); if (!repoAbs) repoFehlt = true; }
     }
     const farbe = farbSatz(p.farbe);
@@ -37,7 +37,7 @@ export function ladeRegister({ config, pfade, text }) {
       name: text.rein(typeof p.name === 'string' && p.name ? p.name.slice(0, 80) : p.slug),
       status: STATUS.includes(p.status) ? p.status : 'aktiv',
       repo: typeof p.repo === 'string' && p.repo ? text.rein(p.repo) : null,
-      repoAbs, repoFehlt,
+      repoAbs, repoFehlt, repoGesperrt, // repoGesperrt nur intern (0.5.0: kein „in Arbeit“ für Projekte in gesperrten Ordnern)
       worktrees: p.worktrees === true,
       artefakt_ordner: (Array.isArray(p.artefakt_ordner) ? p.artefakt_ordner : []).filter((o) => typeof o === 'string' && /^[A-Za-z0-9][A-Za-z0-9._\-/]*$/.test(o) && !o.split('/').some((t) => t.startsWith('.'))), // nichts Verstecktes, kein „..“
       research_stichworte: (Array.isArray(p.research_stichworte) ? p.research_stichworte : []).filter((s) => typeof s === 'string' && s).map((s) => s.toLowerCase()),
