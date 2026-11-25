@@ -10,6 +10,10 @@
 // Aufruf:  node tests/blatt-wisch.mjs [--web3d <dist>] [--bilder <ordner>] [--name vorher|nachher] [--vorher] [--chrome <pfad>]
 //   --vorher  Gegenprobe gegen einen alten Stand: Abweichungen werden nur berichtet, das Skript endet mit 0.
 //   --chrome  eigener Chromium (sonst der aus PW_DIR wie in tests/pw-hilfen.mjs)
+// Nachbesserung 25.11.2026 (docs/belege/2026-11-25-projekt-blatt-wisch-2): S2 halb + Wisch nach unten schließt (kurzer Wisch federt zurück,
+// voll + langer schneller Wisch schließt direkt), S1 Griff antippbar und per Tastatur, S3 Stufen über transform (Höhe bleibt gleich,
+// beim Ziehen kein Layout je Bild), K2 Stillhalten vor dem Loslassen zählt nicht als Wurf, K3 Tippen mit Zittern startet keinen Zug.
+// Messgröße „sicht“: sichtbarer Teil des Blatts in der Bühne (das Blatt hat immer volle Höhe und wird verschoben).
 // Teile: handy (390 × 844 und 375 × 667, Dunkel und Hell), heute (Blatt „Lage und Inbox“ ohne offenes Projekt), desktop (1440 × 900
 // unverändert), ruhig (prefers-reduced-motion: Stufenwechsel ohne Übergang), blatt2d (Projekt-Blatt im 2D-Rückfall gibt nichts an die Seite).
 import fs from 'node:fs';
@@ -39,16 +43,28 @@ async function browserStarten() {
 }
 
 /** Wisch mit einem Finger über CDP: von (x, y0) nach (x, y1) in `schritte` Bewegungen à 16 ms, dann loslassen. */
-async function wisch(cdp, x, y0, y1, schritte = 14) {
+async function wisch(cdp, x, y0, y1, schritte = 14, { halten = 0, takt = 16 } = {}) {
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y0 }] });
-  for (let i = 1; i <= schritte; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: Math.round(y0 + (y1 - y0) * i / schritte) }] }); await schlaf(16); }
+  for (let i = 1; i <= schritte; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: Math.round(y0 + (y1 - y0) * i / schritte) }] }); await schlaf(takt); }
+  if (halten) await schlaf(halten); // Finger hält vor dem Loslassen still (K2)
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
+/** Tippen mit einem Finger; `zittern` px Bewegung zwischen Aufsetzen und Loslassen (K3). */
+async function tipp(cdp, x, y, zittern = 0) {
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  if (zittern) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 1, y: y + zittern }] }); await schlaf(16); }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+const layouts = async (cdp) => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount').value;
 
 const lage = (page) => page.evaluate(() => {
   const r = (e) => { if (!e) return null; const q = e.getBoundingClientRect(); return { oben: Math.round(q.top), hoehe: Math.round(q.height), links: Math.round(q.left), breite: Math.round(q.width) }; };
   const f = document.querySelector('.fokus'); const l = document.querySelector('.fokus__liste'); const kopf = document.querySelector('.fokus .fokus__kopf');
-  return { scrollY: Math.round(scrollY), innen: innerHeight, fokus: r(f), kopf: r(kopf), voll: !!f?.classList.contains('is-voll'), liste: l && { oben: Math.round(l.scrollTop), hoehe: l.scrollHeight, sicht: l.clientHeight },
+  const g = document.querySelector('.fokus__grip'); const bu = f?.parentElement?.getBoundingClientRect();
+  const sicht = f && bu ? Math.round(Math.min(bu.bottom, f.getBoundingClientRect().bottom) - Math.max(bu.top, f.getBoundingClientRect().top)) : null;
+  return { scrollY: Math.round(scrollY), innen: innerHeight, fokus: r(f), sicht, kopf: r(kopf), voll: !!f?.classList.contains('is-voll'), offen: !!f,
+    griff: g && { ...r(g), expanded: g.getAttribute('aria-expanded'), label: g.getAttribute('aria-label'), sichtbar: getComputedStyle(g).display !== 'none' },
+    uebergangArt: f ? getComputedStyle(f).transitionProperty : null, liste: l && { oben: Math.round(l.scrollTop), hoehe: l.scrollHeight, sicht: l.clientHeight },
     blatt: r(document.querySelector('.blatt')), sheet: !!document.querySelector('.sheet.is-open'), uebergang: f ? getComputedStyle(f).transitionDuration : null };
 });
 
@@ -70,14 +86,23 @@ async function handy(browser, s, { width, height, hell }) {
     // Unterer Rand des Blatts: Die unsichtbare Leiste mit der Suche darf dort keine Berührung annehmen
     const unten = await page.evaluate(() => [...document.querySelectorAll('.dock > *')].filter((e) => getComputedStyle(e).pointerEvents !== 'none').map((e) => e.className));
     pruefe(!unten.length, `${tag}: unsichtbare Leiste unter dem Blatt nimmt keine Berührung an (${unten.join(', ') || 'keine'})`);
-    // 1. Wisch nach oben am Kopf des Blatts
-    await wisch(cdp, Math.round(width / 2), a.kopf.oben + 20, a.kopf.oben - 260); await schlaf(900);
+    // 1. Wisch nach oben am Kopf des Blatts (Layouts nur während der Bewegungen gezählt, ohne das Loslassen)
+    await cdp.send('Performance.enable');
+    const xm = Math.round(width / 2);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: xm, y: a.kopf.oben + 20 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: xm, y: a.kopf.oben + 2 }] }); await schlaf(16);
+    const l0 = await layouts(cdp);
+    for (let i = 1; i <= 14; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: xm, y: Math.round(a.kopf.oben + 2 - 278 * i / 14) }] }); await schlaf(16); }
+    const l1 = await layouts(cdp);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await schlaf(900);
     const b = await lage(page);
     await bild(page, `${tag}_2-wisch-kopf_${NAME}.png`);
-    const r = { vorher: a, nach_kopf: b };
+    const r = { vorher: a, nach_kopf: b, layout_beim_ziehen: l1 - l0 };
     pruefe(b.scrollY === a.scrollY, `${tag}: Wisch am Kopf bewegt die Seite nicht (scrollY ${a.scrollY} → ${b.scrollY})`);
     pruefe(b.blatt.oben === a.blatt.oben, `${tag}: Blatt „Lage und Inbox“ bleibt, wo es war (oben ${a.blatt.oben} → ${b.blatt.oben})`);
-    pruefe(b.voll && b.fokus.hoehe >= height * 0.85, `${tag}: Projekt-Blatt auf voller Höhe (${a.fokus.hoehe} → ${b.fokus.hoehe} px von ${height})`);
+    pruefe(b.voll && b.sicht >= height * 0.85, `${tag}: Projekt-Blatt auf voller Höhe (sichtbar ${a.sicht} → ${b.sicht} px von ${height})`);
+    pruefe(a.fokus.hoehe === b.fokus.hoehe && /transform/.test(a.uebergangArt) && !/height/.test(a.uebergangArt), `${tag}: S3: Stufe wechselt über die Verschiebung, Höhe bleibt (${a.fokus.hoehe} → ${b.fokus.hoehe} px, Übergang: ${a.uebergangArt})`);
+    pruefe(r.layout_beim_ziehen <= 2, `${tag}: S3: beim Ziehen kein Layout je Bild (${r.layout_beim_ziehen} Layouts in 14 Bewegungen)`);
     // 2. voll: Wisch nach oben im Inhalt scrollt den Inhalt, nicht die Seite
     if (b.voll) {
       await wisch(cdp, Math.round(width / 2), height - 120, height - 420); await schlaf(900);
@@ -93,7 +118,7 @@ async function handy(browser, s, { width, height, hell }) {
       await wisch(cdp, Math.round(width / 2), d.kopf.oben + 20, d.kopf.oben + 300); await schlaf(900);
       const e = await lage(page); r.zurueck = e;
       await bild(page, `${tag}_4-zurueck-halb_${NAME}.png`);
-      pruefe(!e.voll && Math.abs(e.fokus.hoehe - a.fokus.hoehe) <= 2 && e.scrollY === a.scrollY, `${tag}: Wisch nach unten am Kopf: wieder halb (${e.fokus.hoehe} px), Seite bleibt`);
+      pruefe(e.offen && !e.voll && Math.abs(e.sicht - a.sicht) <= 2 && e.scrollY === a.scrollY, `${tag}: Wisch nach unten am Kopf: wieder halb (sichtbar ${e.sicht} px), Seite bleibt`);
       // 5. halb: Wisch nach oben im Inhalt zieht ebenfalls das Blatt auf (erst aufziehen, dann lesen)
       await wisch(cdp, Math.round(width / 2), height - 60, height - 330); await schlaf(900);
       const f = await lage(page); r.halb_inhalt = f;
@@ -104,10 +129,100 @@ async function handy(browser, s, { width, height, hell }) {
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x[0], y: x[1] }] }); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await schlaf(900);
         pruefe(!(await page.evaluate(() => !!document.querySelector('.fokus'))), `${tag}: voll: X am Kopf ist sichtbar und schließt die Fokus-Ebene`);
       } else pruefe(false, `${tag}: voll: X am Kopf sichtbar`);
+      await neueFaelle(page, cdp, tag, width, height, a, r);
     }
     pruefe(!konsole.length, `${tag}: keine Fehler in der Konsole ${konsole.join(' | ')}`);
     bericht[`handy-${tag}`] = r;
   } finally { await ctx.close(); }
+}
+
+// ---------- Nachbesserung 25.11.2026: S2 Schließen, S1 Griff, K2, K3 ----------
+const ZITTERN = Number(arg('zittern', '5')); // unter ENTSCHEIDUNG_PX (6)
+async function neueFaelle(page, cdp, tag, width, height, a, r) {
+  const xm = Math.round(width / 2);
+  const halbWie = (z) => z.offen && !z.voll && Math.abs(z.sicht - a.sicht) <= 2;
+  // K3: Tippen mit 2 px Zittern auf den Kopf startet keinen Zug
+  await fokusOeffnen(page);
+  const z0 = await lage(page);
+  const kx = Math.round(width * 0.3); // links im Kopf (Name), nicht auf dem Griff
+  await page.evaluate(() => {
+    const f = document.querySelector('.fokus'); window.__k3 = { seen: [], moves: 0 };
+    window.__k3mo = new MutationObserver((ms) => { for (const m of ms) window.__k3.seen.push(m.attributeName + ': ' + f.getAttribute(m.attributeName)); }); window.__k3mo.observe(f, { attributes: true, attributeOldValue: true });
+    window.__k3mv = () => { window.__k3.moves++; }; document.addEventListener('touchmove', window.__k3mv, { passive: true });
+  });
+  await tipp(cdp, kx, z0.kopf.oben + 14, ZITTERN); await schlaf(500);
+  const k3 = await page.evaluate(() => { window.__k3mo.disconnect(); document.removeEventListener('touchmove', window.__k3mv); return window.__k3; });
+  const z1 = await lage(page);
+  let k3s = null;
+  if (!k3.moves) { // Chromium schluckt kleine Bewegungen beim Tippen (Touch-Slop); dann dieselbe Folge als Touch-Ereignisse im Dokument
+    k3s = await page.evaluate(([x, y, z]) => {
+      const f = document.querySelector('.fokus'); const ziel = document.elementFromPoint(x, y); const seen = [];
+      const mo = new MutationObserver((ms) => { for (const m of ms) seen.push(m.attributeName + ': ' + f.getAttribute(m.attributeName)); }); mo.observe(f, { attributes: true });
+      const pt = (yy) => new Touch({ identifier: 7, target: ziel, clientX: x, clientY: yy });
+      const send = (art, yy) => ziel.dispatchEvent(new TouchEvent(art, { bubbles: true, cancelable: true, touches: yy == null ? [] : [pt(yy)], targetTouches: yy == null ? [] : [pt(yy)], changedTouches: [pt(yy ?? y)] }));
+      send('touchstart', y); send('touchmove', y + z); send('touchmove', y + z - 1); send('touchend', null);
+      return new Promise((ok) => setTimeout(() => { mo.disconnect(); ok({ seen, ziel: ziel.className }); }, 50));
+    }, [kx, z0.kopf.oben + 14, ZITTERN]);
+  }
+  const seen = k3s ? k3s.seen : k3.seen;
+  pruefe(!seen.some((x) => /is-drag|height|translateY/.test(x)) && halbWie(z1), `${tag}: K3: Tippen mit ${ZITTERN} px Zittern startet keinen Zug (${k3.moves ? `${k3.moves} Bewegung(en) über CDP` : 'CDP-Bewegung von Chromium geschluckt (Touch-Slop), als Touch-Ereignisse im Dokument'}; Änderungen am Blatt: ${seen.length ? seen.join(' ; ') : 'keine'})`);
+  // S2: kurzer Wisch nach unten in halb federt zurück
+  await wisch(cdp, kx, z0.kopf.oben + 20, z0.kopf.oben + 50, 8, { takt: 40 }); await schlaf(900);
+  const z2 = await lage(page);
+  await bild(page, `${tag}_5-kurz-runter-federt_${NAME}.png`);
+  pruefe(halbWie(z2) && z2.scrollY === a.scrollY, `${tag}: S2: kurzer, langsamer Wisch nach unten (30 px) federt zurück auf halb (sichtbar ${z2.sicht} px)`);
+  // K2: 40 px schnell nach unten (unter der Wegschwelle), dann vor dem Loslassen stillhalten: kein Wurf
+  await wisch(cdp, kx, z0.kopf.oben + 20, z0.kopf.oben + 60, 2, { takt: 8, halten: 220 }); await schlaf(900);
+  const z3 = await lage(page);
+  pruefe(halbWie(z3), `${tag}: K2: schneller Zug (40 px) und vor dem Loslassen stillgehalten: kein Wurf, bleibt halb (sichtbar ${z3.sicht} px)`);
+  await wisch(cdp, kx, z0.kopf.oben + 20, z0.kopf.oben + 60, 2, { takt: 8 }); await schlaf(900);
+  const z3b = await lage(page);
+  pruefe(!z3b.offen, `${tag}: K2 Gegenprobe: derselbe Zug ohne Stillhalten ist ein Wurf und schließt (offen: ${z3b.offen})`);
+  if (!z3b.offen) await fokusOeffnen(page);
+  // S1: Griff antippen halb → voll → halb
+  pruefe(z3.griff?.sichtbar && z3.griff.hoehe >= 44 && z3.griff.expanded === 'false' && z3.griff.label === 'Blatt ganz öffnen', `${tag}: S1: Griff ist ein Knopf (${z3.griff?.breite} × ${z3.griff?.hoehe} px, aria-expanded ${z3.griff?.expanded}, „${z3.griff?.label}“)`);
+  const gm = [z3.griff.links + z3.griff.breite / 2, z3.griff.oben + z3.griff.hoehe / 2];
+  await tipp(cdp, gm[0], gm[1]); await schlaf(900);
+  const z4 = await lage(page);
+  await bild(page, `${tag}_6-griff-voll_${NAME}.png`);
+  pruefe(z4.voll && z4.sicht >= height * 0.85 && z4.griff.expanded === 'true' && z4.griff.label === 'Blatt verkleinern' && z4.scrollY === a.scrollY, `${tag}: S1: Griff antippen öffnet ganz (sichtbar ${z4.sicht} px, aria-expanded ${z4.griff.expanded}, „${z4.griff.label}“)`);
+  const gm2 = [z4.griff.links + z4.griff.breite / 2, z4.griff.oben + z4.griff.hoehe / 2];
+  await tipp(cdp, gm2[0], gm2[1]); await schlaf(900);
+  const z5 = await lage(page);
+  pruefe(halbWie(z5) && z5.griff.expanded === 'false', `${tag}: S1: Griff nochmal antippen: wieder halb (sichtbar ${z5.sicht} px)`);
+  // S1: Tastatur am Griff (Enter, Leertaste)
+  await page.focus('.fokus__grip'); await page.keyboard.press('Enter'); await schlaf(900);
+  const z6 = await lage(page);
+  await page.keyboard.press(' '); await schlaf(900);
+  const z7 = await lage(page);
+  pruefe(z6.voll && halbWie(z7), `${tag}: S1: Tastatur am Griff: Enter öffnet ganz (voll: ${z6.voll}), Leertaste verkleinert (voll: ${z7.voll})`);
+  // Tastatur in den Inhalt (halb): Der untere Teil liegt außerhalb des Bildes, also öffnet das Blatt ganz
+  let imInhalt = false;
+  for (let i = 0; i < 12 && !imInhalt; i++) { await page.keyboard.press('Tab'); imInhalt = await page.evaluate(() => !!document.activeElement?.closest('.fokus__liste')); }
+  await schlaf(900);
+  const z7b = await lage(page);
+  pruefe(imInhalt && z7b.voll, `${tag}: Tab in den Inhalt öffnet das Blatt ganz (im Inhalt: ${imInhalt}, voll: ${z7b.voll})`);
+  await page.focus('.fokus__grip'); await page.keyboard.press('Enter'); await schlaf(900);
+  // S2: Wisch nach unten in halb über der Schwelle schließt die Fokus-Ebene, die Seite bleibt
+  await wisch(cdp, kx, z0.kopf.oben + 20, z0.kopf.oben + 300); await schlaf(900);
+  const z8 = await lage(page);
+  await bild(page, `${tag}_7-halb-runter-zu_${NAME}.png`);
+  pruefe(!z8.offen && z8.scrollY === a.scrollY && z8.blatt.oben === a.blatt.oben, `${tag}: S2: halb + Wisch nach unten schließt die Fokus-Ebene (offen: ${z8.offen}), Seite und Blatt „Lage und Inbox“ bleiben`);
+  // S2 voll: langer, schneller Wisch vom Kopf über halb hinaus schließt direkt
+  await fokusOeffnen(page);
+  const y0 = await lage(page);
+  await wisch(cdp, kx, y0.kopf.oben + 20, y0.kopf.oben - 260); await schlaf(900);
+  const y1 = await lage(page);
+  await wisch(cdp, kx, y1.kopf.oben + 20, y1.kopf.oben + 20 + Math.round(height * 0.7), 10); await schlaf(900);
+  const y2 = await lage(page);
+  pruefe(y1.voll && !y2.offen && y2.scrollY === a.scrollY, `${tag}: S2: voll + langer, schneller Wisch über halb hinaus schließt direkt (offen: ${y2.offen})`);
+  // Zug in feinen Schritten (2 px) im Inhalt: die Totzone gibt nichts an das Scrollen des Inhalts oder der Seite ab
+  await fokusOeffnen(page);
+  const w0 = await lage(page);
+  await wisch(cdp, kx, height - 60, height - 200, 70, { takt: 8 }); await schlaf(900);
+  const w1 = await lage(page);
+  pruefe(w1.voll && w1.scrollY === a.scrollY && w1.liste.oben === w0.liste.oben, `${tag}: halb: Zug in 2-px-Schritten im Inhalt zieht das Blatt auf (voll: ${w1.voll}), Inhalt und Seite bleiben (Inhalt ${w0.liste.oben} → ${w1.liste.oben})`);
+  Object.assign(r, { k3, k3s, kurz: z2, k2: z3, griff_voll: z4, griff_halb: z5, taste: [z6, z7], halb_zu: z8, voll_zu: y2, fein: w1 });
 }
 
 // ---------- Heute: Blatt „Lage und Inbox“ ohne offenes Projekt ----------
@@ -159,9 +274,15 @@ async function ruhig(browser, s) {
     await schlaf(60); // ohne Übergang steht die volle Höhe sofort
     const b = await lage(page);
     await bild(page, `390_ruhig-voll_${NAME}.png`);
-    pruefe(b.voll && b.scrollY === a.scrollY && b.fokus.hoehe >= 844 * 0.85, `ruhig: Wisch zieht auf volle Höhe, Seite bleibt (Höhe ${b.fokus.hoehe}, scrollY ${b.scrollY})`);
+    pruefe(b.voll && b.scrollY === a.scrollY && b.sicht >= 844 * 0.85, `ruhig: Wisch zieht auf volle Höhe, Seite bleibt (sichtbar ${b.sicht}, scrollY ${b.scrollY})`);
     pruefe((b.uebergang || '0s').split(',').every((x) => parseFloat(x) < 0.01), `ruhig: kein Übergang (transition-duration ${b.uebergang})`);
-    bericht.ruhig = { a, b };
+    await page.focus('.fokus__grip'); await page.keyboard.press('Enter'); await schlaf(60);
+    const c = await lage(page);
+    pruefe(c.offen && !c.voll && Math.abs(c.sicht - a.sicht) <= 2, `ruhig: Griff verkleinert sofort auf halb (sichtbar ${c.sicht})`);
+    await wisch(cdp, 195, c.kopf.oben + 20, c.kopf.oben + 300); await schlaf(60);
+    const d = await lage(page);
+    pruefe(!d.offen, `ruhig: Wisch nach unten in halb schließt sofort (offen: ${d.offen})`);
+    bericht.ruhig = { a, b, c, d };
   } finally { await ctx.close(); }
 }
 

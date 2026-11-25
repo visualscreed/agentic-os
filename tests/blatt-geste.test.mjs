@@ -42,18 +42,57 @@ test('Loslassen: Wisch nach oben zieht auf volle Höhe, nach unten zurück auf h
   assert.equal(G.stufeNachLoslassen({ stufe: 'halb', dy: -G.SCHWELLE_PX, v: 0 }), 'voll', 'genug Weg');
   assert.equal(G.stufeNachLoslassen({ stufe: 'halb', dy: -20, v: -0.8 }), 'voll', 'kurzer, schneller Wisch');
   assert.equal(G.stufeNachLoslassen({ stufe: 'halb', dy: -20, v: -0.1 }), 'halb', 'zu kurz und zu langsam');
-  assert.equal(G.stufeNachLoslassen({ stufe: 'halb', dy: 120, v: 1 }), 'halb', 'nach unten bleibt halb (schließt nicht)');
   assert.equal(G.stufeNachLoslassen({ stufe: 'voll', dy: G.SCHWELLE_PX, v: 0 }), 'halb');
   assert.equal(G.stufeNachLoslassen({ stufe: 'voll', dy: 15, v: 0.9 }), 'halb');
   assert.equal(G.stufeNachLoslassen({ stufe: 'voll', dy: -200, v: -2 }), 'voll');
   assert.equal(G.stufeNachLoslassen({ stufe: 'voll', dy: 10, v: 0.1 }), 'voll');
 });
 
-test('Ziehen: Höhe folgt dem Finger zwischen halb und voll, darüber hinaus gedämpft', () => {
-  assert.equal(G.hoeheBeimZiehen(400, -100, 400, 800), 500);
-  assert.equal(G.hoeheBeimZiehen(800, 100, 400, 800), 700);
-  assert.equal(G.hoeheBeimZiehen(400, -500, 400, 800), 800 + 100 * G.GUMMI);
-  assert.equal(G.hoeheBeimZiehen(400, 100, 400, 800), 400 - 100 * G.GUMMI);
+// S2 (Entscheidung Tristan 25.11.2026, Cockpit 20261125-003209): „Ja, schließen wie iOS“
+test('S2: halb + Wisch nach unten über der Schwelle schließt die Fokus-Ebene, darunter federt das Blatt zurück', () => {
+  assert.equal(G.stufeNachLoslassen({ stufe: 'halb', dy: 120, v: 1 }), 'zu', 'langer, schneller Wisch');
+  assert.equal(G.stufeNachLoslassen({ stufe: 'halb', dy: G.SCHWELLE_PX, v: 0 }), 'zu', 'genug Weg, langsam');
+  assert.equal(G.stufeNachLoslassen({ stufe: 'halb', dy: 20, v: G.SCHWELLE_V }), 'zu', 'kurzer, schneller Wisch');
+  assert.equal(G.stufeNachLoslassen({ stufe: 'halb', dy: 30, v: 0.1 }), 'halb', 'zu kurz und zu langsam: zurückfedern');
+  assert.equal(G.stufeNachLoslassen({ stufe: 'halb', dy: -150, v: 0.9 }), 'halb', 'erst hoch gezogen, dann nach unten geworfen: zurück auf halb, nicht zu');
+  assert.equal(G.stufeNachLoslassen({ stufe: 'halb', dy: 60, v: -0.9 }), 'halb', 'erst runter, dann nach oben geworfen: bleibt halb');
+});
+
+test('S2: voll + Wisch nach unten geht auf halb; nur wer das Blatt über halb hinaus wirft oder zieht, schließt direkt', () => {
+  const halbAbstand = 440;
+  assert.equal(G.stufeNachLoslassen({ stufe: 'voll', dy: 200, v: 2, halbAbstand }), 'halb', 'schnell, aber nicht bis halb: halb');
+  assert.equal(G.stufeNachLoslassen({ stufe: 'voll', dy: 460, v: 1.2, halbAbstand }), 'zu', 'schnell und über halb hinaus: zu');
+  assert.equal(G.stufeNachLoslassen({ stufe: 'voll', dy: halbAbstand + G.SCHWELLE_PX, v: 0, halbAbstand }), 'zu', 'langsam, aber weit über halb hinaus: zu');
+  assert.equal(G.stufeNachLoslassen({ stufe: 'voll', dy: 470, v: 0.1, halbAbstand }), 'halb', 'knapp über halb, langsam: halb');
+  assert.equal(G.stufeNachLoslassen({ stufe: 'voll', dy: 900, v: 3 }), 'halb', 'ohne bekannten Abstand nie direkt zu');
+});
+
+test('Ziehen: Versatz folgt dem Finger zwischen voll (0) und halb, über voll hinaus gedämpft, nach unten frei (Schließen)', () => {
+  assert.equal(G.versatzBeimZiehen(400, -100, 400), 300);
+  assert.equal(G.versatzBeimZiehen(0, 100, 400), 100);
+  assert.equal(G.versatzBeimZiehen(400, -500, 400), -100 * G.GUMMI, 'über voll hinaus: Gummiband');
+  assert.equal(G.versatzBeimZiehen(400, 100, 400), 500, 'unter halb: folgt dem Finger (Schließen wie iOS)');
+  assert.equal(G.versatzBeimZiehen(0, 600, 400), 600, 'aus voll über halb hinaus: folgt dem Finger');
+});
+
+test('K2: Geschwindigkeit aus den letzten ~80 ms, null wenn der Finger vor dem Loslassen stillhält', () => {
+  const p = [{ t: 0, y: 0 }, { t: 16, y: 10 }, { t: 32, y: 20 }, { t: 48, y: 40 }, { t: 64, y: 60 }, { t: 80, y: 80 }, { t: 96, y: 100 }];
+  assert.ok(Math.abs(G.geschwindigkeit(p, 96) - (100 - 20) / (96 - 32)) < 1e-9, 'Mittel über das Fenster');
+  assert.equal(G.geschwindigkeit(p, 96 + G.STILL_MS + 1), 0, 'stillgehalten');
+  assert.equal(G.geschwindigkeit([{ t: 0, y: 0 }], 0), 0, 'nur ein Punkt');
+  const langsamDannStopp = [{ t: 0, y: 0 }, { t: 300, y: 30 }, { t: 316, y: 40 }];
+  assert.equal(G.geschwindigkeit(langsamDannStopp, 316 + 150), 0);
+  assert.ok(G.geschwindigkeit([{ t: 0, y: 0 }, { t: 10, y: -20 }], 10) < -1, 'nach oben negativ');
+});
+
+test('K3: Totzone in beide Richtungen; ein Tippen mit Zittern startet keinen Zug', () => {
+  assert.equal(G.richtung(1, 2), null);
+  assert.equal(G.richtung(0, G.ENTSCHEIDUNG_PX - 1), null);
+  assert.equal(G.richtung(0, -(G.ENTSCHEIDUNG_PX - 1)), null);
+  assert.equal(G.richtung(0, G.ENTSCHEIDUNG_PX), 'senkrecht');
+  assert.equal(G.richtung(2, -G.ENTSCHEIDUNG_PX), 'senkrecht');
+  assert.equal(G.richtung(G.ENTSCHEIDUNG_PX, 3), 'waagrecht');
+  assert.equal(G.richtung(-9, 8), 'waagrecht');
 });
 
 test('Fokus-Ebene am Handy: Geste verdrahtet, Touch nicht passiv (sonst greift preventDefault nicht), Seite gesperrt', () => {
@@ -62,7 +101,27 @@ test('Fokus-Ebene am Handy: Geste verdrahtet, Touch nicht passiv (sonst greift p
   assert.match(fk, /addEventListener\('touchmove', [^)]*\{ passive: false \}\)/, 'touchmove nicht passiv');
   assert.match(fk, /preventDefault\(\)/);
   const css = lies('styles/fundament.css');
-  assert.match(css, /\.fokus\.is-voll/, 'Stufe „voll“ hat eine Höhe');
+  assert.match(css, /\.fokus\.is-voll/, 'Stufe „voll“ hat eine Lage');
+  assert.match(css, /transition: transform/, 'S3: Verschiebung statt Höhe animiert');
+  assert.doesNotMatch(css, /transition: height/, 'S3: keine Höhe animiert');
+  assert.doesNotMatch(fk, /style\.height/, 'S3: Ziehen setzt keine Höhe');
+  assert.match(fk, /style\.transform/, 'S3: Ziehen verschiebt das Blatt');
   assert.match(css, /overscroll-behavior: (none|contain)/, 'Blatt gibt Überlauf nicht weiter');
   assert.match(css, /\.app\[data-fokus='1'\] \.dock > \* \{ pointer-events: none; \}/, 'unsichtbare Suche unter dem Blatt nimmt keine Berührung an');
+});
+
+test('S1: Griff ist ein Button mit aria-expanded und Beschriftung je Stufe, nur am Handy sichtbar', () => {
+  const fk = lies('components/FokusKarte.tsx');
+  assert.match(fk, /<button[^>]*className="fokus__grip"/, 'Griff ist ein Button');
+  assert.match(fk, /aria-expanded=\{/, 'aria-expanded');
+  assert.match(fk, /Blatt ganz öffnen/); assert.match(fk, /Blatt verkleinern/);
+  assert.doesNotMatch(fk, /fokus__grip" aria-hidden/, 'nicht mehr versteckt');
+  const css = lies('styles/fundament.css');
+  assert.match(css, /\.fokus__grip \{[^}]*height: 44px/, '44 px Tippfläche');
+});
+
+test('K7: Projekt-Blatt (ProjektSheet) schließt mit denselben Schwellen wie das Fokus-Blatt', () => {
+  const ps = lies('components/ProjektSheet.tsx');
+  assert.match(ps, /SCHWELLE_PX/); assert.match(ps, /SCHWELLE_V/);
+  assert.doesNotMatch(ps, /d\.dy > 90/);
 });
