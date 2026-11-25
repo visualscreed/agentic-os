@@ -15,6 +15,8 @@ import { urheberName } from './urheber.mjs';
 import { baueSuchIndex } from './suche.mjs';
 import { ohneFalscheFreigabe } from './schreiben/kern.mjs';
 import { pruefSchluessel } from './auth/ticket.mjs';
+import { leseSitzungen } from './schreiben/sitzungen.mjs';
+import { erlaubteSitzungen, leseLaufmarken, inArbeit } from './laeufe.mjs';
 
 const QUELLEN = [
   { id: 'git', label: 'Git', modul: gitQuelle, ms: 12000, leer: { commits: {}, worktrees: [] } },
@@ -24,7 +26,19 @@ const QUELLEN = [
   { id: 'inbox', label: 'Inbox', modul: inboxQuelle, ms: 5000, leer: { eintraege: [], fehler: [], pruefwerte: new Map() } },
 ];
 
-export function erstelleIndex({ config, pfade, text, zustand, log, abruf, uhr = () => Date.now() }) {
+/**
+ * „in Arbeit“ (0.5.0): Sitzungsregister (Q1) und Laufmarken in <hq_ordner>/laeufe (Q2), beide mit Herkunft (server/laeufe.mjs).
+ * Fehler → nichts läuft (nie ein Ausfall des Scans).
+ */
+function standardArbeit({ config, pfade, slugs, jetzt }) {
+  try {
+    const sitzungen = erlaubteSitzungen(leseSitzungen(config.home), { home: config.home, ortGesperrt: (o) => pfade.istGesperrt(o) });
+    const marken = leseLaufmarken(path.join(config.schreiben.hq_ordner, 'laeufe'), { sitzungen, slugs, jetzt });
+    return inArbeit({ sitzungen, marken, slugs, jetzt });
+  } catch { return inArbeit({ sitzungen: [], marken: [], slugs, jetzt }); }
+}
+
+export function erstelleIndex({ config, pfade, text, zustand, log, abruf, uhr = () => Date.now(), arbeit: leseArbeit = standardArbeit }) {
   let stand = null;
   let laeuft = null;
   let generation = 0;
@@ -101,10 +115,12 @@ export function erstelleIndex({ config, pfade, text, zustand, log, abruf, uhr = 
       projekt: (slug) => (register.projekte.find((p) => p.slug === slug) || {}).name || (slug === 'hq' ? config.anzeige_name : slug),
       agent: (id) => urheberName(id, config),
     };
+    const slugs = new Set(register.projekte.map((p) => p.slug));
+    const arbeit = leseArbeit({ config, pfade, slugs, jetzt: t0 });
     generation++;
     stand = {
       generation, zeit: t0, dauer_ms: Date.now() - t0, quellen, ...oeffentlich, agenten,
-      orbit: { tage: ORBIT_TAGE, projekte: projektLage({ projekte: register.projekte, inbox, objekte: orbit, jetzt: t0 }), objekte: orbit },
+      orbit: { tage: ORBIT_TAGE, projekte: projektLage({ projekte: register.projekte, inbox, objekte: orbit, jetzt: t0, arbeit: arbeit.projekte }), objekte: orbit, hq: arbeit.hq },
       suchIndex: baueSuchIndex(oeffentlich, namen),
       dateien: dat.dateien, skillsIntern: sk.intern, registerIntern: register, inboxPruefwerte: ib.pruefwerte || new Map(),
     };

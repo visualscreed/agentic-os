@@ -161,6 +161,6 @@ test('Orbit-Schnittstelle: ein Einhängepunkt, Doku nennt jedes Feld, Server lie
   assert.ok(verteilt.some((o) => o.sammel === true) && verteilt.some((o) => typeof o.rang === 'number'));
   for (const f of ['sammel', 'rang']) assert.ok(doku.includes('| `' + f + '` |'), `Doku ohne Objekt-Feld ${f}`);
   const lage = mitNeu(projektLage({ projekte: [{ slug: 'alpha', name: 'Alpha', status: 'aktiv' }], inbox: [], objekte, jetzt }), objekte, jetzt - 3600000);
-  assert.deepEqual(Object.keys(lage[0]).sort(), ['farbe', 'gedaempft', 'name', 'neu', 'offen', 'platz', 'slug', 'status', 'ueberfaellig', 'zeichen', 'zustand']);
+  assert.deepEqual(Object.keys(lage[0]).sort(), ['farbe', 'gedaempft', 'laeufe', 'laeuft', 'name', 'neu', 'offen', 'platz', 'slug', 'status', 'ueberfaellig', 'zeichen', 'zustand']);
   for (const f of Object.keys(lage[0])) assert.ok(doku.includes('| `' + f + '` |'), `Doku ohne Projekt-Feld ${f}`);
 });
