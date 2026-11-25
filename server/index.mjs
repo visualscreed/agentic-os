@@ -115,7 +115,8 @@ export function erstelleIndex({ config, pfade, text, zustand, log, abruf, uhr = 
       projekt: (slug) => (register.projekte.find((p) => p.slug === slug) || {}).name || (slug === 'hq' ? config.anzeige_name : slug),
       agent: (id) => urheberName(id, config),
     };
-    const slugs = new Set(register.projekte.map((p) => p.slug));
+    // „in Arbeit“ nur für Projekte, deren Repo nicht in einem gesperrten Ordner liegt (Finanz-Sperre wie slugGesperrt im Werkzeug)
+    const slugs = new Set(register.projekte.filter((p) => !p.repoGesperrt).map((p) => p.slug));
     const arbeit = leseArbeit({ config, pfade, slugs, jetzt: t0 });
     generation++;
     stand = {

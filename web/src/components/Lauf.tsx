@@ -73,7 +73,7 @@ export function LaufListe({ slug }: { slug: string }) {
   if (!l?.laeuft || !l.laeufe?.length) return null;
   return (
     <section className="laufl" aria-labelledby={'laufl-' + slug}>
-      <h3 className="laufl__h" id={'laufl-' + slug}>In Arbeit<span className="laufl__n">{l.laeufe.length}</span></h3>
+      <h3 className="laufl__h" id={'laufl-' + slug}>In Arbeit<span className="sr-only">: </span><span className="laufl__n">{l.laeufe.length}</span></h3>
       <LaufZeilen laeufe={l.laeufe} />
     </section>
   );
@@ -94,7 +94,7 @@ export function InArbeitListe() {
   if (!orte.length) return null;
   return (
     <section className="unterw inarb" aria-labelledby="inarb-h">
-      <h3 className="unterw__h inarb__h" id="inarb-h"><LaufZeichen size={14} />In Arbeit<span className="mono">{orte.length}</span></h3>
+      <h3 className="unterw__h inarb__h" id="inarb-h"><LaufZeichen size={14} />In Arbeit<span className="sr-only">: </span><span className="mono">{orte.length}</span></h3>
       <div className="unterw__l">
         {orte.map((o) => {
           const erster = o.laeufe?.[0]; const t = erster ? laufTexte(erster, jetzt) : null;

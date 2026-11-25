@@ -3,8 +3,9 @@
 //   Q1 Reiter beschäftigt: Einträge aus leseSitzungen (server/schreiben/sitzungen.mjs: Prozess lebt, Startzeit, Socket, tmux-Name aus
 //      /proc, keine Doppel) mit status „busy“. tmux rc-hq → HQ-Kern, rc-<slug> → Projekt, wenn der Slug im Register steht.
 //   Q2 Laufmarken (werkzeuge/lauf.cjs) in <hq>/laeufe: echte Datei (kein Verweis), höchstens 2 KB, Schema genau, Slug im Register
-//      oder „hq“, nicht gesperrt, offen (ende null), höchstens 4 Stunden alt, schreibender Prozess lebt mit passender Startzeit und
-//      ist selbst eine geprüfte Sitzung unter tmux rc-hq (von: hq) oder rc-<projekt der Marke> (von: reiter).
+//      oder „hq“, nicht gesperrt, offen (ende null), höchstens 4 Stunden alt; die in der Marke genannte Sitzung (pid, procStart) lebt
+//      und ist selbst eine geprüfte Sitzung unter tmux rc-hq (von: hq) oder rc-<projekt der Marke> (von: reiter). Wer die Datei
+//      geschrieben hat, lässt sich nicht prüfen (jeder Prozess des Kontos kann das); eine Fälschung zeigt höchstens ein falsches „in Arbeit“.
 // Finanz-Sperre: Sitzungen mit gesperrtem tmux-Namen (festGesperrt, rc-finanzen), gesperrtem Chat-Namen oder gesperrtem Ort (unter
 // ~/finanzen bzw. allen Sperren) werden vor beiden Quellen verworfen; Marken mit gesperrtem Slug zählen nicht.
 // Ergebnis enthält nur Slug, Quelle, Rolle, Herkunft (hq|reiter) und Startzeit – nie Sitzungs-ID, PID, Socket, Chat-Name, Ort, Text.
@@ -18,7 +19,8 @@ export const MAX_DAUER_MS = 4 * 3600 * 1000;
 export const MAX_LAEUFE = 5;
 const MAX_BYTES = 2048;
 const MAX_DATEIEN = 200;
-const MAX_ORDNEREINTRAEGE = 2000;
+const MAX_KANDIDATEN = 2000;
+const MAX_ORDNEREINTRAEGE = 5000;
 const ZUKUNFT_MS = 60 * 1000;
 const DATEI = /^[0-9]{8}-[0-9]{6}_[a-z0-9][a-z0-9-]{0,39}_(designer|researcher|coder|librarian|sonstiges)_[0-9a-f]{6}\.json$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -57,13 +59,13 @@ function ortVonTmux(tmux, slugs) {
   return m[1];
 }
 
-/** Bis zu MAX_DATEIEN Dateinamen im Ordner (der ein echter Ordner sein muss); Fehler → []. */
+/** Bis zu MAX_KANDIDATEN Dateinamen im Ordner (der ein echter Ordner sein muss); Fehler → []. */
 function markenDateien(ordner) {
   let dir = null; const out = [];
   try {
     if (!fs.lstatSync(ordner).isDirectory()) return [];
     dir = fs.opendirSync(ordner);
-    for (let i = 0; i < MAX_ORDNEREINTRAEGE && out.length < MAX_DATEIEN; i++) {
+    for (let i = 0; i < MAX_ORDNEREINTRAEGE && out.length < MAX_KANDIDATEN; i++) {
       const d = dir.readSync();
       if (!d) break;
       if (DATEI.test(d.name)) out.push(d.name);
@@ -94,7 +96,8 @@ function markeVon(roh, jetzt) {
 export function leseLaufmarken(ordner, { sitzungen, slugs, jetzt, lebt = lebtStandard }) {
   if (typeof ordner !== 'string' || !path.isAbsolute(ordner)) return [];
   const out = [];
-  for (const n of markenDateien(ordner)) {
+  // neueste zuerst (Zeitstempel im Namen), damit bei vielen alten Dateien keine offene Marke hinter die Grenze fällt
+  for (const n of markenDateien(ordner).sort().reverse().slice(0, MAX_DATEIEN)) {
     const b = liesBegrenzt(path.join(ordner, n), MAX_BYTES);
     if (!b) continue;
     let roh;

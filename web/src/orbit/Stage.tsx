@@ -3,7 +3,7 @@
 // (eine oder zwei Bahnen). HQ und Projekte sind echte Schaltflächen: HQ führt zu „Als Nächstes“, ein Projekt öffnet sein Blatt.
 import { useLayoutEffect, useRef, type CSSProperties } from 'react';
 import type { HqLauf, ProjektLage } from '../api/typen';
-import { abzeichenSichtbar, bahn2d, bahnenVon, CY_2D, dichte2D, IN_ARBEIT, kurzName, laufSr, pos2d, projVariablen, zeile } from '../data/projekte';
+import { abzeichenSichtbar, bahn2d, bahnenVon, CY_2D, dichte2D, IN_ARBEIT, kurzName, laufSatz, laufSr, pos2d, projVariablen, zeile } from '../data/projekte';
 import { LaufRing, LaufZeichen } from '../components/Lauf';
 import { Icon } from '../components/Icon';
 import { ProjektMark } from '../components/ProjektMark';
@@ -62,7 +62,7 @@ export function Stage({ projekte, wartet, ueber, hq, inArbeit, treffer, aktiv, o
         {/* D1l: „N in Arbeit“ unter der Zeile; bei Offenem leiser und am Handy ausgeblendet (die Zahl bleibt das Hauptsignal) */}
         {inArbeit > 0 && <span className={`core__lauf${ruhig ? '' : ' core__lauf--neben'}${ueber > 0 ? ' core__lauf--unter' : ''}`} aria-hidden="true"><LaufZeichen />{inArbeit} {IN_ARBEIT}</span>}
         {ueber > 0 && <span className="core__over" aria-hidden="true">{ueber} überfällig</span>}
-        <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}{hq.laeuft ? '. HQ arbeitet gerade' : ''}{inArbeit ? `. ${inArbeit} ${IN_ARBEIT}` : ''}. HQ: Inbox zeigen</span>
+        <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}{hq.laeuft ? `. HQ arbeitet gerade${hq.laeufe?.length ? ': ' + laufSatz(true, hq.laeufe).replace(/^In Arbeit:\s*/, '').replace(/\.$/, '') : ''}` : ''}{inArbeit ? `. ${inArbeit} ${IN_ARBEIT}` : ''}. HQ: Inbox zeigen</span>
       </button>
       {/* D1k (SPEC 4.1): „⊕“ am Rand des HQ-Kerns unten rechts, nur auf der schreibenden Instanz. Der Kasten hat Lage und Größe des Kerns
           und lässt Klicks durch; nur der Knopf nimmt sie an. */}

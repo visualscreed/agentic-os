@@ -28,16 +28,33 @@ function protokoll(text) {
   } catch { /* Protokoll darf nie stören */ }
 }
 
+/** stdin in Blöcken lesen, höchstens 1 MB; mehr oder kaputt → null. */
 function liesEingabe() {
   try {
-    const b = fs.readFileSync(0);
-    return b.length > MAX_EINGABE ? null : JSON.parse(b.subarray(0, MAX_EINGABE).toString('utf8'));
+    const teile = []; let n = 0; const puffer = Buffer.alloc(65536);
+    for (;;) {
+      let r;
+      try { r = fs.readSync(0, puffer, 0, puffer.length, null); } catch (err) { if (err.code === 'EAGAIN') continue; if (err.code === 'EOF') break; throw err; }
+      if (r === 0) break;
+      n += r; if (n > MAX_EINGABE) return null;
+      teile.push(Buffer.from(puffer.subarray(0, r)));
+    }
+    return JSON.parse(Buffer.concat(teile).toString('utf8'));
   } catch { return null; }
+}
+
+/** Liegt der Ort der Sitzung unter ~/finanzen (auch über Verweis)? Dann tut der Hook nichts, nicht einmal protokollieren. */
+function finanzOrt(cwd) {
+  if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) return false;
+  const echt = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
+  const basis = path.join(heim, 'finanzen');
+  return [path.resolve(cwd), echt(path.resolve(cwd))].some((o) => [basis, echt(basis)].some((b) => { const r = path.relative(b, o); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); }));
 }
 
 function haupt() {
   const e = liesEingabe();
   if (!e || typeof e !== 'object' || e.hook_event_name !== 'SubagentStop') return;
+  if (finanzOrt(e.cwd)) return;
   const lauf = require(path.join(__dirname, '..', 'lauf.cjs'));
   const rolle = lauf.rolleVonAgent(e.agent_type);
   if (!rolle) return;

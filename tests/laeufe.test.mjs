@@ -230,12 +230,18 @@ test('/api/kern: Tailscale (schreibend) liefert laeufe; lesende Instanz nur laeu
   const { baueHeim, testConfig, starteApp } = await import('./fixture.mjs');
   const { schreibenErlaubt } = await import('../server/schreiben/tor.mjs');
   const f = baueHeim('laeufe-http'); heime.push(f.heim);
+  // Projekt mit Repo im gesperrten Ordner (Review 1): zählt nie, auch nicht über eine HQ-Marke
+  const regDatei = path.join(f.heim, 'hq/cockpit/projekte.json');
+  const reg = JSON.parse(fs.readFileSync(regDatei, 'utf8'));
+  reg.projekte.push({ slug: 'kasse', name: 'Kasse', status: 'aktiv', repo: '~/finanzen/kasse', artefakt_ordner: [], research_stichworte: [], angelegt: '2026-01-10' });
+  fs.writeFileSync(regDatei, JSON.stringify(reg));
   const hq = prozess('rc-hq'); const fin = prozess('rc-finanzen'); const fin2 = prozess('rc-alpha');
   registerEintrag(f.heim, { ...hq, slug: 'hq', status: 'busy', statusUpdatedAt: Date.now() - 120000, cwd: path.join(f.heim, 'hq'), name: 'HQ-Chat' });
   registerEintrag(f.heim, { ...fin, slug: 'finanzen', status: 'busy', cwd: path.join(f.heim, 'projects', 'alpha'), name: 'Depot' });
   registerEintrag(f.heim, { ...fin2, slug: 'alpha', status: 'busy', cwd: path.join(f.heim, 'finanzen', 'trading'), name: 'Abend' });
   marke(f.heim, { pid: hq.pid, procStart: hq.procStart, projekt: 'beta', rolle: 'designer', start: iso(Date.now() - 14 * 60000) });
   marke(f.heim, { pid: hq.pid, procStart: hq.procStart, projekt: 'finanzen', rolle: 'coder', start: iso(Date.now() - 60000) }, '20261125-094600_finanzen_coder_abcdef.json');
+  marke(f.heim, { pid: hq.pid, procStart: hq.procStart, projekt: 'kasse', rolle: 'coder', start: iso(Date.now() - 60000) }, '20261125-094600_kasse_coder_abcdef.json');
 
   const schreibend = await starteApp(testConfig(f.heim, null, { schreiben: { aktiv: true, claude: process.execPath } }));
   const lesend = await starteApp(testConfig(f.heim, null, { port: 7998 }));
@@ -259,6 +265,7 @@ test('/api/kern: Tailscale (schreibend) liefert laeufe; lesende Instanz nur laeu
     for (const text of [JSON.stringify(k), JSON.stringify(l)]) {
       for (const verboten of [String(hq.pid), String(fin.pid), String(fin2.pid), 'cc-socks', 'HQ-Chat', 'Depot', 'Abend', 'rc-finanzen', 'rc-hq']) assert.ok(!text.includes(verboten), verboten);
     }
+    assert.ok(!k.orbit.projekte.some((p) => p.slug === 'kasse' && p.laeuft), 'Repo im gesperrten Ordner: kein in Arbeit');
     // Zähler: genau beta + HQ, nichts aus dem Finanz-Reiter
     assert.equal(k.orbit.projekte.filter((p) => p.laeuft).length + (k.orbit.hq.laeuft ? 1 : 0), 2);
   } finally { await schreibend.stopp(); await lesend.stopp(); }
@@ -280,4 +287,52 @@ test('installieren.cjs (nur in ein Test-HQ): Startdatei lauf, lauf.cjs daneben, 
   const h = spawnSync(process.execPath, [path.join(ziel, 'tools', 'hooks', 'lauf-ende.cjs')], { input: JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: 'researcher' }), encoding: 'utf8', env: { PATH: process.env.PATH, HOME: heim, XDG_STATE_HOME: path.join(heim, '.state') } });
   assert.deepEqual([h.status, h.stdout], [0, '']);
   assert.notEqual(JSON.parse(fs.readFileSync(path.join(ziel, 'laeufe', `${x.stdout.trim()}.json`), 'utf8')).ende, null);
+});
+
+test('Review: Werkzeug aus gesperrter Sitzung oder für Projekt im gesperrten Ordner schreibt nichts; ende nur eigene Marken (sonst --fremd)', () => {
+  const heim = heimNeu();
+  const regDatei = path.join(heim, 'hq/cockpit/projekte.json');
+  const reg = JSON.parse(fs.readFileSync(regDatei, 'utf8'));
+  reg.projekte.push({ slug: 'kasse', name: 'Kasse', status: 'aktiv', repo: '~/finanzen/kasse' });
+  fs.writeFileSync(regDatei, JSON.stringify(reg));
+  // Sitzung mit Ort unter ~/finanzen
+  fs.mkdirSync(path.join(heim, 'finanzen', 'trading'), { recursive: true });
+  registerEintrag(heim, { pid: process.pid, procStart: procStartVon(process.pid), slug: 'hq', cwd: path.join(heim, 'finanzen', 'trading') });
+  assert.equal(rufe(heim, LAUF, ['start', '--projekt', 'alpha', '--rolle', 'coder']).code, 3);
+  // Sitzung unter rc-finanzen
+  registerEintrag(heim, { pid: process.pid, procStart: procStartVon(process.pid), slug: 'finanzen', cwd: path.join(heim, 'hq') });
+  assert.equal(rufe(heim, LAUF, ['start', '--projekt', 'alpha', '--rolle', 'coder']).code, 3);
+  assert.equal(fs.existsSync(ordnerVon(heim)), false, 'keine Datei aus gesperrter Sitzung');
+  ichImRegister(heim);
+  assert.equal(rufe(heim, LAUF, ['start', '--projekt', 'kasse', '--rolle', 'coder']).code, 2, 'Repo im gesperrten Ordner');
+  // fremde Marke nur mit --fremd
+  const fremd = path.basename(marke(heim, { pid: 1234, procStart: '1', start: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z') }), '.json');
+  assert.equal(rufe(heim, LAUF, ['ende', fremd]).code, 1);
+  assert.equal(rufe(heim, LAUF, ['ende', fremd, '--fremd']).out, 'beendet');
+  // Ordner als Verweis: ende bricht ab
+  const echt = path.join(heim, 'anderswo'); fs.renameSync(ordnerVon(heim), echt); fs.symlinkSync(echt, ordnerVon(heim));
+  assert.equal(rufe(heim, LAUF, ['ende', fremd, '--fremd']).code, 1);
+});
+
+test('Review: Hook bleibt still und endet mit 0, wenn lauf.cjs fehlt oder die Sitzung in ~/finanzen liegt', () => {
+  const heim = heimNeu();
+  const allein = path.join(heim, 'hooks'); fs.mkdirSync(allein);
+  fs.copyFileSync(HOOK, path.join(allein, 'lauf-ende.cjs'));
+  const ein = JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: 'designer', cwd: path.join(heim, 'hq') });
+  const r = rufe(heim, path.join(allein, 'lauf-ende.cjs'), [], ein);
+  assert.deepEqual([r.code, r.out], [0, '']);
+  // Finanz-Ort: nichts geschlossen, nichts protokolliert
+  ichImRegister(heim);
+  const k = rufe(heim, LAUF, ['start', '--projekt', 'alpha', '--rolle', 'designer']).out;
+  const f = rufe(heim, HOOK, [], JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: 'designer', cwd: path.join(heim, 'finanzen', 'x') }));
+  assert.deepEqual([f.code, f.out], [0, '']);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(ordnerVon(heim), `${k}.json`), 'utf8')).ende, null);
+  // zu große Eingabe
+  const g = rufe(heim, HOOK, [], 'x'.repeat(2 * 1024 * 1024));
+  assert.deepEqual([g.code, g.out], [0, '']);
+});
+
+test('Review: Cloudflare mit schreiben.aktiv ist eine ungültige Konfiguration (lesende Instanz bleibt lesend)', async () => {
+  const { pruefeConfig } = await import('../server/config.mjs');
+  assert.throws(() => pruefeConfig({ mandant: 'cf', home: heimNeu(), register: '~/hq/cockpit/projekte.json', inbox: '~/hq/inbox', port: 7997, auth: { quelle: 'cloudflare-access', rp_id: 'c.example', origin: 'https://c.example', cloudflare: { team_domain: 'https://t.cloudflareaccess.com', aud: ['a'.repeat(32)], emails: ['x@example.com'] } }, schreiben: { aktiv: true, claude: '/bin/true' } }), /nur über Tailscale/);
 });
