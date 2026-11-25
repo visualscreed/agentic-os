@@ -43,20 +43,34 @@
 .orow[data-treffer='true'] { box-shadow: inset 2px 0 0 var(--marke-akzent); }
 
 /* ---- Projekt-Blatt am Handy: Wisch nach oben zieht genau dieses Blatt auf volle Höhe (Fehler 24.11.2026) ----
-   Fokus-Ebene: Stufen halb (47 %, v6.css) und voll; die Geste steuert components/FokusKarte.tsx (Regeln lib/blatt-geste.ts).
+   Fokus-Ebene: Stufen halb (47 % der Bühne sichtbar) und voll; die Geste steuert components/FokusKarte.tsx (Regeln lib/blatt-geste.ts).
+   S3 (25.11.2026): Das Blatt hat immer die volle Höhe; die Stufen verschieben es (transform), statt die Höhe zu ändern. So legt weder
+   das Ziehen noch das Einrasten je Bild neu aus. Versatz in halb = Höhe − 47 % der Bühne, mit Höhe = 100 % − 8 px − Safe Area oben:
+   53 % der eigenen Höhe − 0,47 × (8 px + Safe Area). Der unten abgeschnittene Teil liegt in halb außerhalb (Inhalt scrollt dort nicht).
+   is-zu: Wisch nach unten schließt (S2), das Blatt fährt vor dem Schließen ganz nach unten weg.
    touch-action: none am Blatt, pan-y nur im Inhalt: Ein Wisch auf Griff, Kopf oder Aktionen kann die Seite dahinter nicht scrollen.
    Projekt-Blatt (Ablage, 2D und zweites Tippen): dieselbe Sperre; nur der Inhalt scrollt. */
 @media (max-width: 899.98px) {
-  .fokus { max-height: calc(100% - 8px - env(safe-area-inset-top, 0px)); touch-action: none; overscroll-behavior: contain; transition: height .36s var(--ease); }
-  .fokus.is-voll { height: 100%; }
+  .fokus {
+    --blatt-y: calc(53% - .47 * (8px + env(safe-area-inset-top, 0px)));
+    height: calc(100% - 8px - env(safe-area-inset-top, 0px)); transform: translateY(var(--blatt-y));
+    touch-action: none; overscroll-behavior: contain; transition: transform .36s var(--ease); animation-name: fokusInBlatt;
+  }
+  .fokus.is-voll { --blatt-y: 0px; }
+  .fokus.is-zu { --blatt-y: 100%; transition-duration: .26s; }
   .fokus.is-drag { transition: none; }
   .fokus .fokus__liste { touch-action: pan-y; overscroll-behavior: contain; }
   .fokus.is-voll .fokus__x { display: grid; }
+  /* S1: Griff als Knopf mit 44 px hoher Tippfläche; er liegt über dem oberen Rand des Kopfs, der Platz im Ablauf bleibt wie vorher (13 px) */
+  .fokus__grip { position: relative; z-index: 1; display: flex; justify-content: center; align-items: flex-start; flex: none; width: 120px; height: 44px; margin: 0 auto -31px; padding: 8px 0 0; border-radius: 14px; background: none; opacity: 1; touch-action: none; -webkit-tap-highlight-color: transparent; }
+  .fokus__grip:focus-visible { outline: 2px solid var(--focus); outline-offset: -4px; }
+  .fokus__strich { display: block; width: 40px; height: 5px; border-radius: 3px; background: var(--line-strong); opacity: .5; }
   .buehne:has(.fokus.is-voll) .omini { opacity: 0; visibility: hidden; pointer-events: none; }
   /* Die Leiste mit der Suche ist im Fokus unsichtbar nach unten geschoben (v4.css), ihre Kinder nahmen aber weiter Berührungen an
      (base.css: .dock > * pointer-events: auto) und lagen über dem unteren Rand des Blatts: Ein Wisch dort ging an die Seite. */
   .app[data-fokus='1'] .dock > * { pointer-events: none; }
 }
+@keyframes fokusInBlatt { from { opacity: 0; transform: translateY(calc(var(--blatt-y) + 14px)); } }
 .sheet { touch-action: none; overscroll-behavior: contain; }
 .sheet .sheet__body { touch-action: pan-y; overscroll-behavior: contain; }
-@media (prefers-reduced-motion: reduce) { .fokus { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .fokus { transition: none; animation: none; } }
