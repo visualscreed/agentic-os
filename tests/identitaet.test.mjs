@@ -179,6 +179,13 @@ test('Cloudflare-Betrieb: Einladung → Passkey → Sitzung, die nur mit Token d
   assert.equal((await a.hole('/api/kern', { als, ...mit(token(A, { email: 'zweite@example.com' })) })).status, 401, 'Sitzung gilt nur für ihre E-Mail');
   assert.equal((await a.hole('/api/kern', { als, ts: LOGIN })).status, 401, 'Tailscale-Kopfzeile ersetzt das Token nicht');
   assert.equal((await a.hole('/api/kern', { als, ...mit(token(A, { exp: Math.floor(Date.now() / 1000) - 120 })) })).status, 401, 'abgelaufenes Token');
+  // Dateien liefert auch die lesende Instanz aus (Lesen): Ansehen und Herunterladen (?download=1) mit Token + Passkey-Sitzung, sonst nicht
+  const pdf = [...a.app.index.aktuell().dateien.values()].find((d) => d.name === 'angebot.pdf').id;
+  const dl = await a.hole(`/f/${pdf}?download=1`, { als, ...mit(token(A)) });
+  assert.equal(dl.status, 200); assert.match(dl.kopf.get('content-disposition'), /^attachment; filename="angebot\.pdf"/);
+  assert.equal((await a.hole(`/f/${pdf}`, { als, ...mit(token(A)) })).kopf.get('content-disposition'), null, 'Ansehen bleibt inline');
+  assert.equal((await a.hole(`/f/${pdf}?download=1`, { als, ...mit(null) })).status, 401, 'Download ohne Token');
+  assert.equal((await a.hole(`/f/${pdf}?download=1`, mit(token(A)))).status, 401, 'Download ohne Passkey-Sitzung');
   // Anmeldung mit dem Passkey (zweite Sitzung)
   const ao = await a.hole('/auth/anmeldung/optionen', { methode: 'POST', json: {}, ...mit(token(A)) });
   const ap = await a.hole('/auth/anmeldung/pruefen', { methode: 'POST', json: { vorgang: ao.json.vorgang, antwort: geraet.melde(ao.json.optionen) }, ...mit(token(A)) });

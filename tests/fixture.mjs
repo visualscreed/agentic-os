@@ -14,12 +14,14 @@ const tagHer = (n, h = 0) => new Date(Date.now() - n * 86400000 - h * 3600000);
 const isoHer = (n, h = 0) => tagHer(n, h).toISOString();
 
 /** Hindsight-Attrappe: nur lokal, merkt sich jede Anfrage (Methode, Pfad) für die Prüfung „nur GET, nur die eine Bank“. */
-export function starteHindsight() {
+/** Hindsight-Attrappe. `opts.staende` ergänzt oder ersetzt Stand-Dokumente (z. B. lange Stände für Belege im Browser). */
+export function starteHindsight(opts = {}) {
   const anfragen = [];
   let aus = false;
   const staende = {
     'stand:alpha': { original_text: `[IST-STAND] ALPHA – Stand 12.11.2026\nStand: Kalender steht. Zugang liegt unter ${GEHEIM.anthropic} bereit.\nNächster Schritt: Farbwahl klären, Designer\nWartet auf: Inhaber – Entscheidung Variante A oder B\nZuletzt entschieden: 10.11.2026 – Schrift bleibt\nLive/Vorschau: https://vorschau.example/alpha`, updated_at: isoHer(1) },
     'stand:gamma': { original_text: '[IST-STAND] Gamma – Stand 01.10.2026\nStand: Ruht.\nNächster Schritt: –\nWartet auf: niemand\nZuletzt entschieden: –\nLive/Vorschau: –', updated_at: isoHer(30) },
+    ...opts.staende,
   };
   let erinnerungen = [
     { id: 'm1', text: 'Für ALPHA wurde entschieden, den Kalender zuerst zu bauen. Die Farbwahl ist offen.', tags: ['projekt:alpha', 'entscheidung'], document_id: 'auto-1', mentioned_at: isoHer(2) },

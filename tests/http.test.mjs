@@ -254,7 +254,7 @@ test('E5 Dateien nur über Kennungen aus dem Index: richtige Kopfzeilen, Teilabr
   assert.equal(teil.status, 206); assert.equal(teil.kopf.get('content-range'), 'bytes 100-199/2000'); assert.equal(teil.roh.length, 100); assert.equal(teil.kopf.get('content-type'), 'video/mp4');
   assert.equal((await a.hole(`/f/${dateiId('film.mp4')}`, { als, kopf: { range: 'bytes=5000-' } })).status, 416);
   const doc = await a.hole(`/f/${dateiId('onepager.docx')}`, { als });
-  assert.match(doc.kopf.get('content-disposition'), /^attachment; filename\*=UTF-8''onepager\.docx$/);
+  assert.equal(doc.kopf.get('content-disposition'), `attachment; filename="onepager.docx"; filename*=UTF-8''onepager.docx`);
   const pdf = await a.hole(`/f/${dateiId('angebot-link.pdf')}`, { als });
   assert.equal(pdf.status, 200, 'Symlink mit Ziel im selben freigegebenen Ordner'); assert.equal(pdf.kopf.get('content-type'), 'application/pdf');
   assert.equal((await a.hole(`/f/${dateiId('index.html')}`, { als })).status, 404, 'HTML nie auf dem Cockpit-Ursprung');

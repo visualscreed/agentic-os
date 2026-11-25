@@ -5,6 +5,8 @@ import { api, dateiUrl, istAbbruch, pfade } from '../api/client';
 import type { Artefakt, ArtefaktListe, Datei, DateiText, EntwurfZugang, Kern } from '../api/typen';
 import { ActionBar, Banner, Chip, DATEI_ICON, DATEI_LABEL, Empty, FilterDisclosure, Skelett, Split, Vorschau } from '../components/ui';
 import { Icon } from '../components/Icon';
+import { DateiTeilen, TeilenMeldung } from '../components/Teilen';
+import type { Meldung } from '../lib/teilen';
 import { bytes, dayLabel, dayTime, plural, rel, time } from '../lib/time';
 import { href, hrefQ, zurueckMitFilter, type Route } from '../lib/router';
 
@@ -143,6 +145,7 @@ function EntwurfFrame({ d, breite, wahl }: { d: Datei; breite: string; wahl: (b:
 
 function Viewer({ k, a, i, r }: { k: Kern; a: Artefakt; i: number; r: Route }) {
   const d = a.dateien[i];
+  const [meldung, setMeldung] = useState<Meldung>(null);
   const filter = (() => { const s = zurueckMitFilter(r, 'x'); return s.includes('?') ? s.slice(s.indexOf('?')) : ''; })();
   const mehrere = a.dateien.length > 1;
   const back = mehrere ? href('artefakte', a.id) + filter : href('artefakte') + filter;
@@ -153,12 +156,12 @@ function Viewer({ k, a, i, r }: { k: Kern; a: Artefakt; i: number; r: Route }) {
   if (d.art === 'bild') {
     const w = d.bild ? Math.min(d.bild.w, 960) : undefined;
     stage = <div className="viewer__stage"><img className="viewer__img" src={url} alt={d.bild ? `${d.name}, ${d.bild.w} mal ${d.bild.h} Pixel` : d.name} width={w} height={d.bild && w ? Math.round((d.bild.h * w) / d.bild.w) : undefined} /></div>;
-    primary = <a className="btn btn-secondary" href={url} target="_blank" rel="noopener noreferrer">In voller Größe<Icon name="ext" size={18} /></a>;
+    primary = <><a className="btn btn-secondary" href={url} target="_blank" rel="noopener noreferrer">In voller Größe<Icon name="ext" size={18} /></a><DateiTeilen id={d.id} name={d.name} art={d.art} bytes={d.bytes} onMeldung={setMeldung} /></>;
   } else if (d.art === 'video') {
     stage = <div className="viewer__stage"><video className="viewer__video" controls playsInline preload="metadata" src={url} aria-label={d.name} /></div>;
   } else if (d.art === 'pdf') {
     stage = <iframe className="viewer__pdfframe" src={url} title={'PDF ' + d.name} loading="lazy" />;
-    primary = <a className="btn btn-primary" href={url} target="_blank" rel="noopener noreferrer">PDF im Browser öffnen<Icon name="ext" size={18} /></a>;
+    primary = <><a className="btn btn-primary" href={url} target="_blank" rel="noopener noreferrer"><span>PDF<span className="nur-breit"> im Browser</span> öffnen</span><Icon name="ext" size={18} /></a><DateiTeilen id={d.id} name={d.name} art={d.art} bytes={d.bytes} onMeldung={setMeldung} /></>;
   } else if (d.art === 'entwurf') {
     const b = r.q.get('breite') || (matchMedia('(max-width: 700px)').matches ? '390' : 'voll');
     const wahl = (x: string, l: string) => { const q = new URLSearchParams(r.q); q.set('breite', x); return <a key={x} href={href('artefakte', a.id, String(i)) + '?' + q.toString()} aria-current={b === x ? 'true' : undefined} className="seg__a">{l}</a>; };
@@ -167,7 +170,8 @@ function Viewer({ k, a, i, r }: { k: Kern; a: Artefakt; i: number; r: Route }) {
     stage = <MdFile d={d} />;
   } else {
     stage = <div className="viewer__stage"><div className="empty"><span className="empty__icon empty__icon--neutral"><Icon name="file" /></span><h2>{d.name}</h2><p>Für diesen Dateityp gibt es keine Vorschau. Du kannst die Datei herunterladen.</p></div></div>;
-    primary = <a className="btn btn-primary" href={url} download={d.name}>Herunterladen<Icon name="download" size={18} /></a>;
+    // Office-Dokumente: am iPhone „Teilen“ (Datei weitergeben), sonst Herunterladen; andere Arten ohne Vorschau wie bisher
+    primary = d.art === 'dokument' ? <DateiTeilen id={d.id} name={d.name} art={d.art} bytes={d.bytes} primaer onMeldung={setMeldung} /> : <a className="btn btn-primary" href={url} download={d.name}>Herunterladen<Icon name="download" size={18} /></a>;
   }
   const pager = mehrere && (
     <div className="viewer__pager">
@@ -183,6 +187,7 @@ function Viewer({ k, a, i, r }: { k: Kern; a: Artefakt; i: number; r: Route }) {
         <div className="detail__eyebrow"><Chip kind="info">{DATEI_LABEL[d.art] || d.art}</Chip>{mehrere && <Chip>{a.titel}</Chip>}</div>
         <h1 className="detail__title mono">{d.name}</h1>
         <Meta k={k} a={a} d={d} />
+        {meldung && <p className="viewer__meldung"><TeilenMeldung m={meldung} /></p>}
         <div className="sect">{stage}</div>
         {pager && <div className="sect">{pager}</div>}
       </article>

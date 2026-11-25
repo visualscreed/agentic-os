@@ -54,6 +54,7 @@ export const PATHS: Record<string, string> = {
   server: 'M5 4h14a1 1 0 0 1 1 1v5H4V5a1 1 0 0 1 1-1z M4 10h16v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z M7.5 7h.01 M7.5 13h.01 M12 16v4 M8 20h8',
   retry: 'M4 12a8 8 0 0 1 14-5.3 M18 3v4h-4 M20 12a8 8 0 0 1-14 5.3 M6 21v-4h4',
   reply: 'M9 7l-5 5 5 5 M4 12h11a5 5 0 0 1 5 5v2',
+  share: 'M12 3v12 M8 7l4-4 4 4 M7 10H6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-1',
 };
 
 export function Icon({ name, size = 24, className, ...rest }: { name: string; size?: number } & SVGProps<SVGSVGElement>) {

@@ -29,7 +29,7 @@ a.row:active { transform: scale(.992); }
 .row__mark--danger { background: var(--s-fehler-soft); color: var(--s-fehler-ink); }
 .row__mark--ok { background: var(--s-bereit-soft); color: var(--s-bereit-ink); }
 .row__body { display: grid; gap: 2px; min-width: 0; flex: 1; }
-.row__title { font-size: 16px; line-height: 1.3; font-weight: 540; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-wrap: pretty; }
+.row__title { font-size: 16px; line-height: 1.3; font-weight: 540; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-wrap: pretty; overflow-wrap: anywhere; }
 .row__meta { font-size: 13px; color: var(--ink-3); line-height: 1.3; }
 .row__chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .row__chev { color: var(--ink-3); flex: none; display: grid; }
@@ -103,6 +103,10 @@ a.row:active { transform: scale(.992); }
 .detail { padding-top: 20px; }
 .detail__eyebrow { display: flex; flex-wrap: wrap; gap: 8px; }
 .detail__title { font-size: clamp(26px, 7vw, 34px); line-height: 1.1; font-weight: 600; letter-spacing: -.035em; margin: 14px 0 12px; text-wrap: balance; }
+/* Detailseiten (Inbox, Projekt, Artefakt): lange Kennungen, Pfade und Adressen umbrechen, statt die Seite zu verbreitern (Fehler 25.11.2026).
+   Nur auf Textblöcke, nicht vererbt auf Chips und Knöpfe (Befund C7); bricht nur, wenn ein Wort allein nicht in die Zeile passt. */
+.detail { min-width: 0; }
+.detail__title, .detail__meta dd, .detail .prose, .detail .md, .detail .reco, .detail .answer, .detail .tl li, .detail .syszeile { overflow-wrap: anywhere; }
 .detail__meta { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; font-size: 14px; color: var(--ink-2); } .detail__meta dt { color: var(--ink-3); }
 .card { padding: 18px; border-radius: var(--r-l); background: var(--panel); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--edge); }
 .prose p, .md p { margin: 0 0 12px; line-height: 1.65; max-width: 68ch; } .prose p:last-child { margin: 0; }
@@ -122,6 +126,26 @@ pre { margin: 0 0 12px; padding: 14px; border-radius: var(--r-m); background: va
 .answer { display: grid; gap: 4px; padding: 16px; border-radius: var(--r-l); background: var(--s-bereit-soft); border: 1px solid color-mix(in srgb, var(--s-bereit) 40%, transparent); } .answer small { font-size: 13px; color: var(--ink-2); }
 .attach { display: grid; gap: 8px; } .attach__item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--r-m); background: var(--panel); border: 1px solid var(--line); min-height: 64px; } .attach__item--off { border-style: dashed; color: var(--ink-3); }
 .attach__name { font-family: var(--mono); font-size: 13px; word-break: break-all; } .attach__sub { font-size: 13px; color: var(--ink-3); }
+/* Teilen/Herunterladen (Anhänge, Datei-Ansicht): Link und Knopf nebeneinander, Knopf mit 44 px Tippfläche */
+.attach__item--teilen { padding: 0 10px 0 0; gap: 8px; }
+.attach__link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 4px 10px 12px; min-height: 62px; border-radius: var(--r-m); }
+.teilen-wrap { display: contents; }
+.btn.teilen--symbol { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 14px; }
+/* Rahmen voll in der Fehlerfarbe: im Dunkelmodus deutlich über 3:1 gegen die Fläche (vorher 45 % Deckkraft, knapp 3:1) */
+.btn.teilen--fehler { color: var(--s-fehler-ink); border-color: var(--s-fehler-ink); }
+.teilen--symbol .teilen__text { display: none; }
+.teilen__meldung { font-size: 13px; line-height: 1.35; color: var(--ink-2); } .teilen__meldung--fehler { color: var(--s-fehler-ink); }
+.viewer__meldung { margin: 10px 0 0; }
+.spinner.teilen__spinner { width: 16px; height: 16px; border-color: color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; }
+/* Aktionsleiste mit Teilen-Knopf neben einem anderen Knopf: Abstand nur hier; der Teilen-Knopf nimmt nur seine Breite.
+   Unter 520 px als 48-px-Symbolknopf (Beschriftung über aria-label), sonst ragt „Herunterladen“ bei 375/390 px über den Rand. */
+.actionbar__main:has(.teilen) { gap: 8px; }
+.actionbar__main > .teilen:not(:first-child), .actionbar__main > .teilen-wrap:not(:first-child) > .teilen { flex: 0 0 auto; } .actionbar__main:has(.teilen) .btn { white-space: nowrap; }
+@media (max-width: 519.98px) {
+  .nur-breit { display: none; }
+  .actionbar__main > .teilen:not(:first-child), .actionbar__main > .teilen-wrap:not(:first-child) > .teilen { width: 48px; min-width: 48px; padding: 0; }
+  .actionbar__main > .teilen:not(:first-child) .teilen__text, .actionbar__main > .teilen-wrap:not(:first-child) .teilen__text { display: none; }
+}
 .tl { position: relative; display: grid; gap: 14px; padding-left: 22px; } .tl::before { content: ''; position: absolute; left: 5px; top: 8px; bottom: 8px; width: 1px; background: var(--line-strong); opacity: .6; }
 .tl li { position: relative; font-size: 15px; } .tl li::before { content: ''; position: absolute; left: -22px; top: 7px; width: 11px; height: 11px; border-radius: 50%; background: var(--bg); border: 2px solid var(--line-strong); } .tl li:last-child::before { background: var(--s-wartet); border-color: var(--s-wartet); box-shadow: 0 0 10px var(--s-wartet); }
 .tl small { display: block; color: var(--ink-3); font-size: 13px; }
@@ -146,6 +170,9 @@ pre { margin: 0 0 12px; padding: 14px; border-radius: var(--r-m); background: va
 /* ---- Projekte: Stand, Commits ---- */
 .stand dl { display: grid; gap: 14px; } .stand dt { font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin-bottom: 2px; } .stand dd { font-size: 15px; line-height: 1.45; } .stand .lead { font-size: 18px; line-height: 1.4; letter-spacing: -.01em; }
 .stand .syszeile { margin-top: 16px; }
+/* Lange Wörter ohne Umbruchstelle (Dokument-Kennungen, Pfade, Adressen) umbrechen statt die Karte zu sprengen (Fehler 25.11.2026, iPhone).
+   overflow-wrap: anywhere senkt auch die Mindestbreite; min-width: 0 lässt die Grid-Zeilen schmaler werden als ihr längstes Wort. */
+.stand dl > div { min-width: 0; } .stand dd { overflow-wrap: anywhere; }
 .commit { display: flex; gap: 12px; padding: 10px 0; font-size: 15px; line-height: 1.35; } .commit + .commit { border-top: 1px solid var(--line); } .commit small { display: block; font-size: 13px; color: var(--ink-3); } .commit__hash { font-family: var(--mono); font-size: 13px; color: var(--ink-3); min-width: 56px; padding-top: 2px; }
 
 /* ---- Diff ---- */

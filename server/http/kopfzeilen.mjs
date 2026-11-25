@@ -18,6 +18,29 @@ export function cspEntwurf(eigen) {
   ].join('; ');
 }
 
+/**
+ * Content-Disposition für Downloads: ein ASCII-Rückfall in Anführungszeichen (nur druckbare Zeichen, ohne " \\ ; %) und der volle Name
+ * als filename* nach RFC 5987/6266 (UTF-8, Prozent-kodiert, auch ' ( ) *). So kann kein Zeichen aus einem Dateinamen eine Kopfzeile
+ * beenden oder einen weiteren Parameter anhängen (Header-Injection).
+ */
+export function anhangKopf(name) {
+  const n = String(name || '').toWellFormed().normalize('NFC');
+  const ascii = n.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]|["\\;%]/g, '_').trim() || 'datei';
+  const kodiert = encodeURIComponent(n || 'datei').replace(/['()*]/g, (z) => '%' + z.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${kodiert}`;
+}
+
+/** Anzeigename für den Download: `rein` (Text-Filter) kann den Namen samt Endung ersetzen („password=….pdf“ → „[ausgeblendet]“).
+ *  Dann die ursprüngliche Endung wieder anhängen, damit das Gerät den Dateityp erkennt (Befund C6). Die Endung selbst stammt aus der
+ *  festen Liste erlaubter Endungen des Index. */
+export function ladeName(name, rein) {
+  const roh = String(name || '');
+  const punkt = roh.lastIndexOf('.');
+  const endung = punkt > 0 ? roh.slice(punkt) : '';
+  const r = rein(roh);
+  return endung && !r.toLowerCase().endsWith(endung.toLowerCase()) ? r + endung : r;
+}
+
 export function grundKopfzeilen(config) {
   const k = {
     'X-Content-Type-Options': 'nosniff',

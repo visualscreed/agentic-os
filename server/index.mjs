@@ -75,7 +75,7 @@ export function erstelleIndex({ config, pfade, text, zustand, log, abruf, uhr = 
         const abs = path.resolve(config.expandiere(p));
         const id = dat.proPfad.get(abs) || null;
         const d = id ? dat.dateien.get(id) : null;
-        return { name: text.rein(path.basename(p)), datei: id, artefakt: d ? d.artefakt : null, art: d ? d.art : null };
+        return { name: text.rein(path.basename(p)), datei: id, artefakt: d ? d.artefakt : null, art: d ? d.art : null, bytes: d ? d.bytes : null };
       });
       return { ...rest, anhaenge };
     });
