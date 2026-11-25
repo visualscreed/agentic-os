@@ -454,6 +454,8 @@ export class OrbitScene {
    *  schrumpfen und werden danach entsorgt, Projekte mit neuem Platz gleiten dorthin (keine Sprünge); danach werden die Verbindungen neu gelegt.
    *  Reihenfolge in `agents`: die Projekte in Listenreihenfolge, dahinter die wegfallenden (ihr Entsorgen verschiebt keinen Index). */
   setData(projekte: SceneProjekt[], punkte: OrbitObj[], lage: { wartet: number; ueber: number; hqLauf?: boolean }) {
+    // D1l (L12): Beim ersten Laden steht der Lauf-Ring des HQ sofort da (wie die Projekt-Ringe), erst spätere Wechsel blenden über
+    if (this.t <= .5 && this.core) this.core.la = lage.hqLauf ? 1 : 0;
     this.lage = lage;
     const alt = new Map(this.agents.map((a) => [a.a.id, a]));
     const neu: AgentObj[] = []; let neuLegen = false; let struktur = false;
@@ -903,7 +905,7 @@ export class OrbitScene {
     c.hq.tick(this.calm ? 0 : t, dt, fz, 0);
     // D1l: Lauf-Ring des HQ (arbeitet selbst); im Fokus eines Projekts zurückgenommen wie der Kreisel
     c.la = this.calm ? (this.lage.hqLauf ? 1 : 0) : damp(c.la, this.lage.hqLauf ? 1 : 0, LAUF.rate, dt); c.lauf.visible = c.la > .01;
-    if (c.lauf.visible) { const lm = c.laufMat.uniforms; (lm.uC.value as Color).set(this.tok.arbeitet); lm.uSpin.value = this.calm ? .3 : -t / LAUF.umlauf; c.lauf.scale.setScalar(.9 + .1 * c.la); lm.uA.value = c.la * (dark ? LAUF.deckDunkel : LAUF.deckHell) * c.dim;
+    if (c.lauf.visible) { const lm = c.laufMat.uniforms; (lm.uC.value as Color).set(this.tok.arbeitet); lm.uSpin.value = this.calm ? .3 : -t / LAUF.umlauf; c.lauf.scale.setScalar(.86 + .14 * c.la); lm.uA.value = c.la * (dark ? LAUF.deckDunkel : LAUF.deckHell) * c.dim;
       kopfAn(c.laufKopf, LAUF.bogen - lm.uSpin.value, LAUF.hqRadius); const km = c.laufKopf.material as SpriteMaterial; km.color.set(this.tok.arbeitet); km.opacity = lm.uA.value * (dark ? .95 : .9); }
     // Projekte
     const lab = this.lab; let nLab = 0; const tmp = { x: 0, y: 0, z: 0 };
