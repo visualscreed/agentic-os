@@ -1,8 +1,21 @@
 // Quelle C – Projektstand aus Hindsight (PLAN 3.2). Ausschließlich:
 //   GET <url>/v1/default/banks/<bank aus der Konfiguration>/documents/stand:<slug>
 // Kein MCP, kein anderer Endpunkt, keine andere Bank. Jeder Abruf steht mit Bank und Dokument im Protokoll (Kriterium E6).
+
+// Obergrenze für den gelesenen Stand-Text. Die Felder werden aus diesem Text gelesen, deshalb liegt sie weit über echten Ständen
+// (größter bekannter Stand 25.11.2026: 8578 Zeichen; früher wurde schon bei 8000 gekürzt und „Live/Vorschau“ ging verloren).
+// 64 000 Zeichen sind das gut Siebenfache. Sie schützen davor, dass ein versehentlich riesiges Dokument bei jedem Scan
+// (alle 30 s, je Projekt) ganz durch Geheimnis-Filter, Wortsperre und Feld-Suche läuft. Geschnitten wird an der letzten
+// Zeilengrenze, damit kein Feld und kein Geheimnis halb angeschnitten in den Filter geht.
+export const STAND_MAX_ZEICHEN = 64000;
+// Anzeigetext je Feld (ein Feld ist eine Zeile). 2000 Zeichen sind rund 300 Wörter; länger wird es in der Karte nicht lesbar.
+export const STAND_FELD_MAX = 2000;
+
+const kuerze = (s) => { const z = Array.from(s); return z.length > STAND_FELD_MAX ? z.slice(0, STAND_FELD_MAX - 1).join('').trimEnd() + '…' : s; };
+const begrenze = (t) => (t.length <= STAND_MAX_ZEICHEN ? t : t.slice(0, t.lastIndexOf('\n', STAND_MAX_ZEICHEN - 1) + 1));
+
 export function parseStand(text) {
-  const feld = (name) => { const m = text.match(new RegExp('^' + name + ':[ \\t]*(.*)$', 'm')); return m ? m[1].trim() : ''; };
+  const feld = (name) => { const m = text.match(new RegExp('^' + name + ':[ \\t]*(.*)$', 'm')); return m ? kuerze(m[1].trim()) : ''; };
   const kopf = text.match(/^\[IST-STAND\]\s*(.*?)\s*[–-]\s*Stand\s*(\S+)/m);
   return {
     projekt: kopf ? kopf[1] : '', datum: kopf ? kopf[2] : '', stand: feld('Stand'), naechster: feld('Nächster Schritt'),
@@ -22,7 +35,7 @@ export async function holeStand(config, dokument, log, abruf = fetch) {
     if (status !== 200) return { status: 'ausfall' };
     const j = await antwort.json();
     if (typeof j.original_text !== 'string' || !j.updated_at) return { status: 'fehlt' };
-    return { status: 'ok', text: j.original_text.slice(0, 8000), updated_at: new Date(j.updated_at).toISOString() };
+    return { status: 'ok', text: begrenze(j.original_text), updated_at: new Date(j.updated_at).toISOString() };
   } catch {
     return { status: 'ausfall' };
   } finally {
