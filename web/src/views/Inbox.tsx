@@ -4,6 +4,7 @@ import { byId, projektName, sortWartet } from '../data/ableitungen';
 import type { InboxEintrag, Kern } from '../api/typen';
 import { ActionBar, artVon, Banner, Chip, DATEI_ICON, DueChip, Empty, ErrorRow, FilterDisclosure, InboxRow, Sect, SegLink, Split, Vorschau } from '../components/ui';
 import { Icon } from '../components/Icon';
+import { DateiTeilen, teilbar } from '../components/Teilen';
 import { Markdown } from '../lib/Markdown';
 import { AntwortFeld, AntwortKachel, OptionenLesen } from '../components/arbeiten/Antwort';
 import { AuftragDetail, ErgebnisBezug } from '../components/arbeiten/Auftrag';
@@ -117,12 +118,21 @@ function Detail({ k, e, r }: { k: Kern; e: InboxEintrag; r: Route }) {
           <Sect id="h-anh" title="Anhänge" count={e.anhaenge.length}>
             <div className="attach">{e.anhaenge.map((a, i) => {
               if (!a.datei || !a.artefakt) return <div key={i} className="attach__item attach__item--off"><span className="row__mark"><Icon name="lock" /></span><div className="row__body"><span className="attach__name">{a.name}</span><span className="attach__sub">Anhang nicht anzeigbar (Ordner nicht freigegeben oder Datei fehlt)</span></div></div>;
-              return (
-                <a key={i} className="attach__item" href={hrefQ(['artefakte', a.artefakt], { datei: a.datei })}>
+              const inhalt = (
+                <>
                   {a.art === 'bild' ? <Vorschau id={a.datei} art="bild" groesse={[48, 48]} /> : <span className="row__mark"><Icon name={DATEI_ICON[a.art ?? ''] || 'file'} /></span>}
                   <div className="row__body"><span className="attach__name">{a.name}</span></div>
                   <span className="row__chev"><Icon name="chev" size={18} /></span>
-                </a>
+                </>
+              );
+              const ziel = hrefQ(['artefakte', a.artefakt], { datei: a.datei });
+              // Teilen/Herunterladen als eigener Knopf neben dem Link (kein Knopf im Link)
+              if (!teilbar(a.art, a.name)) return <a key={i} className="attach__item" href={ziel}>{inhalt}</a>;
+              return (
+                <div key={i} className="attach__item attach__item--teilen">
+                  <a className="attach__link" href={ziel}>{inhalt}</a>
+                  <DateiTeilen id={a.datei} name={a.name} art={a.art} variante="symbol" />
+                </div>
               );
             })}</div>
           </Sect>

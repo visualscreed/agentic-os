@@ -96,3 +96,12 @@ export const schreiben = {
 };
 /** Adresse einer Datei aus dem Index (Bild, PDF, Video, Dokument). HTML und Markdown gibt es hier bewusst nicht. */
 export const dateiUrl = (id: string) => '/f/' + encodeURIComponent(id);
+/** Dieselbe Datei als Download (Content-Disposition: attachment); der Server erlaubt das nur für PDF, Rasterbilder und Office. */
+export const ladeUrl = (id: string) => dateiUrl(id) + '?download=1';
+/** Datei aus dem Index als Blob (zum Teilen). Gleiche Herkunft, Cookie der Passkey-Sitzung. `null`: größer als `max` Bytes (laut Kopfzeile). */
+export async function dateiBlob(id: string, max: number, signal?: AbortSignal): Promise<Blob | null> {
+  const r = await fetch(dateiUrl(id), { credentials: 'same-origin', signal });
+  if (!r.ok) throw new Error('status ' + r.status);
+  if (Number(r.headers.get('content-length') || 0) > max) { r.body?.cancel().catch(() => {}); return null; }
+  return r.blob();
+}
