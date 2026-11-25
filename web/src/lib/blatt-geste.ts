@@ -74,10 +74,10 @@ export function stufeNachLoslassen({ stufe, dy, v, halbAbstand = Infinity }: { s
 }
 
 /**
- * Versatz des Blatts beim Ziehen (px nach unten, 0 = voll, `halb` = halbe Stufe), `start` = Versatz zu Beginn.
+ * Versatz des Blatts beim Ziehen (px nach unten, 0 = voll), `start` = Versatz zu Beginn.
  * Über voll hinaus folgt es gedämpft (Gummiband), nach unten folgt es dem Finger, auch unter halb (dort schließt es beim Loslassen).
  */
-export function versatzBeimZiehen(start: number, dy: number, _halb?: number): number {
+export function versatzBeimZiehen(start: number, dy: number): number {
   const y = start + dy;
   return y < 0 ? y * GUMMI : y;
 }
