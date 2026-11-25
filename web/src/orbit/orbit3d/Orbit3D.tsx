@@ -7,12 +7,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { useApp } from '../../app/AppContext';
 import type { ProjektLage } from '../../api/typen';
 import { FAECHER_MAX_PROJEKT, fokusObjekteProjekt, punkteFuerStufe, uebersichtMax, uebersichtProjekt, type ProjektObj } from '../../data/orbit-projekte';
-import { abzeichenSichtbar, dichte, imUhrzeigersinn, IN_ARBEIT, kurzName, laufSatz, laufSr, nurMarke, projektTippen, projVariablen, zeile } from '../../data/projekte';
+import { abzeichenSichtbar, dichte, imUhrzeigersinn, IN_ARBEIT, segmentText, kurzName, laufSatz, laufSr, nurMarke, projektTippen, projVariablen, zeile } from '../../data/projekte';
 import { LaufZeichen } from '../../components/Lauf';
 import { useKern } from '../../data/Daten';
 import { urheberVon } from '../../config/identitaeten';
 import { ProjektMark } from '../../components/ProjektMark';
 import { PlusKnopf } from '../../components/arbeiten/Auftrag';
+import { abzeichenAusweichen } from './abzeichen';
 import { useSchreiben } from '../../components/arbeiten/basis';
 import { Zaehler } from '../Stage';
 import type { OrbitProps } from '../schnittstelle';
@@ -86,6 +87,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
   const mass = useRef(new Map<string, Mass>());   // Größe der Etikett-Kapseln (gemessen, nicht je Bild)
   const frei = useRef<Rechteck | null>(null);     // freier Bereich der Bühne am Handy
   const kollT = useRef(0);
+  const abzT = useRef(0); // Takt für abzeichenAusweichen
   const lageD = useRef(new Map<string, Lage>()); // Seite und seitlicher Versatz je Etikett nach der Auflösung der Überdeckungen (ordneEtiketten)
   const [tierNow, setTierNow] = useState<Tier>(tier);
   const [hint, setHint] = useState(false);
@@ -183,6 +185,12 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
       // Überdeckungen auflösen (in der Übersicht, am Desktop auch im Fokus). Hindernisse: die HQ-Zeile (nur in der Übersicht sichtbar) und die
       // sichtbaren Zahl-Abzeichen. Am Handy im Fokus bleibt es bei der festen Regel oben (keine Kästen).
       const jetzt = performance.now();
+      // 0.5.0 (Design-Review 1): Ein Zahl-Abzeichen, das auf der HQ-Kapsel läge, wechselt auf die linke Seite des Körpers (nur wenn es dort
+      // frei ist). Eigener Takt, weil es auch ohne Etiketten-Kästen gilt (Dichte „nur Marke“); vor der Etiketten-Regel, die Abzeichen als Hindernis liest.
+      if (jetzt - abzT.current > UEBERDECKUNG_MS) {
+        abzT.current = jetzt; const hqK = tags.current.get('core')?.querySelector('.o3hq');
+        abzeichenAusweichen(h, hqK && !fok ? hqK.getBoundingClientRect() : null);
+      }
       if (!core || !basis.length) { if (lageD.current.size) lageD.current = new Map(); }
       else if (jetzt - kollT.current > UEBERDECKUNG_MS) {
         kollT.current = jetzt; const hb = h.getBoundingClientRect(); const fest: Hindernis[] = [];
@@ -316,7 +324,7 @@ export default function Orbit3D({ daten, zustand, aktionen, objs, verdeckt, tier
           {/* D1l: hinter der Zeile „· N in Arbeit“ (Cyan-Zeichen, Text --ink-2). Bei Offenem bleibt die Zahl Hauptsignal: am Handy entfällt das Segment
               dann (CSS .o3hq__lauf--neben), am Desktop steht es leiser. Das HQ selbst trägt den Lauf-Ring in der Szene (scene.ts). */}
           <span className={`o3hq${darf ? ' o3hq--plus' : ''}`}>
-            <span className="o3core__label o3hq__l" aria-hidden="true" onClick={aktionen.oeffneInbox}><b className="o3core__hq">HQ</b>{ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}{ueber > 0 && <span className="o3core__over">{ueber === 1 ? '1 überfällig' : `${ueber} überfällig`}</span>}{inArbeit > 0 && <span className={`o3hq__lauf${ruhig ? '' : ' o3hq__lauf--neben'}`}><LaufZeichen />{inArbeit} {IN_ARBEIT}</span>}</span>
+            <span className="o3core__label o3hq__l" aria-hidden="true" onClick={aktionen.oeffneInbox}><b className="o3core__hq">HQ</b>{ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}{ueber > 0 && <span className="o3core__over">{ueber === 1 ? '1 überfällig' : `${ueber} überfällig`}</span>}{inArbeit > 0 && <span className={`o3hq__lauf${ruhig ? '' : ' o3hq__lauf--neben'}`}><LaufZeichen />{segmentText(inArbeit, lage.length)}</span>}</span>
             <PlusKnopf art="hq" className="o3hq__plus" tabIndex={fokusProjekt ? -1 : 0} />
           </span>
         </div>

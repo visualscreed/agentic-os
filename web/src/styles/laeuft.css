@@ -43,7 +43,7 @@
 /* 3D: Segment hinter „alles ruhig“ in der HQ-Kapsel, durch eine Haarlinie getrennt */
 .o3hq__lauf { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; padding-left: 8px; border-left: 1px solid var(--line-strong); color: var(--ink-2); font-weight: 560; }
 /* Offenes + Laufendes: die Zahl bleibt Hauptsignal. Am Handy entfällt das Segment (Rand der Kapsel, Etiketten), am Desktop steht es. */
-@media (max-width: 899px) { .o3hq .o3hq__lauf--neben, .stage--projekte .core__lauf--neben { display: none; } }
+@media (max-width: 899.98px) { .o3hq .o3hq__lauf--neben, .stage--projekte .core__lauf--neben { display: none; } }
 
 /* ---------- Etiketten: Zeile „in Arbeit“ (nur wenn sie „ruhig“ ersetzt bzw. an „pausiert“ hängt) ---------- */
 .o3tag--laeuft.orb--bereit:not(.orb--ueber) .o3tag__state, .orb--laeuft.orb--bereit:not(.orb--ueber) .orb__state { color: var(--s-arbeitet-ink); font-weight: 560; }
@@ -84,3 +84,9 @@ div.inarb__z { cursor: default; }
 }
 /* Datensparen: wie Ruhefassung (der Umlauf kostet wenig, aber die Szene läuft dann ohnehin in 2D) */
 @media (prefers-reduced-data: reduce) { .lauf-ring__k { animation: none; transform: rotate(40deg); } }
+
+/* „+1 weiterer“ in „Als Nächstes“ bleibt zusammen (Design-Review 5) */
+.inarb__mehr { white-space: nowrap; }
+
+/* Zahl-Abzeichen weicht der HQ-Kapsel aus (Design-Review 1): gespiegelt auf die linke obere Seite des Körpers (orbit3d.css: rechts) */
+.o3tag--abz-links .o3tag__badge { left: auto; right: calc(50% + var(--r, 26px) * .62); }

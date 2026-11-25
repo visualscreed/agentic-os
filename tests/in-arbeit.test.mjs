@@ -54,3 +54,31 @@ test('inArbeitZahl (L5): laufende Projekte im Orbit plus HQ', () => {
   assert.equal(PJ.inArbeitZahl(k([], { laeuft: true })), 1);
   assert.equal(PJ.inArbeitZahl(k([lage({ laeuft: true })], { laeuft: true })), 2);
 });
+
+test('Design-Review 4: Endung „weiterer/weitere“ passend zur Zahl', () => {
+  assert.equal(PJ.weitere(1), '1 weiterer');
+  assert.equal(PJ.weitere(2), '2 weitere');
+  assert.equal(PJ.weitere(5), '5 weitere');
+});
+
+test('Design-Review 1: HQ-Segment ab 11 Projekten nur mit Zahl („◔ N“), darunter „N in Arbeit“', () => {
+  assert.equal(PJ.SEGMENT_KURZ_AB, 11);
+  assert.equal(PJ.segmentText(3, 5), '3 in Arbeit');
+  assert.equal(PJ.segmentText(7, 10), '7 in Arbeit');
+  assert.equal(PJ.segmentText(7, 11), '7');
+  assert.equal(PJ.segmentText(7, 20), '7');
+});
+
+test('Design-Review 1: Zahl-Abzeichen weicht der HQ-Kapsel aus (gespiegelt am Körper), springt nicht hin und her', async () => {
+  const A = await import('../web/src/orbit/orbit3d/abzeichen.ts');
+  const kapsel = { left: 566, right: 874, top: 506, bottom: 536 };
+  const rechts = { left: 562, right: 584, top: 526, bottom: 548 }; // Messung 20 Projekte, Körpermitte 533
+  assert.equal(A.abzeichenLinks(rechts, 533, kapsel, false), true, 'rechts trifft die Kapsel → links');
+  const gespiegelt = A.spiegel(rechts, 533);
+  assert.deepEqual(gespiegelt, { left: 482, right: 504, top: 526, bottom: 548 });
+  assert.equal(A.abzeichenLinks(gespiegelt, 533, kapsel, true), true, 'bleibt links (Rechnung von der Grundlage aus)');
+  assert.equal(A.abzeichenLinks(rechts, 533, null, false), false, 'ohne Kapsel (Fokus) Grundlage');
+  assert.equal(A.abzeichenLinks({ left: 300, right: 322, top: 100, bottom: 122 }, 280, kapsel, false), false, 'weit weg: bleibt rechts');
+  // beide Seiten getroffen (Körper unter der Kapsel): bleibt rechts
+  assert.equal(A.abzeichenLinks({ left: 720, right: 742, top: 510, bottom: 532 }, 700, kapsel, false), false);
+});

@@ -65,6 +65,12 @@ export function laufSr(l: Pick<ProjektLage, 'laeuft' | 'laeufe' | 'offen' | 'ueb
   const rest = satz.replace(/^In Arbeit[.:]\s*/, '');
   return rest ? ' ' + rest[0].toUpperCase() + rest.slice(1) : '';
 }
+/** Endung zu „N weitere(r)“: 1 → „weiterer“ (ein weiterer Lauf), sonst „weitere“ */
+export const weitere = (n: number): string => `${n} ${n === 1 ? 'weiterer' : 'weitere'}`;
+/** D1l (Design-Review 1): Ab dieser Zahl von Projekten im Orbit zeigt die HQ-Kapsel am Desktop nur „◔ N“ statt „◔ N in Arbeit“,
+ *  sonst verdeckt ein Zahl-Abzeichen das „HQ“. Der Screenreader-Text bleibt vollständig. */
+export const SEGMENT_KURZ_AB = 11;
+export const segmentText = (inArbeit: number, projekte: number): string => (projekte >= SEGMENT_KURZ_AB ? String(inArbeit) : `${inArbeit} ${IN_ARBEIT}`);
 /** Zahl hinter „alles ruhig ·“: Orte mit Lauf-Ring im Bild = Projekte im Orbit, die laufen, plus das HQ selbst */
 export const inArbeitZahl = (k: Pick<Kern, 'orbit'>): number => k.orbit.projekte.filter((p) => p.laeuft).length + (k.orbit.hq?.laeuft ? 1 : 0);
 
