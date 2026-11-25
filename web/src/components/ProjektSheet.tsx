@@ -7,6 +7,7 @@ import { STATUS_CHIP, vorschauVon } from '../data/ableitungen';
 import { ABSCHNITT_SUFFIX, projVariablen } from '../data/projekte';
 import type { Projekt, ProjektLage } from '../api/typen';
 import { href } from '../lib/router';
+import { SCHWELLE_PX, SCHWELLE_V, geschwindigkeit } from '../lib/blatt-geste';
 import { Chip } from './ui';
 import { Icon } from './Icon';
 import { ProjektMark } from './ProjektMark';
@@ -73,15 +74,18 @@ export function ProjektSheet({ slug, onClose }: { slug: string | null; onClose: 
     return () => { cancelAnimationFrame(id); document.removeEventListener('keydown', key, true); (opener.current as HTMLElement | null)?.focus?.(); };
   }, [offen, slug]);
 
-  // Wischen: nur am Griff-Bereich, damit der Inhalt scrollbar bleibt
-  const drag = useRef<{ y0: number; t0: number; dy: number } | null>(null);
-  const onDown = (e: React.PointerEvent) => { drag.current = { y0: e.clientY, t0: e.timeStamp, dy: 0 }; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); panel.current?.classList.add('is-drag'); };
-  const onMove = (e: React.PointerEvent) => { const d = drag.current; if (!d) return; d.dy = Math.max(0, e.clientY - d.y0); if (panel.current) panel.current.style.transform = `translateY(${d.dy}px)`; };
+  // Wischen: nur am Griff-Bereich, damit der Inhalt scrollbar bleibt. Schwellen und Geschwindigkeit wie im Fokus-Blatt (K7, lib/blatt-geste.ts)
+  const drag = useRef<{ y0: number; dy: number; punkte: { t: number; y: number }[] } | null>(null);
+  const onDown = (e: React.PointerEvent) => { drag.current = { y0: e.clientY, dy: 0, punkte: [{ t: e.timeStamp, y: e.clientY }] }; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); panel.current?.classList.add('is-drag'); };
+  const onMove = (e: React.PointerEvent) => {
+    const d = drag.current; if (!d) return;
+    d.dy = Math.max(0, e.clientY - d.y0); d.punkte.push({ t: e.timeStamp, y: e.clientY }); if (d.punkte.length > 12) d.punkte.shift();
+    if (panel.current) panel.current.style.transform = `translateY(${d.dy}px)`;
+  };
   const onUp = (e: React.PointerEvent) => {
     const d = drag.current; drag.current = null; if (!d) return;
     panel.current?.classList.remove('is-drag'); if (panel.current) panel.current.style.transform = '';
-    const v = d.dy / Math.max(1, e.timeStamp - d.t0);
-    if (d.dy > 90 || v > 0.6) onClose();
+    if (d.dy >= SCHWELLE_PX || (d.dy > 0 && geschwindigkeit(d.punkte, e.timeStamp) >= SCHWELLE_V)) onClose();
   };
 
   if (!p) return null;
