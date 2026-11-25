@@ -18,6 +18,18 @@ export function cspEntwurf(eigen) {
   ].join('; ');
 }
 
+/**
+ * Content-Disposition für Downloads: ein ASCII-Rückfall in Anführungszeichen (nur druckbare Zeichen, ohne " \\ ; %) und der volle Name
+ * als filename* nach RFC 5987/6266 (UTF-8, Prozent-kodiert, auch ' ( ) *). So kann kein Zeichen aus einem Dateinamen eine Kopfzeile
+ * beenden oder einen weiteren Parameter anhängen (Header-Injection).
+ */
+export function anhangKopf(name) {
+  const n = String(name || '').toWellFormed().normalize('NFC');
+  const ascii = n.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]|["\\;%]/g, '_').trim() || 'datei';
+  const kodiert = encodeURIComponent(n || 'datei').replace(/['()*]/g, (z) => '%' + z.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${kodiert}`;
+}
+
 export function grundKopfzeilen(config) {
   const k = {
     'X-Content-Type-Options': 'nosniff',

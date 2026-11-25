@@ -26,7 +26,7 @@ import { verteile, mitNeu, BUDGET_MAX } from '../orbit.mjs';
 import { nurLaeuft } from '../laeufe.mjs';
 import { urheberNamen } from '../urheber.mjs';
 import { ladeStatisch } from './statisch.mjs';
-import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, cspEntwurf, MIME } from './kopfzeilen.mjs';
+import { grundKopfzeilen, CSP_APP, CSP_DATEI, CSP_PDF, cspEntwurf, MIME, anhangKopf } from './kopfzeilen.mjs';
 import { ausschlussGrund, ENDUNGEN, MAX_BYTES, leseRegister, markeZeit } from '../gemeinsam.mjs';
 import { schreibenErlaubt } from '../schreiben/tor.mjs';
 import { erstelleSchreibRouten } from '../schreiben/routen.mjs';
@@ -47,6 +47,8 @@ const ENTWURF_NEBEN = new Set(['.css', '.js', '.mjs', '.json', '.woff', '.woff2'
 // Text-Arten auf dem Entwurfs-Pfad laufen vor dem Ausliefern durch den Text-Filter (Geheimnis-Muster, Wortsperre).
 const ENTWURF_TEXT = new Set(['.html', '.css', '.js', '.mjs', '.json', '.webmanifest', '.svg']);
 const ENTWURF_TEXT_MAX = 5 * 1024 * 1024;
+// Herunterladen/Teilen (?download=1): PDF, Rasterbilder und Office-Dokumente. SVG (Text, gefiltert), Video, HTML und Markdown nicht.
+const HERUNTERLADBAR = new Set(['pdf', 'bild', 'dokument']);
 const PFAD_TRICK = /\.\.|\\|%2e|%2f|%5c|%00|%25|\/\/|[\x00-\x1f\x7f]/i;
 
 export function erstelleApp(config, opts = {}) {
@@ -289,14 +291,16 @@ export function erstelleApp(config, opts = {}) {
     return { real, st };
   }
 
-  async function datei(req, res, id, s) {
+  /** `laden`: ?download=1 – dieselbe Datei als „attachment“ (Teilen/Herunterladen), nur für HERUNTERLADBAR und nie für SVG. */
+  async function datei(req, res, id, s, laden = false) {
     const d = s.dateien.get(id);
     if (!d || d.art === 'entwurf' || d.art === 'text' || d.art === 'bericht' || d.art === 'plan') return nichtGefunden(req, res); // HTML nur als Entwurf, Markdown nur gerendert
+    const endung = path.extname(d.name).toLowerCase();
+    if (laden && (!HERUNTERLADBAR.has(d.art) || endung === '.svg')) return nichtGefunden(req, res);
     const p = pruefeIndexDatei(d);
     if (!p) return nichtGefunden(req, res);
-    const endung = path.extname(d.name).toLowerCase();
     const kopf = { 'Content-Type': MIME[endung] || 'application/octet-stream', 'Content-Security-Policy': endung === '.pdf' ? CSP_PDF : CSP_DATEI, 'X-Frame-Options': endung === '.pdf' ? 'SAMEORIGIN' : 'DENY' };
-    if (d.art === 'dokument') kopf['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(d.name)}`;
+    if (laden || d.art === 'dokument') kopf['Content-Disposition'] = anhangKopf(text.rein(d.name));
     if (endung !== '.svg') return sendeDatei(req, res, p.real, p.st, kopf);
     // SVG ist Text: wie alles Angezeigte durch den Text-Filter (Befund G4). PDF und Rasterbilder sind binär und bleiben, wie sie sind.
     if (p.st.size > ENTWURF_TEXT_MAX) return nichtGefunden(req, res);
@@ -528,7 +532,7 @@ export function erstelleApp(config, opts = {}) {
         if (req.method === 'POST') return ['datei', sendeJson(req, res, 405, { fehler: 'methode' }, { Allow: 'GET' })];
         const id = pfad.slice(3);
         if (!/^f[0-9a-f]{20}$/.test(id)) return ['datei', nichtGefunden(req, res)];
-        return ['datei', await datei(req, res, id, await index.hole())];
+        return ['datei', await datei(req, res, id, await index.hole(), url.searchParams.get('download') === '1')];
       }
       return ['api', await api(req, res, pfad, url, ctx)];
     }
