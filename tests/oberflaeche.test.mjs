@@ -131,7 +131,7 @@ test('Orbit-Schnittstelle: ein Einhängepunkt, Doku nennt jedes Feld, Server lie
   const typen = lies(path.join(WEB, 'src/orbit/schnittstelle.ts'));
   const doku = lies(path.join(REPO, 'docs/orbit-schnittstelle.md'));
   const felder = [...typen.matchAll(/^\s{2}([a-zA-Z]+)\??:/gm)].map((m) => m[1]);
-  assert.deepEqual(felder.sort(), ['projekte', 'objekte', 'tage', 'wartet', 'ueberfaellig', 'lage', 'live', 'artFilter', 'treffer', 'fokusProjekt', 'auswahl', 'hover', 'zeige', 'stimmung', 'setzeFokusProjekt', 'setzeAuswahl', 'oeffne', 'oeffneInbox', 'oeffneProjekt'].sort());
+  assert.deepEqual(felder.sort(), ['projekte', 'objekte', 'tage', 'wartet', 'ueberfaellig', 'lage', 'live', 'hq', 'inArbeit', 'artFilter', 'treffer', 'fokusProjekt', 'auswahl', 'hover', 'zeige', 'stimmung', 'setzeFokusProjekt', 'setzeAuswahl', 'oeffne', 'oeffneInbox', 'oeffneProjekt'].sort());
   for (const f of felder) assert.ok(doku.includes('`' + f), `Doku nennt „${f}“ nicht`);
   // genau ein Einhängepunkt, und nur der Slot benutzt ihn
   assert.match(lies(path.join(WEB, 'src/orbit/buehne.ts')), /^export \{ \w+ as OrbitBuehne \} from '\.\/\w+';$/m);

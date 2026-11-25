@@ -1,6 +1,6 @@
 // D1j: Etiketten und Reihenfolge der Projekte im Orbit. Reine Funktionen; Platz, Farbe und Zeichen rechnet der Server
 // (server/projekte.mjs), hier steht nur, wie die Oberfläche sie zeigt. Kein JSON-Import (läuft auch unter node --test).
-import type { ProjektLage } from '../api/typen';
+import type { Kern, Lauf, ProjektLage } from '../api/typen';
 
 /** Dichte der Etiketten: voll (Marke, Name, Zeile), kompakt (Marke, Name), zeichen (nur Marke mit Zahl) */
 export type Dichte = 'voll' | 'kompakt' | 'zeichen';
@@ -26,8 +26,47 @@ export const projektTippen = (fokus: string | null, slug: string, handy: boolean
 /** Zeile unter dem Namen: überfällig vor allem, sonst gedämpfter Status mit offenen Fragen, sonst „N offen“ oder „ruhig“ */
 export const zeile = (l: ProjektLage): string =>
   l.ueberfaellig ? 'überfällig'
-    : l.gedaempft ? (l.status === 'pausiert' ? 'pausiert' : 'abgeschlossen') + (l.offen ? ` · ${l.offen} offen` : '')
-      : l.offen ? `${l.offen} offen` : 'ruhig';
+    : l.gedaempft ? (l.status === 'pausiert' ? 'pausiert' : 'abgeschlossen') + (l.offen ? ` · ${l.offen} offen` : l.laeuft ? ` · ${IN_ARBEIT}` : '')
+      : l.offen ? `${l.offen} offen` : l.laeuft ? IN_ARBEIT : 'ruhig';
+// D1l: Rangfolge der Zeile: überfällig > offen > in Arbeit > ruhig. „in Arbeit“ ersetzt nur „ruhig“ (bzw. hängt an „pausiert“);
+// bei Offenem trägt der Lauf-Ring das „läuft“ allein, die Zahl bleibt das Hauptsignal (Brief D1l, Aufgabe 1).
+
+/** D1l: Wort für den Zustand „läuft“ (überall gleich: Etikett, HQ-Zeile, Kopf-Chip, Liste) */
+export const IN_ARBEIT = 'in Arbeit';
+/** Anzeigename der Rolle einer Laufmarke: wie die Urheber-Marken (identitaeten.json; coder = „Umsetzung“, K-H3), sonstiges = „Helfer“ */
+const ROLLE: Record<string, string> = { designer: 'Designer', researcher: 'Researcher', coder: 'Umsetzung', librarian: 'Librarian', sonstiges: 'Helfer' };
+export const rolleName = (r: string | null): string => (r && ROLLE[r]) || ROLLE.sonstiges;
+/** Dauer seit dem Start: „gerade gestartet“ (< 1 Min.), „seit 14 Min.“, „seit 1 Std. 5 Min.“ (Marken verfallen nach 4 Std.) */
+export function seitText(seit: string, jetzt = Date.now()): string {
+  const m = Math.floor((jetzt - Date.parse(seit)) / 60000);
+  if (!Number.isFinite(m) || m < 1) return 'gerade gestartet';
+  if (m < 60) return `seit ${m} Min.`;
+  const h = Math.floor(m / 60); const r = m % 60;
+  return `seit ${h} Std.${r ? ` ${r} Min.` : ''}`;
+}
+/** Eine Zeile je Lauf: Titel („Designer“ bzw. „Reiter arbeitet“) und Meta („vom HQ · seit 14 Min.“) */
+export function laufTexte(x: Lauf, jetzt = Date.now()): { t: string; m: string } {
+  if (x.quelle === 'reiter') return { t: 'Reiter arbeitet', m: seitText(x.seit, jetzt) };
+  const von = x.von === 'hq' ? 'vom HQ' : x.von === 'reiter' ? 'vom Reiter' : '';
+  return { t: rolleName(x.rolle), m: [von, seitText(x.seit, jetzt)].filter(Boolean).join(' · ') };
+}
+/** Screenreader-Satz zu den Läufen eines Projekts bzw. des HQ (ohne Rolle/Dauer, wenn die Instanz sie nicht liefert) */
+export function laufSatz(laeuft: boolean | undefined, laeufe: readonly Lauf[] | undefined, jetzt = Date.now()): string {
+  if (!laeuft) return '';
+  if (!laeufe?.length) return 'In Arbeit.';
+  return 'In Arbeit: ' + laeufe.map((x) => { const t = laufTexte(x, jetzt); return `${t.t}, ${t.m.replace(/ · /g, ', ')}`; }).join('; ').replace(/\.$/, '') + '.'; // „Min.“ am Ende: kein doppelter Punkt
+}
+/** Screenreader-Zusatz an einer Projekt-Schaltfläche. zeileGelesen: die sichtbare Zeile wird mitgelesen (sie sagt dann schon „in Arbeit“) */
+export function laufSr(l: Pick<ProjektLage, 'laeuft' | 'laeufe' | 'offen' | 'ueberfaellig'>, zeileGelesen: boolean, jetzt = Date.now()): string {
+  if (!l.laeuft) return '';
+  const satz = laufSatz(true, l.laeufe, jetzt);
+  const schonGesagt = zeileGelesen && !l.offen && !l.ueberfaellig;
+  if (!schonGesagt) return ' ' + satz;
+  const rest = satz.replace(/^In Arbeit[.:]\s*/, '');
+  return rest ? ' ' + rest[0].toUpperCase() + rest.slice(1) : '';
+}
+/** Zahl hinter „alles ruhig ·“: Orte mit Lauf-Ring im Bild = Projekte im Orbit, die laufen, plus das HQ selbst */
+export const inArbeitZahl = (k: Pick<Kern, 'orbit'>): number => k.orbit.projekte.filter((p) => p.laeuft).length + (k.orbit.hq?.laeuft ? 1 : 0);
 
 /** Name im Etikett ohne Klammerzusatz („Name (Zusatz)“ → „Name“); Seiten und Listen zeigen den vollen Namen */
 export const kurzName = (name: string): string => name.replace(/\s*\(.*?\)\s*/g, ' ').trim() || name;

@@ -1,6 +1,6 @@
 # Orbit-Bühne: Schnittstelle
 
-Stand: 15.11.2026 (D1j: HQ in der Mitte, Projekte im Orbit, `design-v10/SPEC.md`). Gilt für das Fundament (Server C1 und Oberflächen-Gerüst) und den eingebauten Orbit (D1g, Feinschliff D1i, Umbau D1j; siehe Abschnitt 5 unten).
+Stand: 25.11.2026 (D1j: HQ in der Mitte, Projekte im Orbit, `design-v10/SPEC.md`; Release 0.5.0 „in Arbeit“, D1l, `design-v12/SPEC.md`, Abschnitt 6 unten). Gilt für das Fundament (Server C1 und Oberflächen-Gerüst) und den eingebauten Orbit (D1g, Feinschliff D1i, Umbau D1j; siehe Abschnitt 5 unten).
 Zweck: Der 2D- bzw. 3D-Orbit hängt an einer Stelle, ohne dass Server, Datenschicht oder die übrigen Ansichten davon wissen. Dieses Dokument legt fest, welche Daten die Bühne bekommt, was sie melden darf und was sie nicht tun darf.
 
 Maßgeblich im Code:
@@ -48,7 +48,9 @@ Seit D1j (HQ in der Mitte, Projekte im Orbit) kreisen Projekte statt Agenten; Ag
 | `wartet` | `number` | Zahl am HQ: alle offenen Fragen und Freigaben (auch an `projekt: hq` und an Projekten, die nicht kreisen). Infos zählen nicht |
 | `ueberfaellig` | `number` | Davon mit abgelaufener Frist |
 | `lage` | `'ruhig' \| 'wartet' \| 'dringend'` | Farbe des HQ: nichts offen, etwas offen, etwas überfällig |
-| `live` | `boolean` | `false`: Zustände stammen nur aus den fünf Quellen (siehe 4) |
+| `live` | `boolean` | `false`: Zustände stammen nur aus den fünf Quellen (siehe 4); „in Arbeit“ kommt seit 0.5.0 getrennt über `hq` und `ProjektLage.laeuft` |
+| `hq` | `HqLauf` | 0.5.0 (D1l): `{ laeuft, laeufe? }` des HQ selbst (Reiter `rc-hq` beschäftigt oder offene Laufmarke mit `projekt: 'hq'`). `laeufe` nur auf der schreibenden Instanz (Abschnitt 6) |
+| `inArbeit` | `number` | 0.5.0 (D1l, L5): Zahl hinter „alles ruhig │ N in Arbeit“ = laufende Projekte im Orbit plus das HQ, wenn es selbst arbeitet (`inArbeitZahl`). Zählt nie in `wartet` |
 
 `ProjektLage` (Server: `server/projekte.mjs`; Typ in `web/src/api/typen.ts`):
 
@@ -65,8 +67,10 @@ Seit D1j (HQ in der Mitte, Projekte im Orbit) kreisen Projekte statt Agenten; Ag
 | `ueberfaellig` | `number` | Davon mit abgelaufener Frist |
 | `neu` | `number` | Objekte dieses Projekts mit `zeit > system.letzter_besuch` (zählt alle neuen Objekte, auch solche ohne Punkt) |
 | `zustand` | `'wartet' \| 'bereit'` | `wartet` bei offenen Fragen, sonst `bereit` |
+| `laeuft` | `boolean` | 0.5.0 (D1l): An dem Projekt wird gerade gearbeitet (ein Chat des Reiters `rc-<slug>` ist `busy` oder eine offene, gültige Laufmarke nennt das Projekt). Beide Instanzen. Lauf-Ring, Zeile „in Arbeit“, Kopf-Chip |
+| `laeufe` | `Lauf[]` | 0.5.0: Was läuft, höchstens 5, älteste zuerst: `{ quelle: 'reiter' \| 'lauf', rolle: 'designer' \| 'researcher' \| 'coder' \| 'librarian' \| 'sonstiges' \| null, von: 'hq' \| 'reiter' \| null, seit: ISO }`. **Nur die schreibende Instanz**; die lesende (Cloudflare) liefert das Feld nicht |
 
-Teilnehmer sind alle Projekte des Registers außer abgeschlossenen ohne Bewegung (Bewegung = offene Frage oder ein Objekt aus den letzten `tage` Tagen); sichtbar sind davon die aktiven und die mit Bewegung. Pausierte ohne Bewegung halten ihren Platz frei, abgeschlossene geben ihn frei. Ein Register ohne Projekte ergibt `projekte: []`: Das HQ steht allein in der Mitte.
+Teilnehmer sind alle Projekte des Registers außer abgeschlossenen ohne Bewegung (Bewegung = offene Frage, ein Objekt aus den letzten `tage` Tagen oder seit 0.5.0 `laeuft`); sichtbar sind davon die aktiven und die mit Bewegung. Pausierte ohne Bewegung halten ihren Platz frei, abgeschlossene geben ihn frei. Ein Register ohne Projekte ergibt `projekte: []`: Das HQ steht allein in der Mitte.
 
 `OrbitObjekt`:
 
@@ -124,7 +128,7 @@ Die Bühne hält diesen Zustand nicht selbst. Sie zeigt ihn an und meldet Wünsc
 
 ## 4. Grenzen und offene Punkte
 
-1. **Kein Live-Status (Annahme A1 aus D1c):** `daten.live` ist `false`. Der Server leitet je Projekt nur `wartet` (offene Frage oder Freigabe an diesem Projekt) oder `bereit` ab; „überfällig“ steht als Zahl daneben. Einen Zustand „arbeitet“ gibt es erst, wenn Sitzungs-Dateien aus Hooks als Quelle dazukommen (Phase 1b).
+1. **Kein Live-Status der Agenten (Annahme A1 aus D1c):** `daten.live` ist `false`. Der Server leitet je Projekt `wartet` (offene Frage oder Freigabe an diesem Projekt) oder `bereit` ab; „überfällig“ steht als Zahl daneben. Seit 0.5.0 kommt getrennt davon „in Arbeit“ (`laeuft`) aus Sitzungsregister und Laufmarken dazu (Abschnitt 6); es mischt sich nie in `wartet`.
 2. **Aktualisierung:** Neue Daten kommen als neue Props, höchstens alle 30 Sekunden (Scan des Servers) und nur, wenn sich etwas geändert hat (sonst behalten die Props ihre Identität). Neue Objekte erkennt die Bühne an einer neuen `id`.
 3. **Kein eigener Netzzugriff:** Die Bühne ruft keine Adressen auf. Texturen und Schriften kommen aus dem Bündel (CSP: `default-src 'none'`, `img-src 'self' data:`, `connect-src 'self'`, keine Inline-Stile im HTML; Stile per CSSOM sind erlaubt).
 4. **Ruhefassung:** Bei `prefers-reduced-motion` keine Bewegung. Die eingebaute Bühne lädt 3D dann gar nicht und zeigt die 2D-Fassung ohne Animation (Abschnitt 5.3). Der Platzhalter bewegt sich nie und bleibt der Rückfall bei einem Fehler der Bühne.
@@ -227,3 +231,26 @@ Nicht in der Token-Schicht: Formwerte in den Shadern (Lage des Kontaktschattens,
 - Im Browser: `tests/iphone-darstellung.mjs` (Playwright, gegen den Belege-Build, Projekte der Testdaten): Leinwand nach Größenänderung und im Fokus nie schwarz, Helligkeit der Körper begrenzt (auch bei eingespeistem Ausreißer an jeder Kugel), künstliche Absenkung und Erholung der Auflösung, Neuaufbau nach verlorenem Kontext, Etiketten bei 390 × 844 und 375 × 667, keine Shader-Übersetzung beim ersten Fokus, Griff am Handy und drei Kapseln am Desktop. Befund und Messwerte: `docs/belege/iphone-2026-11-14/README.md`. `tests/hq-mitte-browser.mjs` (Hülle D1j: HQ, Scheiben, Blatt, Leiste, Register leer, Bereinigung; mit `--web3d` Etiketten, H1, Fokus, Pfeiltasten, Handy).
 - Belege: `tests/orbit-belege.mjs` (Screenshots, Pausieren und Lighthouse mit Testdaten; nur 127.0.0.1, endet von selbst). Ergebnisse und Einordnung: `docs/belege/orbit/README.md` (D1g), `docs/belege/orbit-d1i/README.md` (D1i: beide Fassungen, Abnahmeliste, Kontrast, Unschärfe, Fallbacks, Lighthouse mit Last je Lauf) und `docs/belege/hq-mitte/README.md` (D1j: `--d1j` mit 5 und 20 Projekten der Testdaten, Kontrast inklusive Zeichen auf der Kugel, Unschärfe, Überdeckungen, Lighthouse).
 - Prüfschalter der Szene (feste Stufe, Automatik aus, Zugang für die Aufnahme) gibt es nur im Belege-Build (`ORBIT_PRUEF=1 npm run build` → `.tmp/dist-pruef`) und im Entwicklungsserver, nie im ausgelieferten Paket.
+
+## 6. „in Arbeit“ (Release 0.5.0, D1l)
+
+Plan: `docs/plaene/2026-11-24-arbeitet-gerade.md` (Stufe 1 + 2). Gestaltung: `design-v12/SPEC.md` (freigegeben 25.11.2026). Server: `server/laeufe.mjs`, Einbau in `server/index.mjs` (Scan) und `server/http/server.mjs` (`/api/kern`).
+
+**Quellen, beide nur mit Herkunft:**
+
+| Quelle | Was zählt | Ergebnis |
+|---|---|---|
+| Q1 Reiter beschäftigt | Einträge aus `leseSitzungen` (`server/schreiben/sitzungen.mjs`: Prozess lebt, Startzeit, Socket, tmux-Name aus `/proc`, keine Doppel) mit `status: 'busy'`. tmux `rc-hq` → HQ, `rc-<slug>` → Projekt, wenn der Slug im Register steht | je Reiter ein Lauf `{ quelle: 'reiter', rolle: null, von: null, seit }` (`seit` = früheste Statusänderung der beschäftigten Chats) |
+| Q2 Laufmarke | Datei `<hq>/laeufe/<kennung>.json` (Werkzeug `lauf`, `werkzeuge/lauf.cjs`): echte Datei, höchstens 2 KB, Schema genau `{ schema: 1, projekt, rolle, start, ende, pid, procStart }`, Slug im Register oder `hq`, nicht gesperrt, `ende: null`, höchstens 4 Stunden alt, nicht in der Zukunft; der schreibende Prozess lebt mit passender Startzeit und ist selbst eine geprüfte Sitzung unter `rc-hq` (`von: 'hq'`) oder `rc-<projekt der Marke>` (`von: 'reiter'`) | `{ quelle: 'lauf', rolle, von, seit: start }` |
+
+Vor beiden Quellen fallen Sitzungen weg mit gesperrtem tmux-Namen (`festGesperrt`, `rc-finanzen`), gesperrtem Chat-Namen oder gesperrtem Ort (unter `~/finanzen`, auch über Verweise, und alle `sperren` der Instanz). Damit zählen auch Laufmarken nicht, die ein solcher Prozess schreibt. Marken mit gesperrtem Slug zählen nie.
+
+**Felder:** `ProjektLage.laeuft` / `laeufe` (Abschnitt 2.1) und `orbit.hq = { laeuft, laeufe }` im Kern. Die Bühne bekommt `hq` und `inArbeit` (2.1).
+
+**Instanzen:** Die schreibende Instanz (Tailscale, `schreibenErlaubt`) liefert `laeufe` mit Rolle, Herkunft und Startzeit. Die lesende Instanz (Cloudflare) bekommt im Server nur `laeuft` (`nurLaeuft`): keine Rolle, keine Herkunft, keine Zeiten, kein Feld `laeufe` – weder an Projekten noch am HQ. Die Oberfläche zeigt dort Ring, Zahl, Chip und die Liste „In Arbeit“ nur mit Name und „in Arbeit“, aber keinen Abschnitt „In Arbeit“ im Projekt.
+
+**Nie ausgeliefert:** Sitzungs-ID, PID, Socket, Chat-Name, Ort, Prompt- oder Auftragstext. Die Laufmarke selbst enthält keinen Auftragstext.
+
+**Aktualisierung:** mit dem Scan (`scan_sekunden`, Standard 30 s), keine eigene Abfrage. Ein neuer Lauf erscheint mit dem nächsten Abruf.
+
+**Grenzen:** Q1 zeigt nur, dass ein Chat arbeitet, nicht woran. Q2 hängt daran, dass das HQ beim Delegieren `lauf start` aufruft; der Hook `SubagentStop` (`werkzeuge/hooks/lauf-ende.cjs`) schließt beim Ende eines Subagents alle offenen Marken dieser Sitzung zur passenden Rolle (`general-purpose` → `coder`, `designer`/`researcher`/`librarian` gleichnamig, andere → `sonstiges`); laufen zwei Subagents derselben Rolle parallel, schließt das Ende des ersten beide. Stirbt die Sitzung, gilt die Marke als beendet; nach 4 Stunden verfällt sie.

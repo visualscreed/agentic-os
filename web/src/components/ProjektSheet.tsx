@@ -14,6 +14,7 @@ import { ProjektMark } from './ProjektMark';
 import { ERSATZ_ID, PlusKnopf, imAuftrag } from './arbeiten/Auftrag';
 import { ProjektArbeit } from './arbeiten/ProjektArbeit';
 import { useSchreiben } from './arbeiten/basis';
+import { LaufChip } from './Lauf';
 
 const Abschnitte = lazy(() => import('../views/Projekte').then((m) => ({ default: m.ProjektAbschnitte })));
 
@@ -32,10 +33,10 @@ export function ProjektKopf({ p, l, neu, size, idName, children }: { p: Projekt;
   return (
     <>
       <header className="fokus__kopf">
-        {l && <span className={`orb-mini orb-mini--${l.zustand}`} style={projVariablen(l) as CSSProperties} aria-hidden="true"><ProjektMark l={l} size={size} /></span>}
+        {l && <span className={`orb-mini orb-mini--${l.zustand}${l.laeuft ? ' orb-mini--laeuft' : ''}`} style={projVariablen(l) as CSSProperties} aria-hidden="true"><ProjektMark l={l} size={size} /></span>}
         <div className="fokus__text">
           <h2 className="fokus__name" id={idName}>{p.name}</h2>
-          <p className="fokus__state"><Chip kind={sk}>{sl}</Chip><span className="fokus__detail">{zahlen(l, neu)}</span></p>
+          <p className="fokus__state"><Chip kind={sk}>{sl}</Chip>{l?.laeuft && <LaufChip />}<span className="fokus__detail">{zahlen(l, neu)}</span></p>
         </div>
         {children}
       </header>

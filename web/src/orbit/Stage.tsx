@@ -2,8 +2,9 @@
 // Datensparen, kein WebGL, Software-Grafik, Akku, zu langsam). HQ in der Mitte, Projekte als Scheiben in ihrer Farbe auf ihren Plätzen
 // (eine oder zwei Bahnen). HQ und Projekte sind echte Schaltflächen: HQ führt zu „Als Nächstes“, ein Projekt öffnet sein Blatt.
 import { useLayoutEffect, useRef, type CSSProperties } from 'react';
-import type { ProjektLage } from '../api/typen';
-import { abzeichenSichtbar, bahn2d, bahnenVon, CY_2D, dichte2D, kurzName, pos2d, projVariablen, zeile } from '../data/projekte';
+import type { HqLauf, ProjektLage } from '../api/typen';
+import { abzeichenSichtbar, bahn2d, bahnenVon, CY_2D, dichte2D, IN_ARBEIT, kurzName, laufSr, pos2d, projVariablen, zeile } from '../data/projekte';
+import { LaufRing, LaufZeichen } from '../components/Lauf';
 import { Icon } from '../components/Icon';
 import { ProjektMark } from '../components/ProjektMark';
 import { PlusKnopf } from '../components/arbeiten/Auftrag';
@@ -31,9 +32,9 @@ export function Zaehler({ ziel, ms = 700 }: { ziel: number; ms?: number }) {
 /** Engerer Ring um das HQ (Objekte ohne Projekt kreisen in 3D dort; in 2D nur angedeutet) */
 const HQ_RING = { rx: 11, ry: 9.5 };
 
-interface Props { projekte: readonly ProjektLage[]; wartet: number; ueber: number; treffer: ReadonlySet<string>; aktiv: string | null; onProjekt: (slug: string) => void; onKern: () => void }
+interface Props { projekte: readonly ProjektLage[]; wartet: number; ueber: number; hq: HqLauf; inArbeit: number; treffer: ReadonlySet<string>; aktiv: string | null; onProjekt: (slug: string) => void; onKern: () => void }
 
-export function Stage({ projekte, wartet, ueber, treffer, aktiv, onProjekt, onKern }: Props) {
+export function Stage({ projekte, wartet, ueber, hq, inArbeit, treffer, aktiv, onProjekt, onKern }: Props) {
   const { darf } = useSchreiben();
   const ruhig = wartet === 0;
   const bahnen = bahnenVon(projekte);
@@ -51,13 +52,17 @@ export function Stage({ projekte, wartet, ueber, treffer, aktiv, onProjekt, onKe
           return <line key={l.slug} className={`stage__beam${l.ueberfaellig ? ' stage__beam--ueber' : ''}`} x1={p.x} y1={p.y} x2="50" y2={CY_2D} vectorEffect="non-scaling-stroke" />;
         })}
       </svg>
-      <button type="button" className={`core core--hq${ruhig ? ' core--ruhig' : ''}`} onClick={onKern}>
+      <button type="button" className={`core core--hq${ruhig ? ' core--ruhig' : ''}${hq.laeuft ? ' core--laeuft' : ''}`} onClick={onKern}>
         <span className="core__glow" aria-hidden="true" />
+        {/* D1l: Lauf-Ring um den Kern, wenn das HQ selbst arbeitet (gleiches Zeichen wie an den Projekten) */}
+        <LaufRing an={!!hq.laeuft} phase={0} className="core__lauf-ring" />
         <span className="core__hq" aria-hidden="true">HQ</span>
         <span className="core__num">{ruhig ? <Icon name="check" size={40} /> : <Zaehler ziel={wartet} />}</span>
         <span className="core__label">{ruhig ? 'alles ruhig' : wartet === 1 ? 'wartet auf dich' : 'warten auf dich'}</span>
+        {/* D1l: „N in Arbeit“ unter der Zeile; bei Offenem leiser und am Handy ausgeblendet (die Zahl bleibt das Hauptsignal) */}
+        {inArbeit > 0 && <span className={`core__lauf${ruhig ? '' : ' core__lauf--neben'}${ueber > 0 ? ' core__lauf--unter' : ''}`} aria-hidden="true"><LaufZeichen />{inArbeit} {IN_ARBEIT}</span>}
         {ueber > 0 && <span className="core__over" aria-hidden="true">{ueber} überfällig</span>}
-        <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}. HQ: Inbox zeigen</span>
+        <span className="sr-only">{ueber ? `, ${ueber} überfällig` : ''}{hq.laeuft ? '. HQ arbeitet gerade' : ''}{inArbeit ? `. ${inArbeit} ${IN_ARBEIT}` : ''}. HQ: Inbox zeigen</span>
       </button>
       {/* D1k (SPEC 4.1): „⊕“ am Rand des HQ-Kerns unten rechts, nur auf der schreibenden Instanz. Der Kasten hat Lage und Größe des Kerns
           und lässt Klicks durch; nur der Knopf nimmt sie an. */}
@@ -67,12 +72,14 @@ export function Stage({ projekte, wartet, ueber, treffer, aktiv, onProjekt, onKe
         const oben = p.y < CY_2D - 18; // obere Hälfte: Name und Zeile über der Scheibe (sonst stoßen sie an den Kern)
         return (
           <div key={l.slug} className="orbslot" style={{ left: `${p.x}%`, top: `${p.y}%`, '--i': l.platz.index } as CSSProperties}>
-            <button type="button" className={`orb orb--projekt orb--${l.zustand}${oben ? ' orb--oben' : ''}${l.ueberfaellig ? ' orb--ueber' : ''}${l.gedaempft ? ' orb--ged' : ''}${treffer.has(l.slug) ? ' is-treffer' : ''}`}
+            <button type="button" className={`orb orb--projekt orb--${l.zustand}${oben ? ' orb--oben' : ''}${l.ueberfaellig ? ' orb--ueber' : ''}${l.gedaempft ? ' orb--ged' : ''}${l.laeuft ? ' orb--laeuft' : ''}${treffer.has(l.slug) ? ' is-treffer' : ''}`}
               data-id={l.slug} aria-pressed={aktiv === l.slug} onClick={() => onProjekt(l.slug)} style={projVariablen(l) as CSSProperties}>
               {/* Zahl und Lichtpunkte hängen an der Scheibe, auch wenn Name und Zeile über ihr stehen (obere Hälfte) */}
               <span className="orb__koerper" aria-hidden="true">
                 <span className="orb__disc">
                   <span className="orb__glow" /><span className="orb__ring" /><span className="orb__pulse" />
+                  {/* D1l: Lauf-Ring außerhalb des Zustandsrings: Komet (Form) in Cyan, dreht langsam; Ruhefassung steht still */}
+                  <LaufRing an={!!l.laeuft} phase={l.platz.index} className="orb__lauf" />
                   <ProjektMark l={l} size={40} className="orb__mark" />
                 </span>
                 {/* H1: Zeigt die Zeile „N offen“ (Dichte voll), entfällt die Zahl an der Scheibe. Kompakt blendet die Zeile aus (auch für Screenreader), Zeichen nur sichtbar. */}
@@ -81,7 +88,7 @@ export function Stage({ projekte, wartet, ueber, treffer, aktiv, onProjekt, onKe
               </span>
               <span className="orb__name">{kurzName(l.name)}</span>
               <span className="orb__state">{zeile(l)}</span>
-              <span className="sr-only">{d === 'kompakt' ? `, ${zeile(l)}` : ''}{l.neu ? `, ${l.neu} neu seit deinem letzten Besuch` : ''}. Projekt öffnen</span>
+              <span className="sr-only">{d === 'kompakt' ? `, ${zeile(l)}` : ''}{laufSr(l, d !== 'zeichen')}{l.neu ? `, ${l.neu} neu seit deinem letzten Besuch` : ''}. Projekt öffnen</span>
             </button>
           </div>
         );

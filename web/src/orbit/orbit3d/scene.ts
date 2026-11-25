@@ -23,7 +23,7 @@ import { notfallIdentitaet, type Identitaet } from '../../data/identitaet';
 
 export type Tier = 'hoch' | 'mittel' | 'niedrig';
 /** Ein Projekt auf der Bahn. id = Slug, platz aus dem Stand des Servers (data/projekte.ts), farbe = [dunkel, hell, Körper] */
-export interface SceneProjekt { id: string; zeichen: string; zustand: 'wartet' | 'bereit'; offen: number; ueber: boolean; gedaempft: boolean; farbe: [string, string, string]; platz: { bahn: number; winkel: number } }
+export interface SceneProjekt { id: string; zeichen: string; zustand: 'wartet' | 'bereit'; offen: number; ueber: boolean; gedaempft: boolean; /** D1l */ laeuft: boolean; farbe: [string, string, string]; platz: { bahn: number; winkel: number } }
 export interface Tokens { wartet: string; arbeitet: string; fehler: string; bereit: string; still: string; ink: string; kinds: Record<OrbitArt, string>; dunkel: boolean }
 export interface LabelPos { id: string; x: number; y: number; z: number; r: number; k?: number }
 export interface Insets { l: number; t: number; r: number; b: number }
@@ -62,6 +62,11 @@ const MOOD = {
 };
 // Maße: Bahnen weit (RING aus plaetze.ts), Mitte frei, Kern klein (D1e: RING 3,55, Kern 1,12)
 export const AGENT_R = FORM_SCALE * .78, CORE_R = .46, GROUND_Y = -1.15;
+/** D1l Lauf-Ring: Radius (× Körperradius; Zustandsring 1,62), Rohrdicke, Bogen des Kometen (Anteil des Umfangs), Deckkraft der übrigen Spur,
+ *  Umlaufzeit in Sekunden (langsam: eine Runde in 9 s), Ein-/Ausblenden (Rate 5/s ≈ 0,6 s bis 95 %), Radius um das HQ (Szeneneinheiten) */
+export const LAUF = { radius: 2.15, dicke: .014, bogen: .36, spur: .035, umlauf: 9, rate: 5, hqRadius: 1.78, deckDunkel: 1, deckHell: 1, kopf: .34, kopfHq: .42 } as const;
+/** D1l: Kopf des Kometen als Lichtpunkt auf der Bahn: Lage in den Koordinaten des Rings (Bahn-Anteil u, Radius R) */
+const kopfAn = (sp: Sprite, u: number, R: number) => { const a = u * Math.PI * 2; sp.position.set(R * Math.cos(a), R * Math.sin(a), 0); };
 /** D1j: Größe der Körper je Bahn (außen etwas kleiner, gleiche Form), Maßstab des HQ-Kreisels (Ringe 0,94 / 0,76 / 0,58),
  *  höchstens so viele Körper werfen Licht und Schatten auf den Boden (Schleife im Boden-Shader) */
 const BAHN_MASS = (bahn: number) => (bahn > 0 ? .78 : 1), HQ_MASS = 1.32, MAXG = 24;
@@ -104,9 +109,9 @@ const RIM_F = `uniform vec3 uC; uniform float uK; uniform float uP; varying vec3
 void main(){ float ndv = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0); float f = pow(1.0-ndv, uP); gl_FragColor = vec4(uC, clamp(f*uK, 0.0, 4.0)); ${FIN} }`;
 
 const RING_V = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`;
-const RING_F = `uniform vec3 uC; uniform float uArc; uniform float uSpin; uniform float uDash; uniform float uA; varying vec2 vUv;
+const RING_F = `uniform vec3 uC; uniform float uArc; uniform float uSpin; uniform float uDash; uniform float uA; uniform float uMin; varying vec2 vUv;
 void main(){ float u = fract(vUv.x + uSpin); float a = 1.0;
-  if (uArc < 0.999) { a = u < uArc ? pow(u/uArc, 1.6) : 0.0; a = max(a, 0.16); }
+  if (uArc < 0.999) { a = u < uArc ? pow(u/uArc, 1.6) : 0.0; a = max(a, uMin); }
   if (uDash > 0.5) { a *= step(fract(u*uDash), .52); }
   float edge = 1.0 - pow(abs(vUv.y-.5)*2.0, 2.0);
   gl_FragColor = vec4(uC, a*uA*(0.35+0.65*edge)); ${FIN} }`;
@@ -173,6 +178,8 @@ interface Sat {
 interface AgentObj {
   a: SceneProjekt; idx: number; g: Group; form: ProjektForm;
   rimMat: ShaderMaterial; ring: Mesh; ringMat: ShaderMaterial; ring2: Mesh; ring2Mat: ShaderMaterial; halo: Sprite; ping: Sprite;
+  /** D1l: Lauf-Ring (Komet in Cyan auf einer weiteren Bahn um den Körper) und seine Deckkraft jetzt (blendet beim Start/Ende über ≈ 0,6 s) */
+  lauf: Mesh; laufMat: ShaderMaterial; la: number; laufKopf: Sprite;
   /** Platz: jetzt (pos) und Ziel (posT), dazu Winkel, Radius, Höhe und Größe je jetzt/Ziel (Gleiten über den kürzeren Winkel) */
   pos: Vector3; posT: Vector3; w: number; wT: number; r: number; rT: number; h: number; hT: number; s: number; sT: number; gleitet: boolean;
   /** Aufwachsen bzw. Schrumpfen: Zeit seit Beginn, aktueller Anteil (0 … 1), weg = fällt weg (wird nach dem Schrumpfen entsorgt) */
@@ -196,7 +203,7 @@ export class OrbitScene {
   private tier: Tier;
   private tok!: Tokens;
   private glow = glowTex(); private ringT = ringTex();
-  private core!: { group: Group; mesh: Mesh; mat: MeshPhysicalMaterial; rimMat: ShaderMaterial; halo: Sprite; c: Color; k: number; form: { mood: (m: number) => void }; hq: AgentForm; hqRim: ShaderMaterial; dim: number };
+  private core!: { group: Group; mesh: Mesh; mat: MeshPhysicalMaterial; rimMat: ShaderMaterial; halo: Sprite; c: Color; k: number; form: { mood: (m: number) => void }; hq: AgentForm; hqRim: ShaderMaterial; dim: number; lauf: Mesh; laufMat: ShaderMaterial; la: number; laufKopf: Sprite };
   /** D1j: äußerster Bahnradius (Bildausschnitt, Boden), ob gerade Körper gleiten, Zahl der Projekte (ohne wegfallende) */
   private rMax = RING; private gleitet = false; private nAktiv = 0; private zeichenAn = true;
   /** Farben des HQ (Kreisel, HQ-Ring): dunkel = Index 0, hell = Index 2 der Identität, jetzt = Mischung nach Stimmung */
@@ -210,7 +217,7 @@ export class OrbitScene {
   private beamsGroup = new Group();
   private lamps: { key: DirectionalLight; hemi: HemisphereLight; rim: DirectionalLight };
   private additive: (SpriteMaterial | ShaderMaterial | MeshBasicMaterial)[] = [];
-  private lage: { wartet: number; ueber: number } = { wartet: 0, ueber: 0 };
+  private lage: { wartet: number; ueber: number; hqLauf?: boolean } = { wartet: 0, ueber: 0 };
   /** Neue Lichtpunkte je Projekt in der Übersicht (J7) */
   private get nMax() { return uebersichtMax(this.nAktiv); }
   private hl: Set<string> | null = null;
@@ -346,6 +353,11 @@ export class OrbitScene {
     const hqRim = new ShaderMaterial({ vertexShader: RIM_V, fragmentShader: RIM_F, transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { uC: { value: new Color() }, uK: { value: .5 }, uP: { value: 4.2 } } });
     this.additive.push(hqRim);
     const hq = buildAgentForm(this.o.hq, { hi, rimMat: hqRim }); hq.group.scale.multiplyScalar(HQ_MASS); group.add(hq.group);
+    // D1l: Lauf-Ring des HQ: gleiche Form wie an den Projekten, außerhalb der Kreiselringe und des HQ-Rings (Objekte ohne Projekt bis 1,5)
+    const laufMat = new ShaderMaterial({ vertexShader: RING_V, fragmentShader: RING_F, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, uniforms: { uC: { value: new Color() }, uArc: { value: LAUF.bogen }, uSpin: { value: 0 }, uDash: { value: 0 }, uA: { value: 0 }, uMin: { value: LAUF.spur } } });
+    this.additive.push(laufMat);
+    const lauf = new Mesh(new TorusGeometry(LAUF.hqRadius, LAUF.dicke * 1.3, 8, 160), laufMat); lauf.rotation.x = Math.PI / 2 - .12; lauf.visible = false; group.add(lauf);
+    const laufKopf = this.sprite(0x4fd1e8, LAUF.kopfHq, 0); lauf.add(laufKopf);
     this.scene.add(group);
     const K = { cD: SD.kern.c, cH: SH.kern.c };
     const form = { mood: (m: number) => { mat.color.setRGB(L(K.cD[0], K.cH[0], m), L(K.cD[1], K.cH[1], m), L(K.cD[2], K.cH[2], m)); mat.metalness = L(SD.kern.met, SH.kern.met, m); mat.roughness = L(SD.kern.ro, SH.kern.ro, m); mat.clearcoat = 1; mat.envMapIntensity = L(SD.kern.env, SH.kern.env, m);
@@ -353,7 +365,7 @@ export class OrbitScene {
       cP.value.set(L(iD.sockel, iH.sockel, m), L(iD.potenz, iH.potenz, m), L(rD.potenz, rH.potenz, m));
       cInner.value.setRGB(L(iD.c[0] * iD.k, iH.c[0] * iH.k, m), L(iD.c[1] * iD.k, iH.c[1] * iH.k, m), L(iD.c[2] * iD.k, iH.c[2] * iH.k, m));
       cRim.value.setRGB(L(rD.c[0] * rD.k, rH.c[0] * rH.k, m), L(rD.c[1] * rD.k, rH.c[1] * rH.k, m), L(rD.c[2] * rD.k, rH.c[2] * rH.k, m)); } };
-    this.core = { group, mesh, mat, rimMat, halo, c: new Color(0xffb454), k: 1, form, hq, hqRim, dim: 1 };
+    this.core = { group, mesh, mat, rimMat, halo, c: new Color(0xffb454), k: 1, form, hq, hqRim, dim: 1, lauf, laufMat, la: 0, laufKopf };
   }
 
   private buildGround() {
@@ -441,7 +453,7 @@ export class OrbitScene {
   /** Projekte und Punkte abgleichen (D1j): Körper über die Kennung statt neu aufbauen. Neue Projekte wachsen an ihrem Platz auf, wegfallende
    *  schrumpfen und werden danach entsorgt, Projekte mit neuem Platz gleiten dorthin (keine Sprünge); danach werden die Verbindungen neu gelegt.
    *  Reihenfolge in `agents`: die Projekte in Listenreihenfolge, dahinter die wegfallenden (ihr Entsorgen verschiebt keinen Index). */
-  setData(projekte: SceneProjekt[], punkte: OrbitObj[], lage: { wartet: number; ueber: number }) {
+  setData(projekte: SceneProjekt[], punkte: OrbitObj[], lage: { wartet: number; ueber: number; hqLauf?: boolean }) {
     this.lage = lage;
     const alt = new Map(this.agents.map((a) => [a.a.id, a]));
     const neu: AgentObj[] = []; let neuLegen = false; let struktur = false;
@@ -499,14 +511,17 @@ export class OrbitScene {
     this.additive.push(rimMat);
     const form = buildProjektForm(this.identitaet(p), p.zeichen, { hi, rimMat }); form.zeichen(this.zeichenAn); form.gedaempft(zeichenGedaempft(p.gedaempft, PROJEKT.gedaempftKoerper));
     const mkRing = (rad: number, tube: number) => {
-      const m = new ShaderMaterial({ vertexShader: RING_V, fragmentShader: RING_F, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, uniforms: { uC: { value: new Color() }, uArc: { value: 1 }, uSpin: { value: 0 }, uDash: { value: 0 }, uA: { value: 1 } } });
+      const m = new ShaderMaterial({ vertexShader: RING_V, fragmentShader: RING_F, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, uniforms: { uC: { value: new Color() }, uArc: { value: 1 }, uSpin: { value: 0 }, uDash: { value: 0 }, uA: { value: 1 }, uMin: { value: .16 } } });
       this.additive.push(m);
       const mesh = new Mesh(new TorusGeometry(rad, tube, 8, 128), m); mesh.rotation.x = .92; mesh.rotation.y = .1; return { mesh, m };
     };
     const r1 = mkRing(AGENT_R * 1.62, .0075); const r2 = mkRing(AGENT_R * 1.62, .0055);
+    // D1l: Lauf-Ring = eigene, weitere Bahn (LAUF.radius) in derselben Ebene wie der Zustandsring, als Komet (heller Kopf, Schweif über LAUF.bogen)
+    const r3 = mkRing(AGENT_R * LAUF.radius, LAUF.dicke); r3.m.uniforms.uArc.value = LAUF.bogen; r3.m.uniforms.uMin.value = LAUF.spur; r3.mesh.visible = false;
+    const laufKopf = this.sprite(0x4fd1e8, LAUF.kopf, 0); r3.mesh.add(laufKopf);
     const halo = this.sprite(0xffffff, 2.2, .1); const ping = this.sprite(0xffffff, 1.4, 0, this.ringT); ping.visible = false;
-    g.add(form.group, r1.mesh, r2.mesh, halo, ping); this.scene.add(g);
-    const ao: AgentObj = { a: p, idx: i, g, form, rimMat, ring: r1.mesh, ringMat: r1.m, ring2: r2.mesh, ring2Mat: r2.m, halo, ping,
+    g.add(form.group, r1.mesh, r2.mesh, r3.mesh, halo, ping); this.scene.add(g);
+    const ao: AgentObj = { a: p, idx: i, g, form, rimMat, ring: r1.mesh, ringMat: r1.m, ring2: r2.mesh, ring2Mat: r2.m, halo, ping, lauf: r3.mesh, laufMat: r3.m, laufKopf, la: p.laeuft && !spaeter ? 1 : 0,
       pos: new Vector3(), posT: new Vector3(), w: 0, wT: 0, r: 0, rT: 0, h: 0, hT: 0, s: 1, sT: 1, gleitet: false, zeit: spaeter ? 0 : 1, gr: spaeter ? 0 : 1, weg: false, ph: hashS(p.id) * 6.283,
       c: new Color(), cur: new Color(), k: 1, pulse: 0, pingT: -1, slow: 1, hl: 0, dim: p.gedaempft ? PROJEKT.gedaempftKoerper : 1, idc: new Color(), fD: new Color(p.farbe[0]), fH: new Color(p.farbe[2]) };
     this.zielPlatz(ao, true); g.position.copy(ao.pos); g.scale.setScalar(Math.max(.001, ao.s * ao.gr));
@@ -521,8 +536,8 @@ export class OrbitScene {
   }
   /** Geschrumpften Körper entsorgen: Geometrien, Form und seine Materialien (auch aus der Liste der Mischmodi) */
   private dropAgent(ao: AgentObj) {
-    this.scene.remove(ao.g); ao.form.dispose(); ao.ring.geometry.dispose(); ao.ring2.geometry.dispose();
-    const mats = new Set<Material>([ao.rimMat, ao.ringMat, ao.ring2Mat, ao.halo.material, ao.ping.material]);
+    this.scene.remove(ao.g); ao.form.dispose(); ao.ring.geometry.dispose(); ao.ring2.geometry.dispose(); ao.lauf.geometry.dispose();
+    const mats = new Set<Material>([ao.rimMat, ao.ringMat, ao.ring2Mat, ao.laufMat, ao.laufKopf.material, ao.halo.material, ao.ping.material]);
     this.additive = this.additive.filter((m) => !mats.has(m)); for (const m of mats) m.dispose();
   }
 
@@ -886,6 +901,10 @@ export class OrbitScene {
     c.dim = damp(c.dim, this.fcs.agent >= 0 ? 1 - (1 - PROJEKT.hqFokus) * e : 1, 5, dt); c.hq.dim(c.dim);
     fz.z = this.lage.wartet ? 'wartet' : 'bereit'; fz.dm = c.dim; fz.slow = 1; fz.hl = 0;
     c.hq.tick(this.calm ? 0 : t, dt, fz, 0);
+    // D1l: Lauf-Ring des HQ (arbeitet selbst); im Fokus eines Projekts zurückgenommen wie der Kreisel
+    c.la = this.calm ? (this.lage.hqLauf ? 1 : 0) : damp(c.la, this.lage.hqLauf ? 1 : 0, LAUF.rate, dt); c.lauf.visible = c.la > .01;
+    if (c.lauf.visible) { const lm = c.laufMat.uniforms; (lm.uC.value as Color).set(this.tok.arbeitet); lm.uSpin.value = this.calm ? .3 : -t / LAUF.umlauf; c.lauf.scale.setScalar(.9 + .1 * c.la); lm.uA.value = c.la * (dark ? LAUF.deckDunkel : LAUF.deckHell) * c.dim;
+      kopfAn(c.laufKopf, LAUF.bogen - lm.uSpin.value, LAUF.hqRadius); const km = c.laufKopf.material as SpriteMaterial; km.color.set(this.tok.arbeitet); km.opacity = lm.uA.value * (dark ? .95 : .9); }
     // Projekte
     const lab = this.lab; let nLab = 0; const tmp = { x: 0, y: 0, z: 0 };
     const merke = (id: string, r: number) => { const q = lab[nLab] ?? (lab[nLab] = { id, x: 0, y: 0, z: 0, r: 0 }); q.id = id; q.x = tmp.x; q.y = tmp.y; q.z = tmp.z; q.r = r; nLab++; };
@@ -921,6 +940,13 @@ export class OrbitScene {
       ao.ring2.rotation.z = -t * .3; ao.ring2.scale.setScalar(1 + (z === 'wartet' ? welle * .22 : 0));
       ao.ring2.visible = z === 'wartet';
       ao.ring2Mat.uniforms.uA.value = (z === 'wartet' ? (1 - welle) * .8 : 0) * (ao.a.gedaempft ? PROJEKT.gedaempftRing : 1) * dm;
+      // D1l: Lauf-Ring blendet beim Start/Ende über ≈ 0,6 s; nicht gedämpft bei pausierten Projekten (gerade das soll sichtbar sein), nur im Fokus eines Nachbarn
+      ao.la = this.calm ? (ao.a.laeuft && !ao.weg ? 1 : 0) : damp(ao.la, ao.a.laeuft && !ao.weg ? 1 : 0, LAUF.rate, dt);
+      ao.lauf.visible = ao.la > .01;
+      if (ao.lauf.visible) { const lm = ao.laufMat.uniforms; (lm.uC.value as Color).set(this.tok.arbeitet);
+        lm.uSpin.value = this.calm ? .3 : -(t / LAUF.umlauf + ao.ph * .16); ao.lauf.scale.setScalar(.86 + .14 * ao.la);
+        lm.uA.value = ao.la * (dark ? LAUF.deckDunkel : LAUF.deckHell) * (this.fcs.agent >= 0 && !isF ? 1 - (1 - PROJEKT.nachbarFokus) * e : 1);
+        kopfAn(ao.laufKopf, LAUF.bogen - lm.uSpin.value, AGENT_R * LAUF.radius); const km = ao.laufKopf.material as SpriteMaterial; km.color.set(this.tok.arbeitet); km.opacity = lm.uA.value * (dark ? .95 : .9); }
       (ao.ring2Mat.uniforms.uC.value as Color).copy(ao.cur); (rm.uniforms.uC.value as Color).copy(ao.cur);
       ao.form.dim(dm);
       const hm = ao.halo.material as SpriteMaterial; hm.color.copy(ao.idc);

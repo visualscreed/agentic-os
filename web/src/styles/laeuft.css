@@ -1,0 +1,86 @@
+/* D1l „in Arbeit“ (SPEC design-v12). Zustand „läuft“ neben „wartet auf dich“. Farbe Cyan (--s-arbeitet, K16), Form Komet:
+   heller Kopf, Schweif über 42 % des Umfangs, darunter eine leise Spur. Kein geschlossener Ring (= Zustandsring), keine Strichelung
+   (= pausiert), keine Linie (= Verbindung bei offenen Fragen), kein Puls (= „wartet“ in 3D, ring2). Bewegung: ein Umlauf in 9 s, linear.
+   Keine neue Fläche mit Unschärfe. */
+
+:root { --lauf-umlauf: 9s; --lauf-uebergang: .6s; --lauf-dicke: 2.5px; }
+
+/* ---------- Lauf-Ring (2D-Scheiben, 2D-Kern) ---------- */
+.lauf-ring { position: absolute; inset: -11px; border-radius: 50%; pointer-events: none; z-index: 0; }
+.lauf-ring__k {
+  position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(color-mix(in srgb, var(--s-arbeitet) 16%, transparent) 0 58%, color-mix(in srgb, var(--s-arbeitet) 22%, transparent) 58%, var(--s-arbeitet) 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--lauf-dicke) - .5px), #000 calc(100% - var(--lauf-dicke)));
+  mask: radial-gradient(farthest-side, transparent calc(100% - var(--lauf-dicke) - .5px), #000 calc(100% - var(--lauf-dicke)));
+  animation: lauf-um var(--lauf-umlauf) linear infinite; animation-delay: calc(var(--lauf-phase, 0) * -1.37s);
+}
+/* Kopf des Kometen: kleiner runder Punkt (macht die Form auch bei 36-px-Scheiben lesbar) */
+.lauf-ring__k::after { content: ''; position: absolute; left: 50%; top: 0; width: calc(var(--lauf-dicke) + 2.5px); aspect-ratio: 1; margin-left: calc((var(--lauf-dicke) + 2.5px) / -2); margin-top: -1.25px; border-radius: 50%; background: var(--s-arbeitet); }
+@keyframes lauf-um { to { transform: rotate(1turn); } }
+.lauf-ring.is-ein { animation: lauf-ein var(--lauf-uebergang) var(--ease) both; }
+.lauf-ring.is-weg { animation: lauf-weg var(--lauf-uebergang) cubic-bezier(.4, 0, 1, 1) both; }
+@keyframes lauf-ein { from { opacity: 0; transform: scale(.86); } }
+@keyframes lauf-weg { to { opacity: 0; transform: scale(.94); } }
+
+/* 2D-Scheiben: Zustandsring liegt bei −4 px (2 px), Lauf-Ring mit Luft darüber; kleiner bei dichter Bühne */
+.orb__lauf { inset: -11px; }
+.stage[data-dichte='kompakt'] .orb__lauf { inset: -9px; --lauf-dicke: 2px; }
+.stage[data-dichte='zeichen'] .orb__lauf { inset: -7px; --lauf-dicke: 2px; }
+.orb__badge { z-index: 2; }
+/* gedämpfte (pausierte) Scheiben: der Lauf-Ring bleibt voll sichtbar – genau das soll man sehen */
+.orb--ged .orb__lauf { opacity: 1; }
+
+/* 2D-Kern: Ring außen um den Kern, wenn das HQ selbst arbeitet */
+.core__lauf-ring { inset: -12px; --lauf-dicke: 3px; }
+
+/* ---------- Zeile „N in Arbeit“ am HQ ---------- */
+.lauf-z { flex: none; display: inline-block; vertical-align: -1px; }
+.lauf-z__spur { fill: none; stroke: var(--s-arbeitet); stroke-opacity: .28; stroke-width: 2; }
+.lauf-z__kopf { fill: none; stroke: var(--s-arbeitet); stroke-width: 2.4; stroke-linecap: round; }
+/* 2D: Kapsel unter dem Kern (im Kern ist kein Platz: „⊕“ sitzt unten rechts am Rand); unter „N überfällig“, wenn es die gibt */
+.stage--projekte .core__lauf { position: absolute; left: 50%; top: calc(100% + 8px); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px 3px; border-radius: 11px; font-size: 12px; line-height: 1.3; font-weight: 560; color: var(--ink-2); white-space: nowrap; background: var(--lg-fill-m, var(--pill)); border: 1px solid var(--line); }
+.stage--projekte .core__lauf--unter { top: calc(100% + 36px); }
+/* 3D: Segment hinter „alles ruhig“ in der HQ-Kapsel, durch eine Haarlinie getrennt */
+.o3hq__lauf { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; padding-left: 8px; border-left: 1px solid var(--line-strong); color: var(--ink-2); font-weight: 560; }
+/* Offenes + Laufendes: die Zahl bleibt Hauptsignal. Am Handy entfällt das Segment (Rand der Kapsel, Etiketten), am Desktop steht es. */
+@media (max-width: 899px) { .o3hq .o3hq__lauf--neben, .stage--projekte .core__lauf--neben { display: none; } }
+
+/* ---------- Etiketten: Zeile „in Arbeit“ (nur wenn sie „ruhig“ ersetzt bzw. an „pausiert“ hängt) ---------- */
+.o3tag--laeuft.orb--bereit:not(.orb--ueber) .o3tag__state, .orb--laeuft.orb--bereit:not(.orb--ueber) .orb__state { color: var(--s-arbeitet-ink); font-weight: 560; }
+
+/* ---------- Projektkopf: Chip „in Arbeit“ neben dem Status, ruhiger Komet um die Marke ---------- */
+.lauf-chip { gap: 5px; background: var(--s-arbeitet-soft); color: var(--s-arbeitet-ink); }
+.fokus__state .lauf-chip { margin-left: 6px; }
+.orb-mini--laeuft { position: relative; }
+.orb-mini--laeuft::after {
+  content: ''; position: absolute; inset: -7px; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(from 40deg, color-mix(in srgb, var(--s-arbeitet) 16%, transparent) 0 58%, color-mix(in srgb, var(--s-arbeitet) 22%, transparent) 58%, var(--s-arbeitet) 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+}
+
+/* ---------- Abschnitt „In Arbeit“ im Projekt (Fokus-Ebene, Blatt) ---------- */
+.laufl { margin-top: 16px; }
+.laufl__h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.laufl__n { padding: 0 7px; border-radius: var(--r-pill); background: var(--s-arbeitet-soft); color: var(--ink); font-size: 12px; line-height: 20px; font-family: var(--mono, ui-monospace, monospace); }
+.laufl__l { list-style: none; margin: 0; padding: 0; border-radius: var(--r-m); border: 1px solid var(--line); background: var(--panel); overflow: hidden; }
+.laufl__z { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 12px; }
+.laufl__z + .laufl__z { border-top: 1px solid var(--line); }
+.laufl__ic { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--s-arbeitet-soft); }
+.laufl__b { display: grid; gap: 2px; min-width: 0; }
+.laufl__t { font-size: 14px; line-height: 1.35; font-weight: 600; color: var(--ink); }
+.laufl__m { font-size: 13px; line-height: 1.3; color: var(--ink-2); }
+.laufl__z--mehr { min-height: 40px; padding-left: 52px; }
+
+/* ---------- „In Arbeit“ in „Als Nächstes“ (gleiche Zeilen wie „Unterwegs“) ---------- */
+.inarb__h .lauf-z { margin-right: -2px; }
+.inarb__z.unterw__z { color: var(--ink-3); }
+div.inarb__z { cursor: default; }
+
+/* ---------- Ruhefassung: kein Umlauf, kein Übergang; der Komet steht (Kopf oben rechts) ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .lauf-ring__k { animation: none; transform: rotate(40deg); }
+  .lauf-ring.is-ein, .lauf-ring.is-weg { animation: none; }
+  .lauf-ring.is-weg { opacity: 0; }
+}
+/* Datensparen: wie Ruhefassung (der Umlauf kostet wenig, aber die Szene läuft dann ohnehin in 2D) */
+@media (prefers-reduced-data: reduce) { .lauf-ring__k { animation: none; transform: rotate(40deg); } }
