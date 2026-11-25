@@ -9,6 +9,7 @@ import { erstelleTextFilter } from '../server/sicherheit/text.mjs';
 import { erstelleIndex } from '../server/index.mjs';
 import { diffFuer, beschreibungAus } from '../server/quellen/skills.mjs';
 import { parseStand, holeStand } from '../server/quellen/hindsight.mjs';
+import * as hindsightQuelle from '../server/quellen/hindsight.mjs';
 import { bildMass } from '../server/quellen/dateien.mjs';
 import { suche } from '../server/suche.mjs';
 import { MASKE } from '../server/gemeinsam.mjs';
@@ -161,6 +162,36 @@ test('Hindsight: nur GET auf Stand-Dokumente der einen Bank; ok, fehlt, veraltet
   await assert.rejects(() => holeStand(config, 'irgendein-dokument', { info() {} }), /Nur Stand-Dokumente/);
   await assert.rejects(() => holeStand(config, 'stand:../../banks/andere', { info() {} }), /Nur Stand-Dokumente/);
   assert.deepEqual(parseStand('[IST-STAND] X – Stand 01.02.2026\nStand: A.\nWartet auf: niemand'), { projekt: 'X', datum: '01.02.2026', stand: 'A.', naechster: '', wartet: 'niemand', entschieden: '', live: '' });
+});
+
+const standAntwort = (t) => async () => new Response(JSON.stringify({ original_text: t, updated_at: new Date().toISOString() }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+test('Hindsight: langer Stand (8578 Zeichen) – „Live/Vorschau“ hinter Zeichen 8000 kommt an', async () => {
+  // Nachbau des Falls vom 25.11.2026: 8578 Zeichen, „Live/Vorschau:“ bei Zeichen ~8464. Nur Testdaten.
+  const kopf = '[IST-STAND] Lang – Stand 25.11.2026\nStand: Läuft.\nNächster Schritt: Prüfen\nWartet auf: niemand\n';
+  const ende = 'Zuletzt entschieden: 25.11.2026 – lang\nLive/Vorschau: https://vorschau.example/lang\n';
+  let mitte = '';
+  for (let i = 0; (kopf + mitte + ende).length < 8578; i++) mitte += `- Notiz ${i}: entscheidung:test:2026-11-25-langer-dokument-name bleibt stehen.\n`;
+  const lang = (kopf + mitte + ende).slice(0, 8578 - ende.length).replace(/[^\n]*$/, '') + ende;
+  assert.ok(lang.indexOf('Live/Vorschau:') > 8000, `Feld steht hinter Zeichen 8000 (bei ${lang.indexOf('Live/Vorschau:')})`);
+  const r = await holeStand(config, 'stand:lang', { info() {} }, standAntwort(lang));
+  assert.equal(r.status, 'ok');
+  const f = parseStand(text.rein(r.text));
+  assert.equal(f.live, 'https://vorschau.example/lang');
+  assert.equal(f.entschieden, '25.11.2026 – lang');
+});
+
+test('Hindsight: Obergrenze für sehr große Stände schneidet an einer Zeilengrenze; Anzeigetext je Feld gekürzt', async () => {
+  const { STAND_MAX_ZEICHEN, STAND_FELD_MAX } = hindsightQuelle;
+  assert.ok(Number.isInteger(STAND_MAX_ZEICHEN) && Number.isInteger(STAND_FELD_MAX), 'Grenzen sind benannt und exportiert');
+  const zeile = 'x'.repeat(99);
+  const riesig = 'Stand: A.\n' + (zeile + '\n').repeat(Math.ceil(STAND_MAX_ZEICHEN / 100) + 10) + 'Live/Vorschau: https://zu-weit.example\n';
+  const r = await holeStand(config, 'stand:riesig', { info() {} }, standAntwort(riesig));
+  assert.ok(r.text.length <= STAND_MAX_ZEICHEN, 'Obergrenze greift');
+  assert.ok(r.text.split('\n').every((z) => z === '' || z === 'Stand: A.' || z === zeile), 'keine angeschnittene Zeile');
+  assert.equal(parseStand(r.text).live, '', 'Felder hinter der Obergrenze fehlen bewusst');
+  const g = parseStand('Stand: ' + 'y'.repeat(STAND_FELD_MAX + 500));
+  assert.equal(g.stand.length, STAND_FELD_MAX); assert.ok(g.stand.endsWith('…'));
 });
 
 test('E9 Ausfall einer Quelle: Hindsight aus und Repo weg – der Rest lädt, die Quelle trägt einen Hinweis', async () => {
