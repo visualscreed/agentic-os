@@ -41,3 +41,22 @@
 
 /* ---- Suchtreffer in der Orbit-Liste ---- */
 .orow[data-treffer='true'] { box-shadow: inset 2px 0 0 var(--marke-akzent); }
+
+/* ---- Projekt-Blatt am Handy: Wisch nach oben zieht genau dieses Blatt auf volle Höhe (Fehler 24.11.2026) ----
+   Fokus-Ebene: Stufen halb (47 %, v6.css) und voll; die Geste steuert components/FokusKarte.tsx (Regeln lib/blatt-geste.ts).
+   touch-action: none am Blatt, pan-y nur im Inhalt: Ein Wisch auf Griff, Kopf oder Aktionen kann die Seite dahinter nicht scrollen.
+   Projekt-Blatt (Ablage, 2D und zweites Tippen): dieselbe Sperre; nur der Inhalt scrollt. */
+@media (max-width: 899.98px) {
+  .fokus { max-height: calc(100% - 8px - env(safe-area-inset-top, 0px)); touch-action: none; overscroll-behavior: contain; transition: height .36s var(--ease); }
+  .fokus.is-voll { height: 100%; }
+  .fokus.is-drag { transition: none; }
+  .fokus .fokus__liste { touch-action: pan-y; overscroll-behavior: contain; }
+  .fokus.is-voll .fokus__x { display: grid; }
+  .buehne:has(.fokus.is-voll) .omini { opacity: 0; visibility: hidden; pointer-events: none; }
+  /* Die Leiste mit der Suche ist im Fokus unsichtbar nach unten geschoben (v4.css), ihre Kinder nahmen aber weiter Berührungen an
+     (base.css: .dock > * pointer-events: auto) und lagen über dem unteren Rand des Blatts: Ein Wisch dort ging an die Seite. */
+  .app[data-fokus='1'] .dock > * { pointer-events: none; }
+}
+.sheet { touch-action: none; overscroll-behavior: contain; }
+.sheet .sheet__body { touch-action: pan-y; overscroll-behavior: contain; }
+@media (prefers-reduced-motion: reduce) { .fokus { transition: none; } }
