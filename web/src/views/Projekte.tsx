@@ -1,3 +1,4 @@
+import { useEntwuerfe } from '../components/arbeiten/basis';
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
 import { useDaten, useKern } from '../data/Daten';
 import { agentName, ersterSatz, offenFuer, STATUS_CHIP, vorschauVon } from '../data/ableitungen';
@@ -131,11 +132,13 @@ export function ProjektAbschnitte({ k, p, sat, dichter = false, idSuffix = ABSCH
 
 function Detail({ k, p }: { k: Kern; p: Projekt }) {
   const live = vorschauVon(k, p.slug);
+  const entwuerfe = useEntwuerfe(p.slug, p.artefakt_ordner);
   const [sl, sk] = STATUS_CHIP[p.status] ?? [p.status, ''];
   return (
     <>
       <ActionBar back={href('projekte')}>
-        {live ? <a className="btn btn-primary" href={live} target="_blank" rel="noopener noreferrer">Vorschau öffnen<Icon name="ext" size={18} /></a> : <span className="btn btn-secondary" aria-disabled="true">Keine Vorschau eingetragen</span>}
+        {entwuerfe && <a className="btn btn-secondary" href={entwuerfe} target="_blank" rel="noopener noreferrer">Entwürfe<Icon name="ext" size={18} /></a>}
+        {live ? <a className="btn btn-primary" href={live} target="_blank" rel="noopener noreferrer">Vorschau öffnen<Icon name="ext" size={18} /></a> : !entwuerfe && <span className="btn btn-secondary" aria-disabled="true">Keine Vorschau eingetragen</span>}
       </ActionBar>
       <article className="detail">
         <div className="detail__eyebrow"><Chip kind={sk}>{sl}</Chip></div>

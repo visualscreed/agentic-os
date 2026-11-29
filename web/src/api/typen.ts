@@ -149,6 +149,8 @@ export interface AuthStatus {
   schreib_url?: string | null;
   /** D1k: Sprache in Text umwandeln ist auf dieser Instanz eingerichtet */
   sprache?: boolean;
+  /** 0.5.2: Adresse des Vorschau-Dienstes für Entwürfe (nur Tailscale-Instanz), sonst null */
+  entwuerfe_url?: string | null;
 }
 
 export type Gruppe = 'inbox' | 'projekte' | 'artefakte' | 'skills' | 'commits' | 'gedaechtnis';

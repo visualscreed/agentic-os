@@ -347,14 +347,26 @@ function pruefeEintrag(e, opts = {}) {
   for (const [feld, text] of sichtbareTexte(e)) {
     if (hatGeheimnis(text)) fehler.push(`Geheimnis-Muster im Feld ${feld} (Wert wird nicht angezeigt)`);
     const w = findeSperrwort(text, opts.sperrworte);
-    if (w) fehler.push(`Gesperrtes Thema im Feld ${feld}`);
+    if (w) fehler.push(`Gesperrtes Thema im Feld ${feld}. ${SPERR_HINWEIS_TEXT}`);
   }
   return fehler;
 }
 
+/**
+ * Feste Wendungen, die nur auf die Sperre selbst hinweisen (P3, 0.5.2). Sie werden vor der Wortsperre entfernt, und nur als ganze
+ * Wendung: davor und danach kein Buchstabe, keine Ziffer und keines von _ - . / ~ (wie die Maskierung im Server; ein Punkt danach nur als Satzende) („gesperrte Finanzen-Daten“ bleibt gesperrt). Jedes andere
+ * Vorkommen eines Sperrworts im selben Text sperrt weiter. Die Liste ist bewusst eng und fest im Code; sie lässt sich nicht konfigurieren.
+ */
+const SPERR_HINWEISE = Object.freeze([
+  'finanz-sperre', 'finanzsperre', 'finanz-reiter', 'finanz-sitzung',
+  'gesperrte finanzen', 'gesperrten finanzen', 'finanzen gesperrt', 'finanzen bleiben gesperrt', 'finanzen erscheinen in keinem fall',
+]);
+const SPERR_HINWEIS_RE = new RegExp(`(?<![\\p{L}\\p{N}_\\-./~])(?:${SPERR_HINWEISE.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|')})(?![\\p{L}\\p{N}_\\-/~]|\\.[\\p{L}\\p{N}_])`, 'gu');
+const SPERR_HINWEIS_TEXT = 'Bitte umformulieren, ohne das Thema zu nennen. Hinweise auf die Sperre selbst gehen nur mit den festen Wendungen aus cockpit-inbox --hilfe.';
+
 function findeSperrwort(text, worte) {
   if (!worte || !worte.length || typeof text !== 'string') return null;
-  const t = text.toLowerCase();
+  const t = text.toLowerCase().replace(SPERR_HINWEIS_RE, ' ');
   return worte.find((w) => w && t.includes(String(w).toLowerCase())) || null;
 }
 
@@ -518,12 +530,15 @@ function ortGesperrt(abs, register, h) {
 
 /**
  * Gemeinsame Ziel-Regel (F6) für Antwort, Auftrag, Bote, Hook und Wache: Wessen Reiter wird geweckt? 'hq', ein Slug oder null.
- * Der Ort (`von.cwd`) geht vor dem Projekt: geweckt wird der Reiter des Ortes, nicht eine einzelne Unter-Sitzung.
+ * Geweckt wird ein Reiter, nicht eine einzelne Unter-Sitzung. Seit 0.5.2 (P4) gewinnt das Feld `projekt` vor dem Ort, außer der Ort
+ * ist das HQ: Das HQ fragt auch zu Projekten (`--projekt <slug>` aus dem HQ) und braucht die Antwort selbst. Der Ort war nie eine
+ * Sicherheitsgrenze (der Agent wählt ihn wie das Feld); die Sperren hängen nicht an der Reihenfolge und bleiben wie bisher:
  *   - ein unklarer Ort (relativ, `~nutzer/…`) → null, ohne Ersatz;
  *   - liegt der Ort in einem gesperrten Ordner (auch wenn er nicht existiert, über Links oder als Worktree eines gesperrten
  *     Repos) → null, ohne Ersatz;
- *   - sonst `projektVonOrt` des Ortes, falls 'hq' oder ein Register-Slug;
+ *   - Ort HQ (`projektVonOrt` = 'hq') → 'hq';
  *   - sonst das Projekt des Eintrags, falls 'hq' oder im Register;
+ *   - sonst `projektVonOrt` des Ortes, falls ein Register-Slug (Rückfall);
  *   - null, wenn das Ergebnis gesperrt ist (SPERRE_FEST: Slug ohne Groß-/Kleinschreibung, Namensmuster; Repo in `sperr_ordner`).
  * `heimOrdner` (optional, absolut) wie bei `projektVonOrt`: der Server übergibt seinen Heimatordner, sonst gilt HOME.
  */
@@ -534,14 +549,15 @@ function zielSlug(eintrag, register, hqOrdner, heimOrdner) {
     const h = heimOrdner === undefined ? heim() : heimOrdner;
     const von = eintrag.von && typeof eintrag.von === 'object' ? eintrag.von : {};
     const bekannt = (s) => s === 'hq' || register.projekte.some((x) => x && x.slug === s);
-    let ziel = null;
+    let ortSlug = null;
     if (typeof von.cwd === 'string' && von.cwd) {
       const ort = expandiere(von.cwd, h);
       if (!path.isAbsolute(ort) || ortGesperrt(path.resolve(ort), register, h)) return null;
       const p = projektVonOrt(von.cwd, register, hqOrdner, h);
-      if (p && bekannt(p)) ziel = p;
+      if (p && bekannt(p)) ortSlug = p;
     }
-    if (!ziel && typeof eintrag.projekt === 'string' && bekannt(eintrag.projekt)) ziel = eintrag.projekt;
+    const feldSlug = typeof eintrag.projekt === 'string' && bekannt(eintrag.projekt) ? eintrag.projekt : null;
+    const ziel = ortSlug === 'hq' ? 'hq' : feldSlug || ortSlug;
     if (!ziel) return null;
     return ziel !== 'hq' && slugGesperrt(ziel, register, h) ? null : ziel;
   } catch {
@@ -911,9 +927,20 @@ function anlegen(art, opt, ctx, { ohneOrt = false } = {}) {
     try { fs.linkSync(tmp, datei); fs.unlinkSync(tmp); } catch (err) { fs.unlinkSync(tmp); if (err.code !== 'EEXIST') throw err; continue; }
     // Wurde die alte Datei gerade erst archiviert (zwischen Prüfung und Anlegen), gilt die Kennung ebenfalls als vergeben.
     try { pruefeNichtArchiviert(inbox, eintrag.id); } catch (err) { fs.unlinkSync(datei); throw err; }
+    if (!ohneOrt) hinweisZiel(eintrag, register, ctx.hq);
     return eintrag;
   }
   throw new Abbruch('Konnte keine freie Kennung finden.', 1);
+}
+
+/** P4 (0.5.2): Fallen --projekt und Ort auseinander, sagt ein Hinweis (stderr, Ausgang bleibt 0), welcher Reiter die Antwort bekommt. */
+function hinweisZiel(eintrag, register, hqOrdner) {
+  const ort = projektVonOrt(process.cwd(), register, hqOrdner);
+  const ziel = zielSlug(eintrag, register, hqOrdner);
+  if (ort && ziel && ziel !== ort) {
+    process.stderr.write(`Hinweis: Die Antwort weckt den Reiter „${ziel}“ (--projekt ${eintrag.projekt}), nicht den Reiter dieses Ortes (${ort}). `
+      + 'Dieser Chat sieht sie nicht im Hinweis vor jeder Nachricht.\n');
+  }
 }
 
 /**
@@ -996,6 +1023,7 @@ Lesen und pflegen:
 
 Regeln: Titel höchstens 80 Zeichen, Text höchstens 2.000. Keine Passwörter, Tokens, Keys, Finanzdaten
 oder Personendaten von Endkunden. Anhänge nur als Pfad zu Dateien in den freigegebenen Ordnern.
+Hinweise auf die Sperre selbst (gehen trotz Wortsperre durch, nur genau so): ${SPERR_HINWEISE.join(', ')}.
 Rückgabewerte: 0 ok · 1 Prüfung fehlgeschlagen · 2 falscher Aufruf · 3 abgelehnt (Geheimnis, gesperrtes Thema, Anhang,
 gesperrter Ort, Ticket-Befehl, Kennung schon im Archiv) · 4 Versionskonflikt oder schon beantwortet`;
 
@@ -1058,7 +1086,7 @@ function hauptprogramm(argv, { eingabe = leseStdin } = {}) {
   const o = orte();
   const register = leseRegister(o.register);
   pruefeSitzungsort(register);
-  const ctx = { inbox: o.inbox, register, slugs: new Set(register.projekte.map((p) => p.slug)), sperrworte: register.sperr_worte || [] };
+  const ctx = { inbox: o.inbox, hq: o.hq, register, slugs: new Set(register.projekte.map((p) => p.slug)), sperrworte: register.sperr_worte || [] };
   const akteur = opt.agent || process.env.COCKPIT_AGENT || 'agent';
 
   const erwartet = opt['erwartet-version'] ? Number(opt['erwartet-version']) : null;

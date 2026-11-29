@@ -1,0 +1,38 @@
+# Vorschau-Dienst für Entwürfe (agentic-os) – systemd-User-Vorlage. %i = Mandant, Konfiguration: ~/.config/agentic-os/%i.json
+# (braucht dort vorschau.port). Liefert nur die design*-Ordner der Projekte im Register aus, lesend, nur auf 127.0.0.1.
+# Ins Tailnet nur über „tailscale serve“ auf einem eigenen HTTPS-Port (eigener Ursprung), nie als Pfad unter der Cockpit-Adresse.
+# Einrichten:  cp systemd/agentic-os-vorschau@.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#              systemctl --user enable --now agentic-os-vorschau@<mandant>
+# Läuft wie das Cockpit aus dem festen Release-Ordner, nicht aus dem Arbeitsbaum.
+[Unit]
+Description=Agentic OS Vorschau für Entwürfe (%i)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/lib/agentic-os/release
+ExecStart=/usr/bin/node %h/.local/lib/agentic-os/release/server/vorschau.mjs %i
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+StandardOutput=append:%h/.local/state/agentic-os/vorschau-%i.log
+StandardError=append:%h/.local/state/agentic-os/vorschau-%i.log
+
+# Härtung wie agentic-os@.service (dort begründet). Der Dienst startet keine Kindprozesse und schreibt nichts.
+NoNewPrivileges=yes
+UMask=0077
+RestrictAddressFamilies=AF_INET AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @debug @obsolete @reboot @swap @raw-io @cpu-emulation @module @clock
+SystemCallErrorNumber=EPERM
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+MemoryMax=256M
+TasksMax=64
+LimitNOFILE=1024
+
+[Install]
+WantedBy=default.target
