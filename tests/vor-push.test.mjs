@@ -57,7 +57,8 @@ before(() => {
     projekte: [
       { slug: 'eigenes', name: 'Eigenes Werk', repo: '~/projects/eigen' },
       { slug: BEGRIFFE.slug, name: BEGRIFFE.name, repo: '~/projects/fremd' },
-      { slug: 'ab', name: 'X', repo: null }, // zu kurz: kein Begriff
+      { slug: 'ab', name: 'X', repo: null }, // kurze Kennung: nur als ganzes Wort; Name „X“ zu kurz
+      { slug: 'hq', name: 'HQ', repo: null }, // „hq“ ist kein verbotener Begriff
     ],
     sperr_worte: ['ledger'],
   };
@@ -247,4 +248,96 @@ test('vor-push: package.json bietet hooks:installieren, Werkzeug liest Muster au
   assert.match(t, /require\('\.\/cockpit-inbox\.cjs'\)/);
   assert.ok(!/sk-ant-|ghp_|BEGIN [A-Z ]*PRIVATE/.test(t), 'keine kopierten Muster');
   assert.ok(!/'config',\s*'core\.hooksPath',\s*'[^']/.test(t), 'setzt nie core.hooksPath');
+});
+
+// ---- Review 0.5.3 ----
+
+test('Review 1: hinzugefügte Zeile, die mit „++ “ beginnt (im Diff „+++ …“), wird geprüft', () => {
+  const { repo } = neuesRepo('r1');
+  const alt = kopf(repo);
+  const neu = neuerCommit(repo, { 'a.txt': `erste\n++ ${BEGRIFFE.zusatz}\n--- ${BEGRIFFE.slug}\nletzte\n` });
+  const r = lauf(repo, ['origin', 'x'], { stdin: `refs/heads/main ${neu} refs/heads/main ${alt}\n` });
+  assert.equal(r.code, 1, r.alles);
+  assert.match(r.err, /a\.txt:2 {2}Begriff \(lokale Sperrliste\)/);
+  assert.match(r.err, /a\.txt:3 {2}Projekt-Kennung \(Register\)/);
+  keinBegriff(r.alles);
+});
+
+test('Review 2: .gitattributes (-diff, binary, textconv) verbergen nichts; Binärdateien roh geprüft, zu große nicht prüfbar', () => {
+  const { repo } = neuesRepo('r2');
+  git(repo, ['config', 'diff.leer.textconv', 'sh -c true']);
+  const alt = kopf(repo);
+  const bild = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 1]), Buffer.from(`meta ${BEGRIFFE.domain} `), Buffer.alloc(64)]);
+  schreibe(path.join(repo, 'bild.png'), bild);
+  neuerCommit(repo, {
+    '.gitattributes': 'versteckt.txt -diff\nbinaer.txt binary\nleer.txt diff=leer\n',
+    'versteckt.txt': `x\n${BEGRIFFE.zusatz}\n`, 'binaer.txt': `${BEGRIFFE.slug}\n`, 'leer.txt': `ok\n${BEGRIFFE.name}\n`,
+  });
+  const neu = kopf(repo);
+  let r = lauf(repo, ['origin', 'x'], { stdin: `refs/heads/main ${neu} refs/heads/main ${alt}\n` });
+  assert.equal(r.code, 1, r.alles);
+  assert.match(r.err, /versteckt\.txt:2 {2}Begriff \(lokale Sperrliste\)/);
+  assert.match(r.err, /binaer\.txt:1 {2}Projekt-Kennung \(Register\)/);
+  assert.match(r.err, /leer\.txt:2 {2}Projektname \(Register\)/);
+  assert.match(r.err, /bild\.png {2}Domain \(Mandanten-Konfiguration\) \(Binärdatei\)/);
+  keinBegriff(r.alles);
+  // über der Größengrenze: nicht prüfbar → Abbruch
+  const { repo: r2 } = neuesRepo('r2b');
+  const alt2 = kopf(r2);
+  schreibe(path.join(r2, 'gross.bin'), Buffer.concat([Buffer.from([0, 1, 2]), Buffer.alloc(4096)]));
+  git(r2, ['add', '-A']); git(r2, ['commit', '-q', '-m', 'gross']);
+  r = lauf(r2, ['origin', 'x'], { stdin: `refs/heads/main ${kopf(r2)} refs/heads/main ${alt2}\n`, env: { VOR_PUSH_MAX_BINAER: '1000' } });
+  assert.equal(r.code, 1, r.alles);
+  assert.match(r.err, /gross\.bin {2}nicht prüfbar \(Binärdatei über/);
+  assert.equal(lauf(r2, ['origin', 'x'], { stdin: `refs/heads/main ${kopf(r2)} refs/heads/main ${alt2}\n` }).code, 0, 'unter der Standardgrenze sauber');
+});
+
+test('Review 3: Autor und Committer, Nachricht annotierter Tags, Ref-Namen', () => {
+  const { repo } = neuesRepo('r3');
+  const alt = kopf(repo);
+  schreibe(path.join(repo, 'a.txt'), 'x\n');
+  git(repo, ['add', '-A']);
+  git(repo, ['-c', `user.name=${BEGRIFFE.name}`, '-c', `user.email=kontakt@${BEGRIFFE.domain}`, 'commit', '-q', '-m', 'sauber']);
+  const neu = kopf(repo);
+  let r = lauf(repo, ['origin', 'x'], { stdin: `refs/heads/main ${neu} refs/heads/main ${alt}\n` });
+  assert.equal(r.code, 1, r.alles);
+  assert.match(r.err, /Autor\/Committer {2}Projektname \(Register\)/);
+  assert.match(r.err, /Autor\/Committer {2}Domain \(Mandanten-Konfiguration\)/);
+  keinBegriff(r.alles);
+  // annotierter Tag auf einem schon gepushten Commit: nur die Tag-Nachricht zählt
+  git(repo, ['tag', '-a', 'v1', '-m', `Ausgabe für ${BEGRIFFE.slug}`, alt]);
+  const tag = git(repo, ['rev-parse', 'v1']).trim();
+  r = lauf(repo, ['origin', 'x'], { stdin: `refs/tags/v1 ${tag} refs/tags/v1 0000000000000000000000000000000000000000\n` });
+  assert.equal(r.code, 1, r.alles);
+  assert.match(r.err, /Tag-Nachricht:1 {2}Projekt-Kennung \(Register\)/);
+  keinBegriff(r.alles);
+  // Ref-Namen
+  git(repo, ['checkout', '-q', '-b', `${BEGRIFFE.slug}-x`, alt]);
+  r = lauf(repo, ['origin', 'x'], { stdin: `refs/heads/${BEGRIFFE.slug}-x ${alt} refs/heads/neu-${BEGRIFFE.zusatz} 0000000000000000000000000000000000000000\n` });
+  assert.equal(r.code, 1, r.alles);
+  assert.match(r.err, /\[Ref ausgeblendet\] {2}Projekt-Kennung \(Register\) im Ref-Namen/);
+  assert.match(r.err, /\[Ref ausgeblendet\] {2}Begriff \(lokale Sperrliste\) im Ref-Namen/);
+  keinBegriff(r.alles);
+});
+
+test('Review 4/7: Porcelain-Einstellungen (noprefix, mnemonicPrefix, relative) und Aufruf aus einem Unterordner ändern nichts', () => {
+  const { repo } = neuesRepo('r4');
+  for (const [k, v] of [['diff.noprefix', 'true'], ['diff.mnemonicPrefix', 'true'], ['diff.relative', 'true'], ['color.diff', 'always']]) git(repo, ['config', k, v]);
+  const alt = kopf(repo);
+  const neu = neuerCommit(repo, { 'unter/x.txt': 'x\n', 'oben.txt': `${BEGRIFFE.zusatz}\n` });
+  const r = lauf(path.join(repo, 'unter'), ['origin', 'x'], { stdin: `refs/heads/main ${neu} refs/heads/main ${alt}\n` });
+  assert.equal(r.code, 1, r.alles);
+  assert.match(r.err, / oben\.txt:1 {2}Begriff \(lokale Sperrliste\)/);
+});
+
+test('Review 5/6: kurze Kennungen nur als ganzes Wort, „hq“ frei; Nachricht auch über Zeilenumbrüche', () => {
+  const { repo } = neuesRepo('r5');
+  const alt = kopf(repo);
+  const neu = neuerCommit(repo, { 'a.txt': 'Kennung ab.\nabc, Gabel, tab_ab2\ndas hq und HQ\n' }, `Fix für ${BEGRIFFE.name.split(' ')[0]}\n${BEGRIFFE.name.split(' ')[1]} erledigt`);
+  const r = lauf(repo, ['origin', 'x'], { stdin: `refs/heads/main ${neu} refs/heads/main ${alt}\n` });
+  assert.equal(r.code, 1, r.alles);
+  assert.match(r.err, /a\.txt:1 {2}Projekt-Kennung \(Register\)/);
+  assert.ok(!/a\.txt:[23] /.test(r.err), r.err);
+  assert.match(r.err, /Commit-Nachricht {2}Projektname \(Register\) über einen Zeilenumbruch/);
+  keinBegriff(r.alles);
 });

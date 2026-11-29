@@ -21,6 +21,12 @@ const { GEHEIMNIS_MUSTER, MASKE, findeSperrwort } = require('./cockpit-inbox.cjs
 const NULL_SHA = /^0+$/;
 const MAX_FUNDE = 60;
 const MIN_LAENGE = 3;
+/** Kurze Projekt-Kennungen (1–2 Zeichen) zählen nur als ganzes Wort; „hq“ ist reserviert und kein verbotener Begriff. */
+const FREIE_KENNUNGEN = ['hq'];
+/** Binärdateien bis zu dieser Größe werden roh geprüft; größere gelten als nicht prüfbar (Abbruch). */
+const MAX_BINAER = 20 * 1024 * 1024;
+/** Feste Diff-Schalter: keine Präfix-, Relativ-, Farb- oder Umwandlungs-Einstellungen aus der git-Konfiguration. */
+const DIFF = ['--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', '--no-relative'];
 /*
  * Geheimnis-Muster der Inbox, für Code geschärft: Die Inbox maskiert absichtlich auch nackte Präfixe und Zuweisungen
  * (zur Anzeige). Im Code träfe das normale Zeilen („credentials: 'same-origin'“, die Muster selbst). Deshalb zählt hier ein
@@ -36,9 +42,9 @@ const GEMEINSAME_ENDUNGEN = ['ts.net', 'github.io', 'netlify.app', 'pages.dev', 
 
 class Abbruch extends Error { constructor(text, code = 2) { super(text); this.code = code; } }
 
-function gitText(cwd, args, { erlaubtFehler = false } = {}) {
+function gitText(cwd, args, { erlaubtFehler = false, puffer = false } = {}) {
   try {
-    return execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
+    return execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, encoding: puffer ? 'buffer' : 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
   } catch (err) {
     if (erlaubtFehler) return null;
     throw new Abbruch(`git ${args[0]} fehlgeschlagen (${err.status ?? err.code ?? 'unbekannt'})`);
@@ -94,10 +100,10 @@ function tailnetBegriffe(env) {
 function ladeBegriffe({ heim, eigenesRepo, env = process.env }) {
   const begriffe = [];
   const hinweise = [];
-  const dazu = (wert, art) => {
+  const dazu = (wert, art, min = MIN_LAENGE) => {
     if (typeof wert !== 'string') return;
     const w = wert.trim();
-    if (w.length >= MIN_LAENGE && !begriffe.some((b) => b.wert.toLowerCase() === w.toLowerCase())) begriffe.push({ wert: w, art });
+    if (w.length >= min && !FREIE_KENNUNGEN.includes(w.toLowerCase()) && !begriffe.some((b) => b.wert.toLowerCase() === w.toLowerCase())) begriffe.push({ wert: w, art });
   };
   const konfOrdner = path.join(heim, '.config', 'agentic-os');
   let konfDateien = [];
@@ -132,7 +138,7 @@ function ladeBegriffe({ heim, eigenesRepo, env = process.env }) {
     for (const p of r.projekte) {
       if (!p || typeof p !== 'object') continue;
       if (eigen && typeof p.repo === 'string' && p.repo && echt(expandiere(p.repo, rHeim)) === eigen) continue;
-      dazu(p.slug, 'Projekt-Kennung (Register)');
+      dazu(p.slug, 'Projekt-Kennung (Register)', 1); // kurze nur als ganzes Wort (Wortgrenzen im Prüfer)
       dazu(p.name, 'Projektname (Register)');
     }
   }
@@ -226,16 +232,43 @@ function commitsFuerPush(cwd, remote, zeilen) {
   return shas.reverse();
 }
 
-/** Prüft einen Commit: Nachricht, geänderte Pfade (Name und Sperre), hinzugefügte Zeilen. */
-function pruefeCommit(cwd, sha, pruefe, sperrPfade, leererBaum) {
+/** Pfad aus einer Kopfzeile des Diffs („b/pfad“ oder C-kodiert „"b/p\\tfad"“). */
+function kopfPfad(roh) {
+  let p = roh;
+  if (p.startsWith('"') && p.endsWith('"')) {
+    const bytes = [];
+    const inner = p.slice(1, -1);
+    for (let i = 0; i < inner.length; i++) {
+      const c = inner[i];
+      if (c !== '\\') { bytes.push(...Buffer.from(c, 'utf8')); continue; }
+      const n = inner[++i];
+      if (/[0-7]/.test(n)) { bytes.push(parseInt(inner.slice(i, i + 3), 8)); i += 2; } else bytes.push({ n: 10, t: 9, r: 13, '"': 34, '\\': 92, a: 7, b: 8, f: 12, v: 11 }[n] ?? n.charCodeAt(0));
+    }
+    p = Buffer.from(bytes).toString('utf8');
+  }
+  return p.startsWith('b/') ? p.slice(2) : null;
+}
+
+/** Text mit Zeilennummern prüfen (alle Zeilen). */
+function pruefeZeilen(text, pruefe, ort, funde, optionen) {
+  text.split('\n').forEach((z, i) => { for (const art of pruefe(z, optionen)) funde.push(`${ort}:${i + 1}  ${art}`); });
+}
+
+/** Prüft einen Commit: Nachricht, Autor/Committer, geänderte Pfade (Name und Sperre), hinzugefügte Zeilen, Binärdateien roh. */
+function pruefeCommit(cwd, sha, pruefe, sperrPfade, leererBaum, maxBinaer) {
   const funde = [];
   const kurz = sha.slice(0, 8);
   const nachricht = gitText(cwd, ['show', '-s', '--format=%B', sha]);
-  nachricht.split('\n').forEach((z, i) => { for (const art of pruefe(z, { sperrwort: true })) funde.push(`${kurz} Commit-Nachricht:${i + 1}  ${art}`); });
+  const zeilenArten = new Set();
+  nachricht.split('\n').forEach((z, i) => { for (const art of pruefe(z, { sperrwort: true })) { zeilenArten.add(art); funde.push(`${kurz} Commit-Nachricht:${i + 1}  ${art}`); } });
+  for (const art of pruefe(nachricht, { sperrwort: true })) if (!zeilenArten.has(art)) funde.push(`${kurz} Commit-Nachricht  ${art} über einen Zeilenumbruch`);
+  const leute = gitText(cwd, ['show', '-s', '--format=%an%x00%ae%x00%cn%x00%ce', sha]).trim().split('\0').join('\n');
+  for (const art of pruefe(leute, { geheimnis: false, sperrwort: true })) funde.push(`${kurz} Autor/Committer  ${art}`);
   const eltern = gitText(cwd, ['rev-list', '--parents', '-n', '1', sha]).trim().split(' ').slice(1);
   const basis = eltern[0] || leererBaum;
-  const namen = gitText(cwd, ['diff', '--no-renames', '--name-status', '-z', basis, sha]).split('\0');
+  const namen = gitText(cwd, ['diff', ...DIFF, '--name-status', '-z', basis, sha]).split('\0');
   const anzeige = new Map();
+  const ort = (datei) => anzeige.get(datei) || '[Dateiname ausgeblendet]';
   for (let i = 0; i + 1 < namen.length; i += 2) {
     const status = namen[i]; const datei = namen[i + 1];
     if (!status || !datei || status.startsWith('D')) continue;
@@ -244,32 +277,77 @@ function pruefeCommit(cwd, sha, pruefe, sperrPfade, leererBaum) {
     for (const art of arten) funde.push(`${kurz} [Dateiname ausgeblendet]  ${art} im Dateinamen`);
     if (sperrPfade.some((re) => re.test(datei))) funde.push(`${kurz} ${anzeige.get(datei)}  gesperrter Pfad`);
   }
-  const diff = gitText(cwd, ['diff', '--no-renames', '--no-color', '--no-ext-diff', '-U0', basis, sha]);
-  let datei = null; let zeile = 0;
+  // Binärdateien (auch durch .gitattributes -diff/binary): Inhalt roh prüfen; Textinhalt Zeile für Zeile
+  const zahlen = gitText(cwd, ['diff', ...DIFF, '--numstat', '-z', basis, sha]).split('\0');
+  for (const eintrag of zahlen) {
+    const m = /^-\t-\t(.+)$/s.exec(eintrag);
+    if (!m || !anzeige.has(m[1])) continue;
+    const datei = m[1];
+    const groesse = Number(gitText(cwd, ['cat-file', '-s', `${sha}:${datei}`]).trim());
+    if (!(groesse <= maxBinaer)) { funde.push(`${kurz} ${ort(datei)}  nicht prüfbar (Binärdatei über ${Math.round(maxBinaer / 1024)} KB)`); continue; }
+    const inhalt = gitText(cwd, ['cat-file', 'blob', `${sha}:${datei}`], { puffer: true });
+    if (!inhalt.includes(0)) { pruefeZeilen(inhalt.toString('utf8'), pruefe, `${kurz} ${ort(datei)}`, funde); continue; }
+    for (const art of pruefe(inhalt.toString('utf8'))) funde.push(`${kurz} ${ort(datei)}  ${art} (Binärdatei)`);
+  }
+  // Hinzugefügte Zeilen: Kopfzeilen nur außerhalb eines Hunks; im Hunk zählen die Zeilen laut @@-Kopf herunter
+  const diff = gitText(cwd, ['diff', ...DIFF, '-U0', basis, sha]);
+  let datei = null; let zeile = 0; let altRest = 0; let neuRest = 0;
   for (const z of diff.split('\n')) {
-    if (z.startsWith('+++ ')) { datei = z === '+++ /dev/null' ? null : z.slice(6); continue; }
-    if (z.startsWith('diff --git ')) { datei = null; continue; }
-    const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(z);
-    if (h) { zeile = Number(h[1]); continue; }
-    if (datei && z.startsWith('+')) {
-      for (const art of pruefe(z.slice(1))) funde.push(`${kurz} ${anzeige.get(datei) || '[Dateiname ausgeblendet]'}:${zeile}  ${art}`);
-      zeile++;
+    if (altRest > 0 || neuRest > 0) {
+      if (z.startsWith('+')) {
+        if (datei) for (const art of pruefe(z.slice(1))) funde.push(`${kurz} ${ort(datei)}:${zeile}  ${art}`);
+        zeile++; neuRest--;
+      } else if (z.startsWith('-')) altRest--;
+      else if (z.startsWith(' ')) { altRest--; neuRest--; zeile++; }
+      continue;
     }
+    if (z.startsWith('diff --git ')) { datei = null; continue; }
+    if (z.startsWith('+++ ')) { datei = z === '+++ /dev/null' ? null : kopfPfad(z.slice(4)); continue; }
+    const h = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(z);
+    if (h) { altRest = h[1] === undefined ? 1 : Number(h[1]); zeile = Number(h[2]); neuRest = h[3] === undefined ? 1 : Number(h[3]); }
+  }
+  return funde;
+}
+
+/** Ref-Namen und Nachrichten annotierter Tags der stdin-Zeilen. */
+function pruefeRefs(cwd, zeilen, pruefe) {
+  const funde = [];
+  for (const zeile of zeilen) {
+    const [lokalRef, lokal, entferntRef] = zeile.trim().split(/\s+/);
+    if (!lokal || NULL_SHA.test(lokal)) continue;
+    for (const ref of [lokalRef, entferntRef]) {
+      if (!ref) continue;
+      for (const art of pruefe(ref, { geheimnis: false, sperrwort: true })) {
+        const f = `[Ref ausgeblendet]  ${art} im Ref-Namen`;
+        if (!funde.includes(f)) funde.push(f);
+      }
+    }
+    if ((gitText(cwd, ['cat-file', '-t', lokal], { erlaubtFehler: true }) || '').trim() !== 'tag') continue;
+    const roh = gitText(cwd, ['cat-file', 'tag', lokal]);
+    const trenn = roh.indexOf('\n\n');
+    const kopf = trenn >= 0 ? roh.slice(0, trenn) : roh;
+    const text = trenn >= 0 ? roh.slice(trenn + 2) : '';
+    const kurz = lokal.slice(0, 8);
+    const ersteller = (kopf.split('\n').find((z) => z.startsWith('tagger ')) || '').replace(/\s+\d+\s+[+-]\d{4}$/, '');
+    for (const art of pruefe(ersteller, { geheimnis: false, sperrwort: true })) funde.push(`${kurz} Tag-Ersteller  ${art}`);
+    pruefeZeilen(text.split('-----BEGIN PGP SIGNATURE-----')[0], pruefe, `${kurz} Tag-Nachricht`, funde, { sperrwort: true });
   }
   return funde;
 }
 
 function pruefePush({ cwd, remote, stdin, env = process.env, heim = os.homedir() }) {
   const wurzel = gitText(cwd, ['rev-parse', '--show-toplevel']).trim();
-  const gemeinsam = path.resolve(wurzel, gitText(cwd, ['rev-parse', '--git-common-dir']).trim());
+  const gemeinsam = gitText(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim();
   const hauptordner = path.basename(gemeinsam) === '.git' ? path.dirname(gemeinsam) : wurzel;
   const quellen = ladeBegriffe({ heim, eigenesRepo: hauptordner, env });
   const pruefe = erstellePruefer(quellen);
   const sperrPfade = gesperrtePfade(wurzel);
   const leererBaum = gitText(cwd, ['hash-object', '-t', 'tree', '/dev/null']).trim();
-  const shas = commitsFuerPush(cwd, remote, stdin.split('\n').filter((z) => z.trim()));
-  const funde = [];
-  for (const sha of shas) for (const f of pruefeCommit(cwd, sha, pruefe, sperrPfade, leererBaum)) if (!funde.includes(f)) funde.push(f);
+  const zeilen = stdin.split('\n').filter((z) => z.trim());
+  const maxBinaer = Number(env.VOR_PUSH_MAX_BINAER) > 0 ? Number(env.VOR_PUSH_MAX_BINAER) : MAX_BINAER;
+  const shas = commitsFuerPush(cwd, remote, zeilen);
+  const funde = pruefeRefs(cwd, zeilen, pruefe);
+  for (const sha of shas) for (const f of pruefeCommit(cwd, sha, pruefe, sperrPfade, leererBaum, maxBinaer)) if (!funde.includes(f)) funde.push(f);
   return { funde, commits: shas.length, hinweise: quellen.hinweise };
 }
 
@@ -278,7 +356,7 @@ function installiere(cwd) {
   if (gitText(cwd, ['config', '--get', 'core.hooksPath'], { erlaubtFehler: true })) {
     throw new Abbruch('core.hooksPath ist gesetzt: dort laufen die Hooks, nicht in .git/hooks. Bitte erst klären (nicht automatisch geändert).', 1);
   }
-  const gemeinsam = path.resolve(cwd, gitText(cwd, ['rev-parse', '--git-common-dir']).trim());
+  const gemeinsam = gitText(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim();
   const ordner = path.join(gemeinsam, 'hooks');
   const ziel = path.join(ordner, 'pre-push');
   if (fs.existsSync(ziel) && !fs.readFileSync(ziel, 'utf8').includes(KENNUNG_HOOK)) {
