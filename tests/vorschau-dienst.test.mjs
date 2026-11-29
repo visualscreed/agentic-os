@@ -6,7 +6,8 @@ import path from 'node:path';
 import http from 'node:http';
 import { neuesHeim, neuesHq, aufraeumen, schreibe, git, commit } from './hilfen.mjs';
 import { testConfig, LOGIN, ORIGIN } from './fixture.mjs';
-import { erstelleVorschau, zerlege, CSP_VORSCHAU } from '../server/vorschau.mjs';
+import crypto from 'node:crypto';
+import { erstelleVorschau, zerlege, CSP_VORSCHAU, cspFuerHtml } from '../server/vorschau.mjs';
 import { pruefeConfig } from '../server/config.mjs';
 
 let heim; let dienst; let port;
@@ -28,6 +29,7 @@ before(async () => {
   const a = p('projects/alpha');
   schreibe(path.join(a, 'geheim.txt'), GEHEIM_TEXT);
   schreibe(path.join(a, 'design/entwurf.html'), '<!doctype html><title>Entwurf</title><p>Entwurf A</p>');
+  schreibe(path.join(a, 'design/inline.html'), '<!doctype html><script>document.documentElement.dataset.theme = "dunkel";</script><p>x</p>');
   schreibe(path.join(a, 'design/.env'), 'X=' + GEHEIM_TEXT);
   schreibe(path.join(a, 'design/lokal.env'), 'X=' + GEHEIM_TEXT);
   schreibe(path.join(a, 'design/.versteckt/seite.html'), GEHEIM_TEXT);
@@ -53,6 +55,18 @@ before(async () => {
 after(async () => { await dienst.schliesse(); aufraeumen(heim); });
 
 /** Rohe Anfrage (Pfad wird unverändert gesendet). `ts` = Tailscale-Konto, null = ohne Kopfzeile. */
+test('Vorschau: Inline-Skripte einer Seite nur über ihren Hash, nie unsafe-inline', async () => {
+  const skript = 'document.documentElement.dataset.theme = "dunkel";';
+  const h = `'sha256-${crypto.createHash('sha256').update(skript).digest('base64')}'`;
+  const csp = cspFuerHtml(`<head><script>${skript}</script><script type="module" src="./a.js"></script></head>`);
+  assert.match(csp, new RegExp(`script-src 'self' ${h.replace(/[+/=]/g, (z) => '\\' + z)};`));
+  assert.ok(!csp.split(';').find((d) => d.trim().startsWith('script-src')).includes('unsafe-inline'));
+  assert.equal(cspFuerHtml('<script src="./a.js"></script>'), CSP_VORSCHAU);
+  const r = await hole('/alpha/design/inline.html');
+  assert.equal(r.status, 200);
+  assert.ok(r.kopf['content-security-policy'].includes(h));
+});
+
 function hole(pfad, { methode = 'GET', ts = LOGIN } = {}) {
   return new Promise((ok, fehler) => {
     const req = http.request({ host: '127.0.0.1', port, path: pfad, method: methode, headers: ts ? { 'tailscale-user-login': ts } : {} }, (res) => {

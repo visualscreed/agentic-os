@@ -6,12 +6,13 @@
 // Zugang wie beim Cockpit über die Identitätsquelle der Konfiguration (Tailscale-Konto aus auth.tailscale_logins, Herkunft vom Proxy);
 // mit cloudflare-access startet der Dienst nicht. Sperren wie im Cockpit: Mindest-Sperrliste, sperren der Konfiguration,
 // sperr_ordner des Registers, feste Finanz-Sperre (festGesperrt), Wortsperre; nichts Verstecktes, keine gesperrten Dateimuster
-// (.env, Schlüssel …), keine Verweise aus dem Ordner heraus (realpath). Kein Ordner-Listing außer einfachen Indexseiten
+// (.env, Schlüssel …), keine Verweise aus dem Ordner heraus (realpath). Inline-Skripte einer Seite nur über ihren Hash in der CSP. Kein Ordner-Listing außer einfachen Indexseiten
 // (Projekte, Entwurfs-Ordner je Projekt, Einstiegsseiten je Ordner). Unbekannte Seiten-Adressen ohne Endung fallen auf die
 // nächste index.html darüber zurück (SPA-Rückfall wie bei den Prototyp-Servern).
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ladeConfig, configPfad } from './config.mjs';
 import { erstellePfadWaechter, namenGesperrt } from './sicherheit/pfade.mjs';
@@ -32,6 +33,17 @@ export const CSP_VORSCHAU = [
   "media-src 'self' data: blob:", "connect-src 'self'", "manifest-src 'self'", "worker-src 'self'", "frame-src 'self'", "object-src 'none'",
   "base-uri 'self'", "form-action 'none'", "frame-ancestors 'none'",
 ].join('; ');
+/** CSP für eine HTML-Seite: Inline-Skripte der Seite (z. B. Farbschema vor dem ersten Bild) nur über ihren Hash, nie 'unsafe-inline'. */
+export function cspFuerHtml(inhalt) {
+  const hashes = [];
+  for (const m of String(inhalt).matchAll(/<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script\s*>/gi)) {
+    if (!m[1].trim()) continue;
+    const h = `'sha256-${crypto.createHash('sha256').update(m[1], 'utf8').digest('base64')}'`;
+    if (!hashes.includes(h) && hashes.length < 32) hashes.push(h);
+  }
+  return hashes.length ? CSP_VORSCHAU.replace("script-src 'self'", `script-src 'self' ${hashes.join(' ')}`) : CSP_VORSCHAU;
+}
+const MAX_HTML = 2 * 1024 * 1024;
 export const CSP_INDEX = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 const GRUND = {
@@ -136,7 +148,13 @@ export function erstelleVorschau(config, { log = null, identitaet = null } = {})
   function sendeDatei(req, res, abs) {
     let st;
     try { st = fs.statSync(abs); } catch { return nichts(req, res); }
-    const typ = MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream';
+    const endung = path.extname(abs).toLowerCase();
+    const typ = MIME[endung] || 'application/octet-stream';
+    if (endung === '.html' && st.size <= MAX_HTML) {
+      let inhalt;
+      try { inhalt = fs.readFileSync(abs); } catch { return nichts(req, res); }
+      return sende(req, res, 200, { 'Content-Type': typ, 'Content-Length': inhalt.length, 'Content-Security-Policy': cspFuerHtml(inhalt.toString('utf8')) }, inhalt);
+    }
     res.writeHead(200, { ...GRUND, 'Content-Type': typ, 'Content-Length': st.size, 'Content-Security-Policy': CSP_VORSCHAU });
     if (req.method === 'HEAD') { res.end(); return; }
     const strom = fs.createReadStream(abs);
