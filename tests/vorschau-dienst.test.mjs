@@ -18,7 +18,7 @@ before(async () => {
   const p = (...t) => path.join(heim, ...t);
   neuesHq(heim, {
     projekte: [
-      { slug: 'alpha', name: 'ALPHA', status: 'aktiv', repo: '~/projects/alpha', artefakt_ordner: ['design', 'design-v2', 'docs', 'design-leer'] },
+      { slug: 'alpha', name: 'ALPHA', status: 'aktiv', repo: '~/projects/alpha', artefakt_ordner: ['design', 'design-v2', 'design-v3', 'docs', 'design-leer'] },
       { slug: 'finanzen', name: 'Geld', status: 'aktiv', repo: '~/projects/geld', artefakt_ordner: ['design'] },
       { slug: 'trading-x', name: 'Abend', status: 'aktiv', repo: '~/projects/abend', artefakt_ordner: ['design'] },
       { slug: 'beta', name: 'Beta', status: 'aktiv', repo: '~/finanzen/beta', artefakt_ordner: ['design'] },
@@ -30,6 +30,7 @@ before(async () => {
   schreibe(path.join(a, 'geheim.txt'), GEHEIM_TEXT);
   schreibe(path.join(a, 'design/entwurf.html'), '<!doctype html><title>Entwurf</title><p>Entwurf A</p>');
   schreibe(path.join(a, 'design/inline.html'), '<!doctype html><script>document.documentElement.dataset.theme = "dunkel";</script><p>x</p>');
+  schreibe(path.join(heim, 'projects/alpha/design-v3/index.html'), '<!doctype html><title>Wurzel-App</title>');
   schreibe(path.join(a, 'design/.env'), 'X=' + GEHEIM_TEXT);
   schreibe(path.join(a, 'design/lokal.env'), 'X=' + GEHEIM_TEXT);
   schreibe(path.join(a, 'design/.versteckt/seite.html'), GEHEIM_TEXT);
@@ -186,4 +187,12 @@ test('Cockpit: /auth/status nennt die Entwürfe-Adresse nur angemeldet und nur m
     const { cookie } = await b.richteEin();
     assert.equal((await b.hole('/auth/status', { als: cookie })).json.entwuerfe_url, null);
   } finally { await b.stopp(); }
+});
+
+test('Vorschau: SPA direkt im Entwurfs-Ordner; ohne Tailscale-Identität startet der Dienst nicht', async () => {
+  const r = await hole('/alpha/design-v3/seite/unter');
+  assert.equal(r.status, 200); assert.match(r.text, /Wurzel-App/);
+  const keine = testConfig(heim, null, { vorschau: { port: 7998 }, auth: { rp_id: 'localhost', origin: 'http://localhost:7999', quelle: 'keine' } });
+  assert.throws(() => erstelleVorschau(keine), /nur auf der Tailscale-Instanz/);
+  assert.doesNotThrow(() => erstelleVorschau(keine, { lokalOhneKonto: true }));
 });

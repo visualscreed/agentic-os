@@ -17,6 +17,7 @@ test('Wortsperre: echte Finanzthemen bleiben gesperrt, auch neben einer erlaubte
     'Finanzen: Kontostand 5.230 € am 28.11.', 'Depot in den Finanzen +3,2 %', 'Trading heute: 4 Trades, +310 $', 'NQ-Trades im Ledger nachgetragen',
     'FINANZEN Übersicht', 'Finanzen-Kontostand prüfen', 'gesperrte Finanzen-Daten: Depot 12.000', 'Finanz-Sperre steht; Kontostand der Finanzen 800 €',
     'Finanzenübersicht', 'Trading-Journal', 'gesperrte Finanzenliste', 'die gesperrte finanzen2 Datei',
+    'gesperrte finanzen.csv', 'gesperrte finanzen_konto', '~/finanzen gesperrt/depot', 'x/gesperrte finanzen',
   ]) assert.ok(findeSperrwort(t, WORTE), t);
 });
 

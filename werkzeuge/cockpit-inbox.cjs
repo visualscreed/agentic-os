@@ -354,14 +354,14 @@ function pruefeEintrag(e, opts = {}) {
 
 /**
  * Feste Wendungen, die nur auf die Sperre selbst hinweisen (P3, 0.5.2). Sie werden vor der Wortsperre entfernt, und nur als ganze
- * Wendung: davor und danach kein Buchstabe, keine Ziffer, kein Bindestrich („gesperrte Finanzen-Daten“ bleibt gesperrt). Jedes andere
+ * Wendung: davor und danach kein Buchstabe, keine Ziffer und keines von _ - . / ~ (wie die Maskierung im Server; ein Punkt danach nur als Satzende) („gesperrte Finanzen-Daten“ bleibt gesperrt). Jedes andere
  * Vorkommen eines Sperrworts im selben Text sperrt weiter. Die Liste ist bewusst eng und fest im Code; sie lässt sich nicht konfigurieren.
  */
 const SPERR_HINWEISE = Object.freeze([
   'finanz-sperre', 'finanzsperre', 'finanz-reiter', 'finanz-sitzung',
   'gesperrte finanzen', 'gesperrten finanzen', 'finanzen gesperrt', 'finanzen bleiben gesperrt', 'finanzen erscheinen in keinem fall',
 ]);
-const SPERR_HINWEIS_RE = new RegExp(`(?<![\\p{L}\\p{N}-])(?:${SPERR_HINWEISE.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|')})(?![\\p{L}\\p{N}-])`, 'gu');
+const SPERR_HINWEIS_RE = new RegExp(`(?<![\\p{L}\\p{N}_\\-./~])(?:${SPERR_HINWEISE.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|')})(?![\\p{L}\\p{N}_\\-/~]|\\.[\\p{L}\\p{N}_])`, 'gu');
 const SPERR_HINWEIS_TEXT = 'Bitte umformulieren, ohne das Thema zu nennen. Hinweise auf die Sperre selbst gehen nur mit den festen Wendungen aus cockpit-inbox --hilfe.';
 
 function findeSperrwort(text, worte) {

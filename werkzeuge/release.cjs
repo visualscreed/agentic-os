@@ -4,9 +4,10 @@
 // Auszuführen im Haupt-Checkout auf main. Ablauf:
 //   1. Prüfen: auf main, sauberer Stand, Tag frei, `npm test` grün.
 //   2. Tag v<version> (annotiert) setzen, main und Tag normal nach origin pushen (nie --force).
-//   3. Release-Ordner (Standard ~/.local/lib/agentic-os/release) per fetch/checkout auf den Tag, `npm ci --ignore-scripts`
+//   3. Release-Ordner (Standard ~/.local/lib/agentic-os/release) per fetch/checkout auf den Tag (immer von dessen origin), `npm ci --ignore-scripts`
 //      (Server und web), bauen, dort `npm test`.
-//   4. Dienste agentic-os@<mandant> neu starten (Mandanten als Parameter, sonst aus `systemctl --user list-units`).
+//   4. Dienste agentic-os@<mandant> neu starten (Mandanten als Parameter, sonst aus `systemctl --user list-units`), dazu laufende
+//      agentic-os-vorschau@<mandant> (gleicher Release-Ordner; ohne Rauchprobe).
 //   5. Rauchprobe: GET http://127.0.0.1:<port>/auth/status antwortet 200 (Port aus ~/.config/agentic-os/<mandant>.json).
 // Schlägt ab dem Checkout etwas fehl, geht der Release-Ordner auf den vorherigen Stand zurück, wird gebaut und neu gestartet;
 // der Fehler wird gemeldet (Ausgang 1). Der Tag bleibt stehen (Tags auf dem Remote werden nie gelöscht).
@@ -79,6 +80,18 @@ function mandantenListe(o) {
   return namen;
 }
 
+/** Laufen Vorschau-Dienste (agentic-os-vorschau@<mandant>) aus demselben Release-Ordner, starten sie mit neu (ohne Rauchprobe). */
+function vorschauDienste() {
+  const r = lauf('systemctl', ['--user', 'list-units', '--plain', '--no-legend', 'agentic-os-vorschau@*'], { lesen: true });
+  if (r.code !== 0) return [];
+  const namen = [];
+  for (const zeile of r.aus.split('\n')) {
+    const m = /^\s*(agentic-os-vorschau@[a-z0-9][a-z0-9-]*\.service)\s/.exec(zeile);
+    if (m && !namen.includes(m[1])) namen.push(m[1]);
+  }
+  return namen;
+}
+
 function portVon(o, mandant) {
   const datei = path.join(o.config, mandant + '.json');
   let c;
@@ -111,10 +124,12 @@ function bauen(ordner) {
   muss('npm', ['run', 'build'], { cwd: ordner }, 'npm run build');
 }
 function aufStand(ordner, remote, ref, istTag) {
-  if (istTag) muss('git', ['-C', ordner, 'fetch', '--depth', '1', remote, 'tag', ref], {}, `git fetch ${ref}`);
+  // flacher Release-Ordner bleibt flach; ein voller Klon wird nicht flach gemacht
+  const flach = git(ordner, ['rev-parse', '--is-shallow-repository']).aus.trim() === 'true';
+  if (istTag) muss('git', ['-C', ordner, 'fetch', ...(flach ? ['--depth', '1'] : []), remote, 'tag', ref], {}, `git fetch ${ref}`);
   muss('git', ['-C', ordner, 'checkout', '--detach', '-q', ref], {}, `git checkout ${ref}`);
 }
-const neuStarten = (mandanten) => muss('systemctl', ['--user', 'restart', ...mandanten.map((m) => `agentic-os@${m}.service`)], {}, 'systemctl restart');
+const neuStarten = (mandanten, weitere) => muss('systemctl', ['--user', 'restart', ...mandanten.map((m) => `agentic-os@${m}.service`), ...weitere], {}, 'systemctl restart');
 
 async function hauptprogramm(argv) {
   const o = leseArgumente(argv);
@@ -127,6 +142,7 @@ async function hauptprogramm(argv) {
   if (path.resolve(o.release) === path.resolve(repo)) throw new Fehler('Release-Ordner und Arbeits-Repo sind derselbe Ordner');
   const mandanten = mandantenListe(o);
   const ziele = mandanten.map((m) => [m, portVon(o, m)]);
+  const weitere = vorschauDienste();
   const vorher = git(o.release, ['describe', '--tags', '--exact-match', 'HEAD']);
   const vorherRef = vorher.code === 0 ? vorher.aus.trim() : git(o.release, ['rev-parse', 'HEAD']).aus.trim();
   if (!vorherRef) throw new Fehler('Stand des Release-Ordners nicht lesbar');
@@ -136,7 +152,7 @@ async function hauptprogramm(argv) {
     `git tag -a ${o.tag}; git push ${o.remote} main ${o.tag}`,
     `Release-Ordner ${o.release}: git fetch --depth 1 origin tag ${o.tag}; git checkout --detach ${o.tag}`,
     'npm ci --ignore-scripts (Server und web), npm run build, npm test',
-    `systemctl --user restart ${mandanten.map((m) => `agentic-os@${m}.service`).join(' ')}`,
+    `systemctl --user restart ${[...mandanten.map((m) => `agentic-os@${m}.service`), ...weitere].join(' ')}`,
     `Rauchprobe: ${ziele.map(([m, p]) => `${m} → http://127.0.0.1:${p}/auth/status = 200`).join(', ')}`,
     `Bei Fehler ab Checkout: zurück auf ${vorherRef}, bauen, neu starten`,
   ];
@@ -154,7 +170,13 @@ async function hauptprogramm(argv) {
   // 2. Tag und Push
   melde(`2/6 Tag ${o.tag} und Push nach ${o.remote}`);
   muss('git', ['-C', repo, 'tag', '-a', o.tag, '-m', `Release ${o.version}`], {}, 'git tag');
-  muss('git', ['-C', repo, 'push', o.remote, 'main', `refs/tags/${o.tag}`], {}, 'git push');
+  try {
+    muss('git', ['-C', repo, 'push', o.remote, 'main', `refs/tags/${o.tag}`], {}, 'git push');
+  } catch (err) {
+    // Nur den eben selbst gesetzten Tag lokal entfernen (nie auf dem Remote), damit ein neuer Lauf möglich ist.
+    git(repo, ['tag', '-d', o.tag]);
+    throw err;
+  }
 
   // 3.–5. ab hier mit Rückweg
   try {
@@ -164,7 +186,7 @@ async function hauptprogramm(argv) {
     bauen(o.release);
     muss('npm', ['test'], { cwd: o.release }, 'npm test im Release-Ordner');
     melde(`5/6 Neustart: ${mandanten.join(', ')}`);
-    neuStarten(mandanten);
+    neuStarten(mandanten, weitere);
     melde('6/6 Rauchprobe');
     const fehlt = await rauchprobe(ziele, o.warte);
     if (fehlt.length) throw new Fehler(`Rauchprobe ohne 200: ${fehlt.join(', ')}`);
@@ -174,7 +196,7 @@ async function hauptprogramm(argv) {
     try {
       aufStand(o.release, 'origin', vorherRef, false);
       bauen(o.release);
-      neuStarten(mandanten);
+      neuStarten(mandanten, weitere);
       const fehlt = await rauchprobe(ziele, o.warte);
       melde(fehlt.length ? `Rückweg: Rauchprobe ohne 200: ${fehlt.join(', ')}` : `Rückweg fertig: ${vorherRef} läuft wieder.`);
     } catch (err2) {

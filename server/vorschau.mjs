@@ -82,8 +82,9 @@ export function zerlege(roh) {
   return { teile: out, schluss };
 }
 
-export function erstelleVorschau(config, { log = null, identitaet = null } = {}) {
-  if (config.auth.quelle === 'cloudflare-access') throw new Error('Der Vorschau-Dienst läuft nur auf der Tailscale-Instanz (auth.quelle tailscale).');
+export function erstelleVorschau(config, { log = null, identitaet = null, lokalOhneKonto = false } = {}) {
+  // Nur Tailscale (Konto + Herkunft vom Proxy). „keine“ nur für lokale Proben mit ausdrücklichem Schalter, nie über die Kommandozeile.
+  if (config.auth.quelle !== 'tailscale' && !(config.auth.quelle === 'keine' && lokalOhneKonto)) throw new Error('Der Vorschau-Dienst läuft nur auf der Tailscale-Instanz (auth.quelle tailscale).');
   const pfade = erstellePfadWaechter(config);
   const text = erstelleTextFilter(config);
   const id = identitaet || erstelleIdentitaet({ config, log });
@@ -192,10 +193,10 @@ export function erstelleVorschau(config, { log = null, identitaet = null } = {})
       return nichts(req, res);
     }
     if (abs && istDatei(abs)) return sendeDatei(req, res, abs);
-    // SPA-Rückfall: nur für Seiten-Adressen ohne Endung, auf die nächste index.html darüber (innerhalb des Entwurfs-Ordners)
+    // SPA-Rückfall: nur für Seiten-Adressen ohne Endung, auf die nächste index.html darüber (bis zur Wurzel des Entwurfs-Ordners)
     const letzte = rest[rest.length - 1] || '';
     if (abs === null && rest.length && !path.extname(letzte) && !vorhanden(path.join(wurzel, ...rest))) {
-      for (let n = rest.length - 1; n >= 1; n--) {
+      for (let n = rest.length - 1; n >= 0; n--) {
         const idx = ziel(wurzel, [...rest.slice(0, n), 'index.html']);
         if (idx && istDatei(idx)) return sendeDatei(req, res, idx);
       }

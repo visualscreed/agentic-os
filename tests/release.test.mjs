@@ -28,7 +28,7 @@ beforeEach(async () => {
   fs.mkdirSync(bin(), { recursive: true });
   attrappe('falsches-npm.mjs', 'npm');
   attrappe('falsches-systemctl.mjs', 'systemctl');
-  fs.writeFileSync(bin('einheiten.txt'), 'agentic-os@alpha.service loaded active running Agentic OS Cockpit (alpha)\nagentic-os-vorschau.service loaded active running Vorschau\n');
+  fs.writeFileSync(bin('einheiten.txt'), 'agentic-os@alpha.service loaded active running Agentic OS Cockpit (alpha)\nagentic-os-vorschau@alpha.service loaded active running Vorschau\n');
   // nacktes origin, Repo auf main mit Tag v0.1.0, Release-Ordner als flacher Klon auf v0.1.0
   const nackt = path.join(heim, 'origin.git');
   fs.mkdirSync(nackt);
@@ -89,7 +89,11 @@ test('Release: Tag, Push, Release-Ordner auf dem Tag, gebaut und getestet, Diens
     ['rel', 'test', 'v0.2.0'],
   ]);
   const sc = protokoll('systemctl.jsonl').map((x) => x.args.join(' '));
-  assert.deepEqual(sc, ['--user list-units --all --plain --no-legend agentic-os@*', '--user restart agentic-os@alpha.service']);
+  assert.deepEqual(sc, [
+    '--user list-units --all --plain --no-legend agentic-os@*', '--user list-units --plain --no-legend agentic-os-vorschau@*',
+    '--user restart agentic-os@alpha.service agentic-os-vorschau@alpha.service',
+  ]);
+  assert.equal(git(rel(), ['rev-parse', '--is-shallow-repository']).trim(), 'true', 'flacher Release-Ordner bleibt flach');
 });
 
 test('Release --trocken: zeigt die Schritte, ändert nichts', async () => {
@@ -145,7 +149,7 @@ test('Release: Rauchprobe ohne 200 → Rückweg; Neustart schlägt fehl → Rüc
   assert.match(r.fehler, /Rauchprobe ohne 200: alpha \(Port \d+\)/);
   assert.equal(stand(rel()), 'v0.1.0');
   assert.equal(protokoll('systemctl.jsonl').filter((x) => x.args.includes('restart')).length, 2);
-  assert.ok(!protokoll('systemctl.jsonl').some((x) => x.args.includes('list-units')), '--mandant ersetzt die Liste');
+  assert.ok(!protokoll('systemctl.jsonl').some((x) => x.args.includes('agentic-os@*')), '--mandant ersetzt die Liste');
 
   antwort = 200;
   fs.writeFileSync(bin('systemctl-fehler.txt'), '');
@@ -165,4 +169,13 @@ test('Release: ohne Dienste und ohne lesbare Mandanten-Konfiguration kein Start'
   r = await release(['0.2.0', '--mandant', '../x', ...standard]);
   assert.equal(r.code, 1); assert.match(r.fehler, /kein gültiger Name/);
   assert.deepEqual(protokoll('npm.jsonl'), []);
+});
+
+test('Release: Push schlägt fehl → der eben gesetzte Tag wird lokal entfernt, Release-Ordner unverändert', async () => {
+  git(repo(), ['remote', 'set-url', 'origin', path.join(heim, 'gibt-es-nicht.git')]);
+  const r = await release(['0.2.0', ...standard]);
+  assert.equal(r.code, 1); assert.match(r.fehler, /git push fehlgeschlagen/);
+  assert.equal(git(repo(), ['tag', '--list', 'v0.2.0']).trim(), '');
+  assert.equal(stand(rel()), 'v0.1.0');
+  assert.ok(!protokoll('systemctl.jsonl').some((x) => x.args.includes('restart')));
 });
