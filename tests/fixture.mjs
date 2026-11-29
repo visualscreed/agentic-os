@@ -291,8 +291,8 @@ export async function starteApp(config, opts = {}) {
 
 // ───────────── Phase 2 (D1k): Testdaten für alle Zustände der Browser-Belege (tests/phase2-belege.mjs) ─────────────
 // Erfundene Inhalte zu den Testnamen aus tests/belege-namen.json (alpha = Nordlicht Studio, beta = Bergpfad Reisen, gamma = Kieselwerk,
-// delta = Testkontor, epsilon = Hofladen Sonnberg). Alles entsteht über das Kommando cockpit-inbox (wie bei einem Agenten), der
-// Arbeitsordner bestimmt das Ziel des Boten (Ort vor Projekt).
+// delta = Testkontor, epsilon = Hofladen Sonnberg). Alles entsteht über das Kommando cockpit-inbox (wie bei einem Agenten).
+// Ziel des Boten: das Projekt des Eintrags, aus dem HQ heraus das HQ (Ziel-Regel seit 0.5.2).
 const minuten = (m) => new Date(Date.now() + m * 60000).toISOString();
 /** Vorlagen: [art, projekt, agent, titel, text, { optionen: [[id, label, beschreibung?]], empfehlung, grund, frist (Minuten ab jetzt), sitzung, rc }] */
 export const PHASE2_VORLAGEN = {

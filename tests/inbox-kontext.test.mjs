@@ -179,7 +179,7 @@ test('Controller 2: Antwort per Kommando mit Kanal cockpit oder nachträglich ge
   ik(['erledigt', echteBetaAntwort]);
 });
 
-test('I-2: echte Antwort lässt sich über von.cwd nicht in ein anderes Projekt oder ins HQ umlenken', () => {
+test('I-2: echte Antwort lässt sich über von.cwd nicht umlenken – ein geänderter Ort ergibt nirgends eine echte Antwort', () => {
   const id = frage('beta', 'Alles neu ausrollen?', beta);
   ik(['antwort', id, '--option', 'a', '--kanal', 'cockpit']);
   merkeEcht('antworten-echt', id, 'antwort');
@@ -187,11 +187,15 @@ test('I-2: echte Antwort lässt sich über von.cwd nicht in ein anderes Projekt 
   const e = liesEintrag(heim, id);
   const mit = (cwd, x) => K().sammle({ cwd }, orte, { liesEintraege: () => [x] });
   assert.ok(mit(beta, e).includes(`- Antwort aus dem Cockpit auf ${id}`), 'unverändert: echt in beta');
-  for (const [cwd, ort] of [[alpha, '~/projects/alpha'], [hq, '~/hq'], [alpha, alpha], [hq, hq]]) {
-    const t = mit(cwd, { ...e, von: { ...e.von, cwd: ort } });
+  // Seit 0.5.2 (P4) gewinnt das Feld projekt vor dem Ort, außer der Ort ist das HQ. Ein geänderter Ort (Teil des Prüfwerts) ergibt
+  // nirgends eine echte Antwort: Ort in einem anderen Projekt → Ziel bleibt beta, dort „ohne Nachweis“, alpha sieht nichts;
+  // Ort im HQ → Ziel hq, dort „ohne Nachweis“, beta sieht nichts.
+  for (const [ziel, anderer, ort] of [[beta, alpha, '~/projects/alpha'], [hq, beta, '~/hq'], [beta, alpha, alpha], [hq, beta, hq]]) {
+    const x = { ...e, von: { ...e.von, cwd: ort } };
+    const t = mit(ziel, x);
     assert.ok(t.includes(`- Antwort über Kanal cockpit ohne Nachweis auf ${id}`), `${ort}: ${t}`);
     assert.ok(!t.includes('Antwort aus dem Cockpit'), `${ort}: ${t}`);
-    assert.equal(mit(beta, { ...e, von: { ...e.von, cwd: ort } }), null, `beta sieht die umgelenkte Antwort nicht (${ort})`);
+    assert.equal(mit(anderer, x), null, `${anderer} sieht die geänderte Antwort nicht (${ort})`);
   }
   ik(['erledigt', id]);
 });

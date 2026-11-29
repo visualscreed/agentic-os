@@ -35,7 +35,7 @@ before(async () => {
   const orte = neuesHq(heim);
   hq = orte.hq;
   reg = JSON.parse(fs.readFileSync(orte.register, 'utf8'));
-  // Echte Repos für die Ziel-Regel (Ort vor Projekt) und ein Finanz-Ordner (gesperrt)
+  // Echte Repos für die Ziel-Regel (seit 0.5.2 Projekt vor Ort, außer im HQ) und ein Finanz-Ordner (gesperrt)
   for (const slug of ['alpha', 'beta']) {
     const o = path.join(heim, 'projects', slug);
     fs.mkdirSync(o, { recursive: true });
@@ -341,9 +341,10 @@ test('schreibenErlaubt ist eine Erlaubt-Liste: nur tailscale oder keine', () => 
 
 // ───────────── Aufgabe 5: Antworten und Aufträge über cockpit-inbox ─────────────
 
-test('zielSlug: Ort vor Projekt, HQ, Finanzen nie (F6)', () => {
+test('zielSlug: Projekt vor Ort außer im HQ (P4, 0.5.2), HQ, Finanzen nie (F6)', () => {
   const Z = (e) => I.zielSlug(e, reg, hq, heim);
-  assert.equal(Z({ projekt: 'beta', von: { cwd: '~/projects/alpha' } }), 'alpha');
+  assert.equal(Z({ projekt: 'beta', von: { cwd: '~/projects/alpha' } }), 'beta');
+  assert.equal(Z({ projekt: 'hq', von: { cwd: '~/projects/alpha' } }), 'hq');
   assert.equal(Z({ projekt: 'beta', von: { cwd: '~/hq' } }), 'hq');
   assert.equal(Z({ projekt: 'beta', von: { cwd: '~/sonstwo' } }), 'beta');
   assert.equal(Z({ projekt: 'hq', von: { cwd: null } }), 'hq');
