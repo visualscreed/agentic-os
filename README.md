@@ -2,8 +2,6 @@
 
 Weboberfläche über ein Agenten-Setup: was wartet auf eine Antwort, was haben die Agenten erzeugt, wie stehen die Projekte, welche Skills sind neu. Phase 1 zeigt nur an; Phase 2 lässt im Cockpit arbeiten (antworten, Aufgaben anstoßen, Einmal-Tickets freigeben), nur auf der Tailscale-Instanz. Ohne Geheimnisse, ohne Finanzen. Eine Instanz je Mandant.
 
-Grundlage: `~/research/2026-11-12_agentic-os-cockpit/PLAN.md` (Abschnitte 1, 3.2 bis 3.8, 7.2, 7.3) und der Entwurf D1d in `design-v4/`.
-Stand: Fundament (13.11.2026) und Orbit (D1g, `design-v7/`) auf dem Zweig `feat/orbit`: 2D sofort, 3D nachgeladen (`docs/orbit-schnittstelle.md` Abschnitt 5, Belege in `docs/belege/orbit/`). Dazu der Feinschliff D1i (`design-v9/`, 14.11.2026): beide Stimmungen freigegeben, Körper in Agentenfarbe, Liquid Glass für alle Menüs (Belege und Abnahmeliste in `docs/belege/orbit-d1i/`). Umbau D1j (`design-v10/`, 15.11.2026, Zweig `feat/hq-mitte`): HQ in der Mitte, Projekte statt Agenten im Orbit (Belege, Messwerte und Abnahmeliste in `docs/belege/hq-mitte/`, Release-Schritt in `docs/inbetriebnahme.md`). Phase 2 „Im Cockpit arbeiten“ (D1k, `design-v11/`, 16.11.2026, Zweig `feat/phase2-antworten`): Antworten, Aufträge mit Bote, Einmal-Ticket mit Passkey und Deploy-Wache (Belege, Sicherheitsgrenzen und Restrisiken in `docs/belege/phase2/`, Release-Schritt nur beschrieben in `docs/inbetriebnahme.md`; die Spracheingabe folgt). Nichts ist veröffentlicht, kein Dienst läuft.
 
 ## Aufbau
 
@@ -15,7 +13,7 @@ Stand: Fundament (13.11.2026) und Orbit (D1g, `design-v7/`) auf dem Zweig `feat/
 | `config/` | Beispiel-Konfiguration. Die echte liegt unter `~/.config/agentic-os/<mandant>.json` (Rechte 600) |
 | `systemd/` | Vorlage `agentic-os@.service` (User-Dienst) |
 | `tests/` | `node --test`, mit Test-Home samt Angriffs-Dateien |
-| `docs/` | Abnahme, Inbetriebnahme, Orbit-Schnittstelle, Belege (Screenshots) |
+| `docs/` | Orbit-Schnittstelle (interne Arbeitsunterlagen liegen nicht im Repo) |
 | `design*/` | Entwürfe des Designers (nicht versioniert) |
 
 ## Befehle
@@ -32,7 +30,7 @@ node tests/abnahme-echt.mjs <mandant>     # Abnahme mit echten Daten, ohne Diens
 node tests/vorschau.mjs                   # Oberfläche mit Testdaten ansehen (lokal, endet von selbst)
 ```
 
-Weiter: `docs/inbetriebnahme.md` (was vor dem ersten Start zu tun ist), `docs/abnahme-fundament.md` (Belege), `docs/orbit-schnittstelle.md`.
+Weiter: `docs/orbit-schnittstelle.md` (Schnittstelle der Oberfläche).
 
 ## Regeln im Code
 

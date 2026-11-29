@@ -7,3 +7,17 @@ web/dist/
 # Entwurfs-Prototypen: erzeugte und schwere Teile nie einchecken
 design*/prototype/node_modules/
 design*/prototype/dist/
+
+# Interne Arbeitsunterlagen (nur lokal, nicht im öffentlichen Repo)
+docs/belege/
+docs/briefs/
+docs/plaene/
+docs/superpowers/
+docs/intern/
+docs/abnahme-fundament.md
+docs/inbetriebnahme.md
+docs/phase2-entscheidungen-hauptsitzung.md
+docs/probe-phase2-*.md
+docs/sicherheitspruefung-*.md
+docs/spike-*.md
+docs/identitaet-cloudflare.md

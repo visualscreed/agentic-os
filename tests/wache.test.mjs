@@ -444,14 +444,6 @@ test('Abschluss 1 (H1a): Einladung und Entfernen von Passkeys → ask (Cockpit-P
   assert.equal(wache('node server/cli.mjs passkeys inhaber', alpha), null);
 });
 
-test('Abschluss 1 (H1c): Restrisiko 1 im Beleg-README nennt den Einladungs-Weg, die Gegenmittel und was bei direkt geänderten Server-Dateien bleibt', () => {
-  const readme = fs.readFileSync(path.join(REPO, 'docs/belege/phase2/README.md'), 'utf8');
-  const r1 = readme.slice(readme.indexOf('1. **Gleiches Linux-Konto.**'), readme.indexOf('\n2. **'));
-  for (const muss of ['cli.mjs einladung', 'Software-Authentifikator', 'Cockpit-Passkey', 'Neuer Passkey registriert', 'passkeys --entfernen',
-    'Server-Dateien', 'tag:server'])
-    assert.ok(r1.includes(muss), 'Restrisiko 1 nennt: ' + muss);
-});
-
 test('0.4.3: normales git push, git merge und gh pr merge → keine Ausgabe; Force-Push, Löschen, Deploy im selben Befehl, Verschleierung → ask', () => {
   const o = W().orteAus(path.dirname(WACHE()), heim);
   let gelesen = 0; const hilfen = { liesEintraege: () => { gelesen++; return []; } };
