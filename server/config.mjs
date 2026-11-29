@@ -89,6 +89,21 @@ export function pruefeConfig(roh, datei = '') {
     try { tailnet = new URL(c.tailnet_url); } catch { tailnet = null; }
     if (!tailnet || tailnet.protocol !== 'https:' || tailnet.username || tailnet.password) { f.push('tailnet_url muss https sein'); tailnet = null; }
   }
+  // Vorschau-Dienst für Entwürfe (server/vorschau.mjs): eigener Port auf 127.0.0.1; url = Adresse im Tailnet für den Link „Entwürfe“
+  // (nur https, nur Schema, Rechner und Port: ein eigener Ursprung, nie ein Pfad unter der Cockpit-Adresse).
+  const vRoh = c.vorschau && typeof c.vorschau === 'object' ? c.vorschau : null;
+  let vorschau = null;
+  if (vRoh) {
+    const vPort = Number(vRoh.port);
+    if (!Number.isInteger(vPort) || vPort < 1024 || vPort > 65535 || vPort === port) f.push('vorschau.port muss zwischen 1024 und 65535 liegen und sich von port unterscheiden');
+    let vUrl = null;
+    if (vRoh.url !== undefined && vRoh.url !== null) {
+      try { vUrl = new URL(vRoh.url); } catch { vUrl = null; }
+      if (!vUrl || vUrl.protocol !== 'https:' || vUrl.username || vUrl.password || vUrl.origin !== String(vRoh.url).replace(/\/$/, '')) { f.push('vorschau.url muss https sein und nur aus Schema, Rechnername und Port bestehen'); vUrl = null; }
+      else if (origin && vUrl.origin === origin.origin) { f.push('vorschau.url braucht einen eigenen Ursprung (anderer Port als auth.origin)'); vUrl = null; }
+    }
+    vorschau = { port: vPort, url: vUrl ? vUrl.origin : null };
+  }
   if (f.length) throw new ConfigFehler(`Konfiguration ungültig${datei ? ` (${datei})` : ''}:\n  - ${f.join('\n  - ')}`);
 
   const g = c.gedaechtnis && typeof c.gedaechtnis === 'object' ? c.gedaechtnis : {};
@@ -142,6 +157,7 @@ export function pruefeConfig(roh, datei = '') {
     // Nur für die lesende Instanz: Schlüsseldatei der schreibenden (ticket-schluessel.json), um Ticket-Freigaben zu prüfen.
     ticket_schluessel_datei: istText(c.ticket_schluessel_datei) ? expandiere(c.ticket_schluessel_datei) : null,
     port,
+    vorschau: vorschau ? Object.freeze(vorschau) : null,
     scan_sekunden: Math.max(5, Number(c.scan_sekunden) || 30),
     zustand: istText(c.zustand) ? expandiere(c.zustand) : path.join(home, '.local', 'share', 'agentic-os', c.mandant),
     web: istText(c.web) ? expandiere(c.web) : null,

@@ -30,7 +30,7 @@ const CODE = [
   ...dateien('werkzeuge', ['.cjs', '.sh']),
   ...dateien('web/src', ['.ts', '.tsx', '.css', '.json']),
   ...dateien('web/public', ['.webmanifest', '.svg', '.css']),
-  ...['web/index.html', 'web/vite.config.ts', 'systemd/agentic-os@.service', 'config/cockpit.example.json', 'package.json', 'web/package.json'].map((p) => path.join(REPO, p)).filter((p) => fs.existsSync(p)),
+  ...['web/index.html', 'web/vite.config.ts', 'systemd/agentic-os@.service', 'systemd/agentic-os-vorschau@.service', 'config/cockpit.example.json', 'package.json', 'web/package.json'].map((p) => path.join(REPO, p)).filter((p) => fs.existsSync(p)),
 ];
 
 test('E10 Im Code steht kein fester Pfad und kein Name eines Mandanten oder Projekts', () => {

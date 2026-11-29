@@ -46,5 +46,7 @@
   "_erklaerung_ticket_schluessel_datei": "Nur für die lesende Instanz: Schlüsseldatei der schreibenden Instanz (deren Zustandsordner, ticket-schluessel.json). Damit zeigt sie den Stand freigegebener Einmal-Tickets; ohne sie heißt der Stand „unbekannt“.",
   "ticket_schluessel_datei": "~/.local/share/agentic-os/beispiel/ticket-schluessel.json",
   "port": 7310,
+  "_erklaerung_vorschau": "Optional: Vorschau-Dienst für Entwürfe (server/vorschau.mjs, Dienst agentic-os-vorschau@<mandant>). port: eigener Port auf 127.0.0.1. url: Adresse im Tailnet über tailscale serve auf einem eigenen HTTPS-Port (eigener Ursprung); dann zeigt das Cockpit beim Projekt den Link „Entwürfe“.",
+  "vorschau": { "port": 7320, "url": "https://hq.beispiel.ts.net:8443" },
   "scan_sekunden": 30
 }
