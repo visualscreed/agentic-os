@@ -347,14 +347,26 @@ function pruefeEintrag(e, opts = {}) {
   for (const [feld, text] of sichtbareTexte(e)) {
     if (hatGeheimnis(text)) fehler.push(`Geheimnis-Muster im Feld ${feld} (Wert wird nicht angezeigt)`);
     const w = findeSperrwort(text, opts.sperrworte);
-    if (w) fehler.push(`Gesperrtes Thema im Feld ${feld}`);
+    if (w) fehler.push(`Gesperrtes Thema im Feld ${feld}. ${SPERR_HINWEIS_TEXT}`);
   }
   return fehler;
 }
 
+/**
+ * Feste Wendungen, die nur auf die Sperre selbst hinweisen (P3, 0.5.2). Sie werden vor der Wortsperre entfernt, und nur als ganze
+ * Wendung: davor und danach kein Buchstabe, keine Ziffer, kein Bindestrich („gesperrte Finanzen-Daten“ bleibt gesperrt). Jedes andere
+ * Vorkommen eines Sperrworts im selben Text sperrt weiter. Die Liste ist bewusst eng und fest im Code; sie lässt sich nicht konfigurieren.
+ */
+const SPERR_HINWEISE = Object.freeze([
+  'finanz-sperre', 'finanzsperre', 'finanz-reiter', 'finanz-sitzung',
+  'gesperrte finanzen', 'gesperrten finanzen', 'finanzen gesperrt', 'finanzen bleiben gesperrt', 'finanzen erscheinen in keinem fall',
+]);
+const SPERR_HINWEIS_RE = new RegExp(`(?<![\\p{L}\\p{N}-])(?:${SPERR_HINWEISE.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|')})(?![\\p{L}\\p{N}-])`, 'gu');
+const SPERR_HINWEIS_TEXT = 'Bitte umformulieren, ohne das Thema zu nennen. Hinweise auf die Sperre selbst gehen nur mit den festen Wendungen aus cockpit-inbox --hilfe.';
+
 function findeSperrwort(text, worte) {
   if (!worte || !worte.length || typeof text !== 'string') return null;
-  const t = text.toLowerCase();
+  const t = text.toLowerCase().replace(SPERR_HINWEIS_RE, ' ');
   return worte.find((w) => w && t.includes(String(w).toLowerCase())) || null;
 }
 
@@ -996,6 +1008,7 @@ Lesen und pflegen:
 
 Regeln: Titel höchstens 80 Zeichen, Text höchstens 2.000. Keine Passwörter, Tokens, Keys, Finanzdaten
 oder Personendaten von Endkunden. Anhänge nur als Pfad zu Dateien in den freigegebenen Ordnern.
+Hinweise auf die Sperre selbst (gehen trotz Wortsperre durch, nur genau so): ${SPERR_HINWEISE.join(', ')}.
 Rückgabewerte: 0 ok · 1 Prüfung fehlgeschlagen · 2 falscher Aufruf · 3 abgelehnt (Geheimnis, gesperrtes Thema, Anhang,
 gesperrter Ort, Ticket-Befehl, Kennung schon im Archiv) · 4 Versionskonflikt oder schon beantwortet`;
 
