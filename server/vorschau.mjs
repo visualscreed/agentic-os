@@ -44,6 +44,8 @@ const MAX_VORSCHAUBILD = 1.5 * 1024 * 1024;
 const MAX_TEXT = 64 * 1024;
 /** Hinweis-Cookie: Adresse des zuletzt geöffneten dist-Ordners (nur der Pfad, kein Geheimnis). */
 const APP_COOKIE = 'vorschau_app';
+/** Markerdatei: Ein Entwurfs-Ordner mit dieser Datei erscheint nie in der Vorschau (Opt-out, 0.5.3). */
+const KEINE_VORSCHAU = '.keine-vorschau';
 
 export const CSP_VORSCHAU = [
   "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:",
@@ -129,6 +131,8 @@ export function zerlege(roh) {
 
 /** Schreibt absolute Pfade in Attributen (src="/…", href='/…') auf den dist-Ordner um; „//…“ (fremder Host) bleibt, wie es ist. */
 export function schreibeAbsolutUm(inhalt, praefix) {
+  // Zeichen, die ein Attribut beenden oder HTML bilden könnten, kodieren (encodeURIComponent lässt ' ( ) stehen)
+  praefix = String(praefix).replace(/['"()<>&\s`]/g, (z) => '%' + z.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'));
   return String(inhalt).replace(/(\s(?:src|href|poster|action)\s*=\s*)(["'])\/(?![/\\])/gi, (m, attr, q) => `${attr}${q}${praefix}/`);
 }
 
@@ -162,15 +166,15 @@ export function erstelleVorschau(config, { log = null, identitaet = null, lokalO
     const r = ladeRegister({ config, pfade, text });
     const out = new Map();
     for (const p of r.projekte) {
-      if (festGesperrt(p.slug) || !p.repoAbs || p.repoGesperrt) continue;
+      if (festGesperrt(p.slug) || !p.repoAbs || p.repoGesperrt || p.vorschau_aus === true) continue;
       // Kandidaten: alle design*-Ordner direkt im Repo und die passenden Artefakt-Ordner des Registers
       const kandidaten = new Set(p.artefakt_ordner);
       try { for (const d of fs.readdirSync(p.repoAbs, { withFileTypes: true })) if (d.isDirectory() && ENTWURF.test(d.name)) kandidaten.add(d.name); } catch { /* Repo nicht lesbar */ }
       const ordner = new Map();
       for (const o of [...kandidaten].sort()) {
-        if (!ENTWURF.test(o) || text.hatSperrwort(o)) continue;
+        if (!ENTWURF.test(o) || text.hatSperrwort(o) || (p.vorschau_aus || []).includes(o)) continue;
         const abs = pfade.pruefeInWurzel(path.join(p.repoAbs, o), p.repoAbs);
-        if (!abs || pfade.istVersteckt(abs)) continue;
+        if (!abs || pfade.istVersteckt(abs) || vorhanden(path.join(abs, KEINE_VORSCHAU))) continue;
         try { if (fs.statSync(abs).isDirectory()) ordner.set(o, abs); } catch { /* fehlt */ }
       }
       if (ordner.size) out.set(p.slug, { name: p.name, ordner });
@@ -306,7 +310,8 @@ export function erstelleVorschau(config, { log = null, identitaet = null, lokalO
       if (app) {
         // Seite eines gebauten Prototyps: absolute Pfade auf den dist-Ordner, Hinweis-Cookie für spätere absolute Anfragen der App
         inhalt = schreibeAbsolutUm(inhalt, app);
-        kopf['Set-Cookie'] = `${APP_COOKIE}=${encodeURIComponent(app)}; Path=/; SameSite=Strict; HttpOnly`;
+        const https = (eigenerUrsprung || '').startsWith('https:') || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+        kopf['Set-Cookie'] = `${APP_COOKIE}=${encodeURIComponent(app)}; Path=/; SameSite=Strict; HttpOnly${https ? '; Secure' : ''}`;
       }
       const daten = Buffer.from(inhalt, 'utf8');
       return sende(req, res, 200, { ...kopf, 'Content-Type': typ, 'Content-Length': daten.length, 'Content-Security-Policy': cspFuerHtml(inhalt) }, daten);

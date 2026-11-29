@@ -31,8 +31,9 @@ before(async () => {
   heim = neuesHeim('vorschau-karten');
   neuesHq(heim, {
     projekte: [
-      { slug: 'alpha', name: 'ALPHA', status: 'aktiv', repo: '~/projects/alpha', artefakt_ordner: ['design'] },
+      { slug: 'alpha', name: 'ALPHA', status: 'aktiv', repo: '~/projects/alpha', artefakt_ordner: ['design', 'design-v6'], vorschau_aus: ['design-v6'] },
       { slug: 'delta', name: 'Delta', status: 'aktiv', repo: '~/projects/delta', artefakt_ordner: [] },
+      { slug: 'epsilon', name: 'Epsilon', status: 'aktiv', repo: '~/projects/epsilon', artefakt_ordner: ['design'], vorschau_aus: true },
     ],
     sperr_ordner: ['~/finanzen', '~/projects/alpha/design-gesperrt'],
   });
@@ -76,6 +77,12 @@ before(async () => {
   schreibe(path.join(a, 'design-gesperrt/index.html'), GEHEIM);
   schreibe(path.join(a, 'design-datei'), GEHEIM);
   fs.symlinkSync(path.join(heim, 'hq'), path.join(a, 'design-link'));
+  // Opt-out (Review 0.5.3): Markerdatei im Ordner, Ordnerliste bzw. ganzes Projekt im Register
+  schreibe(path.join(a, 'design-v5/index.html'), GEHEIM);
+  schreibe(path.join(a, 'design-v5/.keine-vorschau'), '');
+  schreibe(path.join(a, 'design-v6/index.html'), GEHEIM);
+  schreibe(path.join(heim, 'projects/epsilon/design/index.html'), GEHEIM);
+  git(path.join(heim, 'projects/epsilon'), ['init', '-q', '-b', 'main']); commit(path.join(heim, 'projects/epsilon'), 'Start');
   altern(path.join(a, 'design'), zeit(10));
   altern(path.join(a, 'design-v3'), zeit(12));
   altern(path.join(a, 'design-v4'), zeit(13));
@@ -147,7 +154,8 @@ test('Vite base „/“: index.html aus dist mit umgeschriebenen absoluten Pfade
   assert.match(r.text, /href='\/alpha\/design-v11\/prototype\/dist\/assets\/index\.css'/);
   assert.match(r.text, /href="\/alpha\/design-v11\/prototype\/dist\/brand\/icon\.svg"/);
   assert.match(r.text, /href="\/\/fremd\.example"/, 'fremder Host bleibt unverändert (die CSP sperrt ihn)');
-  assert.equal(r.kopf['set-cookie'][0], 'vorschau_app=%2Falpha%2Fdesign-v11%2Fprototype%2Fdist; Path=/; SameSite=Strict; HttpOnly');
+  // Secure, weil vorschau.url https ist (Review 0.5.3)
+  assert.equal(r.kopf['set-cookie'][0], 'vorschau_app=%2Falpha%2Fdesign-v11%2Fprototype%2Fdist; Path=/; SameSite=Strict; HttpOnly; Secure');
   // Andere Seiten (nicht aus dist) bleiben unverändert und setzen kein Cookie
   const e = await hole('/alpha/design/entwurf.html');
   assert.equal(e.kopf['set-cookie'], undefined);
@@ -191,4 +199,19 @@ test('Vite base „/“: absolute Anfragen über Referer (gleicher Ursprung) ode
   r = await hole('/', { kopf: { cookie: keks } });
   assert.match(r.text, /<h1>Entwürfe<\/h1>/);
   assert.equal((await hole('/assets/teil.js', { kopf: { cookie: keks }, ts: null })).status, 403, 'ohne Konto nie');
+});
+
+test('Review: Opt-out über .keine-vorschau und vorschau_aus im Register (Ordnerliste oder ganzes Projekt)', async () => {
+  const t = koerper((await hole('/alpha/')).text);
+  assert.ok(!/design-v5|design-v6/.test(t), t);
+  for (const u of ['/alpha/design-v5/', '/alpha/design-v5/index.html', '/alpha/design-v5/?dateien', '/alpha/design-v6/index.html', '/epsilon/', '/epsilon/design/index.html']) {
+    const r = await hole(u);
+    assert.equal(r.status, 404, u); assert.ok(!r.text.includes(GEHEIM), u);
+  }
+  assert.ok(!/Epsilon/.test(koerper((await hole('/')).text)));
+  assert.equal((await hole('/index.html', { kopf: { cookie: 'vorschau_app=%2Falpha%2Fdesign-v5%2Fdist' } })).status, 404);
+});
+
+test('Review: Präfix beim Umschreiben kodiert (kein Ausbruch aus dem Attribut)', () => {
+  assert.equal(schreibeAbsolutUm(`<img src='/a.png'><script src="/b.js"></script>`, "/p/o'x\"y"), `<img src='/p/o%27x%22y/a.png'><script src="/p/o%27x%22y/b.js"></script>`);
 });
