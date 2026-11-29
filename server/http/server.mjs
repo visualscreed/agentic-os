@@ -219,6 +219,8 @@ export function erstelleApp(config, opts = {}) {
         eingerichtet: passkeys.anzahl() > 0, sitzung_grund: s ? null : ctx.sitzungGrund,
         darf_registrieren: Boolean(s) && s.registrieren_bis > uhr(), gesperrt_s: gesperrtSek(),
         ...(s && ctx.tsOk ? { passkeys: passkeys.anzahl(), sitzung_bis: new Date(s.erstellt + MAX_MS).toISOString() } : {}),
+        // 0.5.2: Adresse des Vorschau-Dienstes für Entwürfe (eigener Ursprung im Tailnet), nur angemeldet und nur auf der Tailscale-Instanz
+        entwuerfe_url: s && ctx.tsOk && identitaet.quelle === 'tailscale' && config.vorschau?.url ? config.vorschau.url : null,
         // Phase 2: Darf diese Instanz schreiben? Sonst der Verweis auf die schreibende Instanz im Tailnet (falls eingetragen).
         schreiben: schreibenErlaubt(config), schreib_url: schreibenErlaubt(config) ? null : config.tailnet_url,
         sprache: schreibenErlaubt(config) && config.schreiben.sprache !== null,

@@ -170,3 +170,20 @@ test('Konfiguration vorschau: eigener Port, url nur https mit eigenem Ursprung',
   assert.throws(() => pruefeConfig(roh({ port: 7998, url: 'http://cockpit.test.example:8443' })), /vorschau\.url/);
   assert.throws(() => pruefeConfig(roh({ port: 7998, url: 'https://cockpit.test.example:8443/entwuerfe' })), /vorschau\.url/);
 });
+
+test('Cockpit: /auth/status nennt die Entwürfe-Adresse nur angemeldet und nur mit vorschau.url', async () => {
+  const { starteApp, schreibeOberflaeche } = await import('./fixture.mjs');
+  schreibeOberflaeche(heim);
+  const url = 'https://cockpit.test.example:8443';
+  const a = await starteApp(testConfig(heim, null, { vorschau: { port: 7998, url } }));
+  try {
+    assert.equal((await a.hole('/auth/status')).json.entwuerfe_url, null, 'ohne Anmeldung keine Adresse');
+    const { cookie } = await a.richteEin();
+    assert.equal((await a.hole('/auth/status', { als: cookie })).json.entwuerfe_url, url);
+  } finally { await a.stopp(); }
+  const b = await starteApp(testConfig(heim, null, { vorschau: { port: 7998 }, zustand: path.join(heim, '.local/share/agentic-os/b') }));
+  try {
+    const { cookie } = await b.richteEin();
+    assert.equal((await b.hole('/auth/status', { als: cookie })).json.entwuerfe_url, null);
+  } finally { await b.stopp(); }
+});

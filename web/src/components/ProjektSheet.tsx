@@ -13,7 +13,7 @@ import { Icon } from './Icon';
 import { ProjektMark } from './ProjektMark';
 import { ERSATZ_ID, PlusKnopf, imAuftrag } from './arbeiten/Auftrag';
 import { ProjektArbeit } from './arbeiten/ProjektArbeit';
-import { useSchreiben } from './arbeiten/basis';
+import { useEntwuerfe, useSchreiben } from './arbeiten/basis';
 import { LaufChip } from './Lauf';
 
 const Abschnitte = lazy(() => import('../views/Projekte').then((m) => ({ default: m.ProjektAbschnitte })));
@@ -29,6 +29,7 @@ export function ProjektKopf({ p, l, neu, size, idName, children }: { p: Projekt;
   const k = useKern();
   const { darf } = useSchreiben();
   const live = vorschauVon(k, p.slug);
+  const entwuerfe = useEntwuerfe(p.slug, p.artefakt_ordner);
   const [sl, sk] = STATUS_CHIP[p.status] ?? [p.status, ''];
   return (
     <>
@@ -40,10 +41,11 @@ export function ProjektKopf({ p, l, neu, size, idName, children }: { p: Projekt;
         </div>
         {children}
       </header>
-      {(live || darf) && (
+      {(live || darf || entwuerfe) && (
         <div className="fokus__aktionen">
           <PlusKnopf ziel={p.slug} art="projekt" />
           {live && <a className="btn btn-glass fokus__vorschau" href={live} target="_blank" rel="noopener noreferrer">Vorschau öffnen<Icon name="ext" size={16} /></a>}
+          {entwuerfe && <a className="btn btn-glass fokus__vorschau" href={entwuerfe} target="_blank" rel="noopener noreferrer">Entwürfe<Icon name="ext" size={16} /></a>}
         </div>
       )}
     </>

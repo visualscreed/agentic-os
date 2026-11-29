@@ -15,6 +15,14 @@ export { MAX_ZEICHEN };
 export { fehlerText, type SendeFehler } from '../../data/arbeiten';
 
 /** Darf diese Instanz schreiben? Tailscale ja, Cloudflare nein (Schalter `schreiben` der Mandanten-Konfiguration, kommt mit /auth/status). */
+/** Adresse der Entwürfe eines Projekts im Vorschau-Dienst (nur Tailscale-Instanz und nur mit design*-Ordner im Register), sonst null. */
+export function useEntwuerfe(slug: string, ordner: string[] | undefined): string | null {
+  const { status } = useDaten();
+  const basis = status?.entwuerfe_url;
+  if (!basis || !/^https:\/\/[^/]+$/.test(basis) || !(ordner ?? []).some((o) => /^design[A-Za-z0-9._-]*$/.test(o))) return null;
+  return `${basis}/${encodeURIComponent(slug)}/`;
+}
+
 export function useSchreiben(): { darf: boolean; url: string | null; sprache: boolean } {
   const { status } = useDaten();
   const darf = status?.schreiben === true;
