@@ -11,7 +11,8 @@
     "build": "npm --prefix web run build",
     "typecheck": "npm --prefix web run typecheck",
     "start": "node server/cli.mjs start",
-    "release": "node werkzeuge/release.cjs"
+    "release": "node werkzeuge/release.cjs",
+    "hooks:installieren": "node werkzeuge/vor-push.cjs --installieren"
   },
   "dependencies": {
     "@simplewebauthn/server": "14.1.0",

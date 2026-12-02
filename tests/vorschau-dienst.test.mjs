@@ -11,6 +11,8 @@ import { erstelleVorschau, zerlege, CSP_VORSCHAU, cspFuerHtml } from '../server/
 import { pruefeConfig } from '../server/config.mjs';
 
 let heim; let dienst; let port;
+/** Seite ohne den Stilblock (die Klassennamen dort sind kein Inhalt). */
+const koerper = (t) => t.replace(/<style>[\s\S]*?<\/style>/, '');
 const GEHEIM_TEXT = 'NICHT-AUSLIEFERN-4711';
 
 before(async () => {
@@ -82,19 +84,20 @@ test('Vorschau: Indexseiten für Projekte, Entwurfs-Ordner und Einstiege; nur de
   assert.equal(r.status, 200);
   assert.match(r.text, /href="\/alpha\/"/);
   assert.ok(!/geld|finanzen|trading|beta|gamma/i.test(r.text), r.text);
-  assert.equal(r.kopf['content-security-policy'], "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  assert.equal(r.kopf['content-security-policy'], "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  assert.ok(!/<script/i.test(r.text), 'Indexseiten ohne Skripte');
   r = await hole('/alpha');
   assert.equal(r.status, 301); assert.equal(r.kopf.location, '/alpha/');
   r = await hole('/alpha/');
-  assert.match(r.text, /href="\/alpha\/design\/"/); assert.match(r.text, /href="\/alpha\/design-v2\/"/);
+  assert.match(r.text, /href="\/alpha\/design\/\?dateien"/); assert.match(r.text, /href="\/alpha\/design-v2\/prototype\/dist\/"/);
   assert.ok(!/docs|design-leer/.test(r.text), 'docs ist kein Entwurfs-Ordner, design-leer fehlt');
   r = await hole('/alpha/design/');
   assert.equal(r.status, 200);
   assert.match(r.text, /href="\/alpha\/design\/entwurf\.html"/);
-  assert.ok(!/\.env|versteckt|pem|raus|bild/.test(r.text), r.text);
+  assert.ok(!/\.env|versteckt|pem|raus|bild/.test(koerper(r.text)), r.text);
   r = await hole('/alpha/design-v2/');
-  assert.match(r.text, /href="\/alpha\/design-v2\/prototype\/dist\/"/);
-  assert.ok(!/node_modules|src\//.test(r.text), r.text);
+  assert.match(r.text, /href="\/alpha\/design-v2\/prototype\/dist\/index\.html"/);
+  assert.ok(!/node_modules|src\//.test(koerper(r.text)), r.text);
 });
 
 test('Vorschau: Vite-Prototyp mit Kopfzeilen (CSP ohne fremde Quellen, X-Frame-Options DENY) und SPA-Rückfall', async () => {
@@ -107,7 +110,8 @@ test('Vorschau: Vite-Prototyp mit Kopfzeilen (CSP ohne fremde Quellen, X-Frame-O
   assert.match(CSP_VORSCHAU, /frame-ancestors 'none'/);
   assert.equal(r.kopf['x-frame-options'], 'DENY');
   assert.equal(r.kopf['x-content-type-options'], 'nosniff');
-  assert.equal(r.kopf['referrer-policy'], 'no-referrer');
+  // 0.5.3: Referer nur an den eigenen Ursprung (für absolute Pfade gebauter Prototypen), nie nach außen
+  assert.equal(r.kopf['referrer-policy'], 'same-origin');
   assert.equal(r.kopf['content-type'], 'text/html; charset=utf-8');
   r = await hole('/alpha/design-v2/prototype/dist/assets/app.js');
   assert.equal(r.status, 200); assert.match(r.kopf['content-type'], /^text\/javascript/);

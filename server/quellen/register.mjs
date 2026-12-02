@@ -40,6 +40,8 @@ export function ladeRegister({ config, pfade, text }) {
       repoAbs, repoFehlt, repoGesperrt, // repoGesperrt nur intern (0.5.0: kein „in Arbeit“ für Projekte in gesperrten Ordnern)
       worktrees: p.worktrees === true,
       artefakt_ordner: (Array.isArray(p.artefakt_ordner) ? p.artefakt_ordner : []).filter((o) => typeof o === 'string' && /^[A-Za-z0-9][A-Za-z0-9._\-/]*$/.test(o) && !o.split('/').some((t) => t.startsWith('.'))), // nichts Verstecktes, kein „..“
+      // Vorschau-Dienst (0.5.3): true = Projekt nie zeigen; Liste = diese Entwurfs-Ordner nie zeigen. Nur intern, nicht öffentlich.
+      vorschau_aus: p.vorschau_aus === true ? true : (Array.isArray(p.vorschau_aus) ? p.vorschau_aus.filter((o) => typeof o === 'string' && o) : []),
       research_stichworte: (Array.isArray(p.research_stichworte) ? p.research_stichworte : []).filter((s) => typeof s === 'string' && s).map((s) => s.toLowerCase()),
       hindsight_stand: typeof p.hindsight_stand === 'string' && /^stand:[a-z0-9][a-z0-9-]{0,59}$/.test(p.hindsight_stand) ? p.hindsight_stand : null,
       angelegt: typeof p.angelegt === 'string' && !Number.isNaN(Date.parse(p.angelegt)) ? p.angelegt : null,
