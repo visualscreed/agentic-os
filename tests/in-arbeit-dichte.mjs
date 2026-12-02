@@ -19,7 +19,7 @@ const BREITE = Number(arg('breite', '1440'));
 const BILD_BEI = Number(arg('bild', '15'));
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= path.join(path.resolve(process.env.PW_DIR || '.tmp/pw'), 'browsers');
 const pw = createRequire(path.join(path.resolve(process.env.PW_DIR || '.tmp/pw'), 'package.json'))('playwright');
-const CHROME = process.env.CHROME_PATH || path.join(process.env.HOME, '.hermes/tools/chromium-1208/chrome-linux/chrome');
+const CHROME = process.env.CHROME_PATH || path.join(process.env.HOME, '.local/lib/chromium-1208/chrome-linux/chrome');
 const browser = await pw.chromium.launch({ executablePath: CHROME, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-gpu-compositing', '--force-color-profile=srgb', '--hide-scrollbars'] });
 const ergebnis = {};
 const iso = (min) => new Date(Date.now() - min * 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');

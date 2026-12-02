@@ -93,7 +93,7 @@ const ZUSTAENDE = {
 // ───────────── Browser ─────────────
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= path.join(path.resolve(process.env.PW_DIR || '.tmp/pw'), 'browsers');
 const pw = createRequire(path.join(path.resolve(process.env.PW_DIR || '.tmp/pw'), 'package.json'))('playwright');
-const CHROME = process.env.CHROME_PATH || path.join(process.env.HOME, '.hermes/tools/chromium-1208/chrome-linux/chrome');
+const CHROME = process.env.CHROME_PATH || path.join(process.env.HOME, '.local/lib/chromium-1208/chrome-linux/chrome');
 const browser = await pw.chromium.launch({ executablePath: CHROME, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-gpu-compositing', '--force-color-profile=srgb', '--hide-scrollbars', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] });
 
 const WEITER = process.argv.includes('--weiter');

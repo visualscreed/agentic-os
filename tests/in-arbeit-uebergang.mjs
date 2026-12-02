@@ -11,7 +11,7 @@ import { starteInstanz, oeffne } from './pw-hilfen.mjs';
 const AUS = process.argv[2] ? path.resolve(process.argv[2]) : null;
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= path.join(path.resolve(process.env.PW_DIR || '.tmp/pw'), 'browsers');
 const pw = createRequire(path.join(path.resolve(process.env.PW_DIR || '.tmp/pw'), 'package.json'))('playwright');
-const CHROME = process.env.CHROME_PATH || path.join(process.env.HOME, '.hermes/tools/chromium-1208/chrome-linux/chrome');
+const CHROME = process.env.CHROME_PATH || path.join(process.env.HOME, '.local/lib/chromium-1208/chrome-linux/chrome');
 const browser = await pw.chromium.launch({ executablePath: CHROME, args: ['--no-sandbox', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] });
 const s = await starteInstanz(path.join(REPO, 'web/dist'), 'uebergang', { schreiben: true, projekte: 5, extra: { scan_sekunden: 5 } });
 try {
